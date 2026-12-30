@@ -1,4 +1,4 @@
-# PcPSParty
+# SquadDock
 
 An independent, open-source research project exploring a desktop client for PlayStation Party voice and text on PC, without requiring a console or Android emulator.
 
