@@ -126,6 +126,8 @@ jobs:
           if(NOT TARGET libchiaking_media_opus OR NOT TARGET libchiaking_chiaki_ng)
              message(FATAL_ERROR "Core/Opus targets not available")
           endif()
+          # A root VS target resolves the nested project without building ALL.
+          add_custom_target(offline_core_compile DEPENDS libchiaking_chiaki_ng)
           # Build only a named, reviewed synthetic encoder/decoder test file.
           # No upstream network, account, login, signaling, or session tests.
           # Upstream vendors the GoogleTest sources, without a nested CMakeLists.
@@ -148,7 +150,7 @@ jobs:
         shell: pwsh
         run: |
           $build = Join-Path $env:RUNNER_TEMP core-build
-          cmake --build $build --config Release --target libchiaking_chiaki_ng --parallel 3
+          cmake --build $build --config Release --target offline_core_compile --parallel 3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile and run one synthetic Opus frame round-trip
         shell: pwsh
