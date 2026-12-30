@@ -1,0 +1,181 @@
+name: SquadDock restricted peer Windows compile QA
+on:
+  push:
+    branches:
+      - qa/peer-windows-offline
+permissions:
+  contents: read
+jobs:
+  offline-peer-compile:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    steps:
+      - name: Preserve exact checkout bytes
+        shell: pwsh
+        run: git config --global core.autocrlf false
+      - name: Checkout exact SquadDock QA commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: squaddock
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned chiaki-ng-core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: d15662dce2b301b822911422d3f6dec84da98232
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned Xiph Opus
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: xiph/opus
+          ref: ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+          path: opus
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned official libdatachannel
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: paullouisageneau/libdatachannel
+          ref: af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc
+          path: ldc
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned official OpenSSL
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: openssl/openssl
+          ref: a279090b9cd6b682a5a178410765a63e619fa2d9
+          path: openssl
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Verify the exact five source revisions
+        shell: pwsh
+        run: |
+          $sources = @{
+            squaddock = $env:GITHUB_SHA
+            core = 'd15662dce2b301b822911422d3f6dec84da98232'
+            opus = 'ddbe48383984d56acd9e1ab6a090c54ca6b735a6'
+            ldc = 'af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc'
+            openssl = 'a279090b9cd6b682a5a178410765a63e619fa2d9'
+          }
+          foreach ($src in $sources.Keys) {
+            $head = git -C (Join-Path $env:GITHUB_WORKSPACE $src) rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head.Trim() -ne $sources[$src]) {
+              throw "Unexpected source revision: $src"
+            }
+          }
+          cmake --version
+          python --version
+      - name: Verify public gitlinks and fetch only four pinned dependencies
+        shell: pwsh
+        env:
+          GIT_TERMINAL_PROMPT: '0'
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE ldc
+          $deps = @(
+            @('deps/libjuice','https://github.com/paullouisageneau/libjuice.git','9924b454794e00237192c799b7d07d9c7b00af2e'),
+            @('deps/libsrtp','https://github.com/cisco/libsrtp.git','d33b8ffb1491a0b4b58a206889f09800cf7310ab'),
+            @('deps/usrsctp','https://github.com/paullouisageneau/usrsctp.git','6a768c4618ca2442cfda21064075f84ff94c1863'),
+            @('deps/plog','https://github.com/SergiusTheBest/plog.git','94899e0b926ac1b0f4750bfbd495167b4a6ae9ef')
+          )
+          foreach ($dep in $deps) {
+            $url = git -C $src config -f .gitmodules --get "submodule.$($dep[0]).url"
+            if ($LASTEXITCODE -ne 0 -or $url -cne $dep[1]) { throw 'Unexpected submodule URL' }
+            $pin = git -C $src rev-parse "HEAD:$($dep[0])"
+            if ($LASTEXITCODE -ne 0 -or $pin -cne $dep[2]) { throw 'Unexpected gitlink' }
+            git -C $src -c protocol.file.allow=never submodule update --init --depth 1 -- $dep[0]
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $head = git -C (Join-Path $src $dep[0]) rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head -cne $dep[2]) { throw 'Unexpected dependency revision' }
+          }
+      - name: Build pinned static Opus, no programs or tests
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE opus
+          $build = Join-Path $env:RUNNER_TEMP opus-build
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_INSTALL_PREFIX:PATH=$prefix" -DBUILD_TESTING=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target opus --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install $build --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'lib/opus.lib'))) { throw 'Static Opus output missing' }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'include/opus/opus.h'))) { throw 'Static Opus headers missing' }
+      - name: Build pinned OpenSSL 3.0.22 in runner temp (static, no tests)
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE openssl
+          $ssl = Join-Path $env:RUNNER_TEMP openssl-prefix
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'MSVC toolchain missing' }
+          $devcmd = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          $script = Join-Path $env:RUNNER_TEMP 'build-pinned-openssl.cmd'
+          @"
+          @echo off
+          call "$devcmd" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cd /d "$src"
+          if errorlevel 1 exit /b 1
+          perl Configure VC-WIN64A no-shared no-tests no-asm --prefix="$ssl" --openssldir="$ssl\ssl" --libdir=lib
+          if errorlevel 1 exit /b 1
+          nmake build_sw
+          if errorlevel 1 exit /b 1
+          nmake install_sw
+          if errorlevel 1 exit /b 1
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          cmd.exe /d /c $script
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in @('include/openssl/ssl.h','lib/libssl.lib','lib/libcrypto.lib')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $ssl $file))) { throw "Pinned OpenSSL development output missing: $file" }
+          }
+          Get-FileHash -Algorithm SHA256 (Join-Path $ssl 'lib/libssl.lib'), (Join-Path $ssl 'lib/libcrypto.lib')
+          & "$ssl/bin/openssl.exe" version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile/link only the pinned restricted provider and its dependencies
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE 'squaddock/native/chiaki-peer-offline'
+          $core = (Join-Path $env:GITHUB_WORKSPACE core).Replace('\','/')
+          $ldc = (Join-Path $env:GITHUB_WORKSPACE ldc).Replace('\','/')
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
+          $opusHash = (Get-FileHash -LiteralPath (Join-Path $prefix 'lib/opus.lib') -Algorithm SHA256).Hash
+          $build = Join-Path $env:RUNNER_TEMP peer-build
+          $ssl = Join-Path $env:RUNNER_TEMP openssl-prefix
+          if (-not (Test-Path -LiteralPath "$ssl/include/openssl/ssl.h")) { throw 'Pinned OpenSSL development headers missing' }
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCHIAKI_CORE_SRC:PATH=$core" "-DLDC_SRC:PATH=$ldc" "-DOPUS_ROOT:PATH=$prefix" "-DOPUS_EXPECTED_SHA256=$opusHash" "-DOPENSSL_ROOT_DIR:PATH=$ssl" -DOPENSSL_USE_STATIC_LIBS=TRUE "-DOPENSSL_SSL_LIBRARY:FILEPATH=$ssl/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY:FILEPATH=$ssl/lib/libcrypto.lib"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target synthetic_loopback_peer --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Verify Windows always refuses; no peer creation or sockets
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'peer-build/Release/synthetic_loopback_peer.exe'
+          if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows QA executable missing' }
+          # Capture the expected native failure without PowerShell treating stderr as an error record.
+          $stdoutPath = Join-Path $env:RUNNER_TEMP 'peer-refusal.stdout'
+          $stderrPath = Join-Path $env:RUNNER_TEMP 'peer-refusal.stderr'
+          $process = Start-Process -FilePath $exe -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+          $stdout = [System.IO.File]::ReadAllText($stdoutPath)
+          $stderr = [System.IO.File]::ReadAllText($stderrPath).TrimEnd([char]13, [char]10)
+          $stderr | Write-Output
+          if ($process.ExitCode -ne 1 -or $stdout.Length -ne 0 -or $stderr -cne 'Refused: Windows peer execution is not authorized by an isolated network namespace.') {
+            throw 'Expected unconditional refusal not observed'
+          }
+          Write-Output 'PASS: Windows peer execution was unconditionally refused.'
+          exit 0
