@@ -15,6 +15,11 @@ class TrayLifecycleTests(unittest.TestCase):
         app.root = Mock()
         app.icon_path = "icon.ico"
         app.tray = None
+        app.browser_demo = None
+        app.demo_timer = None
+        app.demo_copy = Mock()
+        app.demo_paste = Mock()
+        app.demo_cancel = Mock()
         app.exiting = False
         app.on_focus_lost = Mock()
         app.party = Mock()
