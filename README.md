@@ -89,3 +89,9 @@ The main window has **Open PlayStation sign-in in browser**. Clicking it opens o
 An independent local mock-only OAuth foundation implements PKCE S256 and one-use state with an explicitly approved loopback test receiver. It is not wired to the account button, makes no Sony authorization/token requests, and stores no session. See [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636) and [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252). Only an independently verified, authorized provider configuration and secure OS credential vault should enable a future live flow.
 
 The provider-neutral mock exchange tests additionally cover explicit approval, exact HTTPS authorization/token allowlists, PKCE-bound code exchange, strict JSON response validation, approved scopes, expiration and cancellation. The mock transport is supplied only by synthetic test fixtures; there is no real HTTP token transport or configured Sony provider. Tokens never persist to disk.
+
+## Code signing policy
+
+Windows release signing through SignPath Foundation is planned, not yet
+approved or available. See the [Code signing policy](docs/code-signing-policy.md)
+and [Privacy](docs/privacy.md).
