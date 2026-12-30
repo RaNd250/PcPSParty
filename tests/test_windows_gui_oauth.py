@@ -25,6 +25,8 @@ class WindowsBrowserOAuthGuiTests(unittest.TestCase):
         try:
             self.root.withdraw()
             self.app = PartyWindow(self.root)
+            self.root.update_idletasks()
+            self.root.update()  # Drain the initial ttk theme event before cancellation.
         except BaseException:
             self.root.destroy()
             raise

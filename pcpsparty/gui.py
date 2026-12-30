@@ -10,7 +10,7 @@ from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
 from .auth import DISCONNECTED, open_official_signin
 from .oauth import OAuthRejected
-from .oauth_demo import LocalBrowserOAuthDemo
+from .oauth_demo import CANCELLED, LocalBrowserOAuthDemo
 from .tray import WindowsTray
 
 
@@ -354,7 +354,7 @@ class PartyWindow:
 
     def cancel_browser_demo(self):
         self._stop_browser_demo()
-        self.demo_status.set("Local demo cancelled — no PSN session")
+        self.demo_status.set(CANCELLED)
 
     def toggle_overlay(self):
         if self.overlay.visible:
