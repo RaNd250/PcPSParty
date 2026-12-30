@@ -11,3 +11,5 @@ Optional host runtime: SDL2 2.0.14+ for DualSense controller buttons, separately
 If a future binary installer bundles runtimes or packaging tools, inventory the actual files and their versions and include their applicable license notices in that artifact before distribution. The current source installer does not claim to be a self-contained executable.
 
 PlayStation is a trademark of Sony Interactive Entertainment. PcPSParty is an independent, unofficial research project. No affiliation, endorsement or live PSN integration is implied.
+
+Optional host-only codec development runtime: libopus (not shipped or loaded by the current app/installer). The separately installed reference implementation is BSD-3-Clause; see the [official Opus copyright and patent license terms](https://www.opus-codec.org/license/). This repository includes only an original MIT-licensed Python adapter, not libopus source or binary. Before bundling any runtime, include its exact version-specific copyright/license notices and review the published patent terms. No PSN or other service integration is implied.
