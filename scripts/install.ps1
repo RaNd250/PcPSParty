@@ -51,7 +51,8 @@ try {
     if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $shortcut)) {
         throw 'Installation destination appeared during staging. No overwrite attempted.'
     }
-    Move-Item -LiteralPath $staging -Destination $install
+    # Atomic rename on the same volume; fails if the destination now exists.
+    [System.IO.Directory]::Move($staging, $install)
     $createdInstall = $true
     $shell = New-Object -ComObject WScript.Shell
     $lnk = $shell.CreateShortcut($shortcut)
@@ -59,7 +60,7 @@ try {
     $lnk.Arguments = '-B -m pcpsparty'
     $lnk.WorkingDirectory = $install
     $lnk.IconLocation = (Join-Path $install 'assets/icons/pcpsparty.ico')
-    $lnk.Description = 'PcPSParty offline demo — no PSN or audio'
+    $lnk.Description = 'PcPSParty offline demo - no PSN or audio'
     $lnk.Save()
     $createdShortcut = $true
     Write-Output "Installed locally: $install"
