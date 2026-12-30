@@ -2,7 +2,7 @@
 
 Formerly PcPSParty. An independent, open-source research project exploring a desktop client for PlayStation Party voice and text on PC, without requiring a console or Android emulator.
 
-**Status:** Research only. No working PlayStation Network (PSN) integration, party connectivity, authentication or voice support is implemented. No Sony affiliation, endorsement or official SDK access is implied.
+**Status:** Research only. No working PlayStation Network (PSN) integration, party connectivity, authentication or live voice is implemented. An optional Windows-only local microphone level test is separate from simulated rooms. No Sony affiliation, endorsement or official SDK access is implied.
 
 ## Goals
 
@@ -37,7 +37,7 @@ Linux/macOS with Python and Tkinter available:
 python3 -m pcpsparty
 ```
 
-The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Exiting the app discards demo data. On Windows, clicking X hides the app in the notification area (system tray). Click the SquadDock icon to reopen, or right-click and choose Exit to quit. If the tray is unavailable, the window minimizes to the taskbar instead. File → Exit always quits. It does **not** connect to PSN.
+The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. Joining rooms and changing the simulated microphone indicator never open an audio device. No audio is transmitted. The only possible microphone access is the separate, explicitly started local test below. Exiting the app discards demo data. On Windows, clicking X hides the app in the notification area (system tray). Click the SquadDock icon to reopen, or right-click and choose Exit to quit. If the tray is unavailable, the window minimizes to the taskbar instead. File → Exit always quits. It does **not** connect to PSN.
 
 Model-only smoke check (no display):
 
@@ -48,6 +48,25 @@ python3 -m unittest discover -s tests -v
 
 On Windows use `py -3` in place of `python3`.
 
+### Optional local microphone test (Windows only)
+
+Choose **Local microphone test**, then **Start local test** to check input.
+The default Windows-selected recording input is identified in the dialog and
+a peak meter displays its live level for at most 30 seconds. No microphone is
+opened automatically by launch, joining a room, choosing Open Mic, or unmuting.
+Stop / mute input, the app mute control, room changes, closing or minimizing
+the dialog/main window, hiding to tray, and exiting stop the test. A device
+error or lack of data stops the test; if the driver cannot close, the app exits
+rather than keeping a hidden capture session. Restart only by clicking Start.
+
+The meter uses the built-in Windows WinMM API and bounded in-memory PCM
+buffers that are erased before reuse; no audio recording to files, playback,
+voice codec/transport integration, or PSN is involved. No extra DLL is
+redistributed. The native driver and GUI tests use injected synthetic inputs;
+physical microphone hardware, driver compatibility and real chat are
+**not yet verified**. See [local microphone diagnostic](docs/local-mic-diagnostic.md)
+and [Privacy](docs/privacy.md).
+
 ### Optional DualSense controls (offline demo)
 
 The app can optionally read a controller recognized by SDL2 as a PS5 controller. It does not remap system controls, send controller outputs, modify firmware or access the microphone. The dedicated microphone button toggles the local mute indicator once per press when SDL exposes its MISC1 binding. The optional R1 checkbox enables hold-to-PTT only in Push to Talk mode. Controller input is disabled by default, must be enabled and selected explicitly, and acts only while the app has focus and a demo room is joined; disconnect requires selecting again. Release held buttons before using controls after focus/connection changes.
@@ -56,7 +75,7 @@ The app can optionally read a controller recognized by SDL2 as a PS5 controller.
 - On Linux/macOS, the app attempts to locate the installed SDL2 library, or accepts an absolute library path through the same variable. No SDL2 is needed for mouse/keyboard use.
 - Select **Enable / select controller**, choose a detected controller, and confirm the mapping status. If the microphone button is unavailable, mouse/keyboard mute still works; a controller shown only as generic/XInput is not treated as DualSense without verification.
 
-References: [SDL2 button enum](https://wiki.libsdl.org/SDL2/SDL_GameControllerButton), [button availability](https://wiki.libsdl.org/SDL2/SDL_GameControllerHasButton), [attachment state](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetAttached). Physical DualSense behavior over USB/Bluetooth has not been tested yet. Hardware acceptance: test a short press, long hold, release, disconnect/reconnect and focus change; verify mute toggles only once per deliberate press, and R1 never activates without the opt-in and PTT mode. All indicators remain simulated; no audio capture or PSN connectivity.
+References: [SDL2 button enum](https://wiki.libsdl.org/SDL2/SDL_GameControllerButton), [button availability](https://wiki.libsdl.org/SDL2/SDL_GameControllerHasButton), [attachment state](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetAttached). Physical DualSense behavior over USB/Bluetooth has not been tested yet. Hardware acceptance: test a short press, long hold, release, disconnect/reconnect and focus change; verify mute toggles only once per deliberate press, and R1 never activates without the opt-in and PTT mode. Controller indicators remain simulated; they do not capture audio or connect to PSN. A mute event also stops an active local microphone test.
 
 ### Windows per-user source installer
 

@@ -26,7 +26,7 @@ of generated applications subject to their own dependencies' licenses.
 The build runs on a standard public-repository GitHub-hosted Windows
 runner. Its directory is ephemeral and there is no artifact publication.
 Actual user-desktop/browser interaction and physical controllers are not proven by
-CI. A synthetic browser callback never grants any live account/peer capability.
+CI. The local microphone diagnostic uses only the Windows system WinMM library and is not started by smoke tests; fake-meter tests do not prove physical microphone compatibility. A synthetic browser callback never grants any live account/peer capability.
 Before any approved binary release, verify complete redistributable runtime
 licenses (including Microsoft runtime DLLs), corresponding source availability,
 supported clean Windows hosts, signature authority and the proper release gate.

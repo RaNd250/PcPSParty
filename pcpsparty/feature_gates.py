@@ -1,7 +1,8 @@
 """Explicit extension boundary for future approved external integrations.
 
-There is no peer provider, live authentication, socket transport, or capture in
-this prototype. No setting, CLI switch, or synthetic callback can enable these
+There is no peer provider, live authentication, socket transport, or live
+voice capture. The separate local level-only diagnostic cannot enable any of
+these capabilities. No setting, CLI switch, or synthetic callback can enable these
 capabilities. A separately reviewed provider implementation must replace this
 closed gate before any live feature is exposed.
 """

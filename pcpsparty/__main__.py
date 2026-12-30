@@ -44,6 +44,7 @@ def main():
             assert APP_NAME in root.title()
             assert app.browser_demo is None
             assert app.tray is None
+            assert app.mic_diagnostic is None
             assert not live_capabilities()
         finally:
             app.exit_app()

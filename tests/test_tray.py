@@ -21,6 +21,7 @@ class TrayLifecycleTests(unittest.TestCase):
         app.demo_paste = Mock()
         app.demo_cancel = Mock()
         app.exiting = False
+        app.mic_diagnostic = None
         app.on_focus_lost = Mock()
         app.party = Mock()
         app.overlay = Mock(visible=False, click_through=True)

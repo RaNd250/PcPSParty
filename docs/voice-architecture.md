@@ -1,6 +1,6 @@
 # Future voice architecture (research only)
 
-The current SquadDock implementation is an offline UI/state demonstration. It neither opens a microphone nor transmits audio. This document proposes a separately testable desktop audio architecture, not a PlayStation Network protocol implementation.
+The current SquadDock implementation is an offline UI/state demonstration. Its simulated rooms do not open a microphone or transmit audio. A separate opt-in Windows microphone-level diagnostic exists for local QA only. This document proposes a separately testable desktop audio architecture, not a PlayStation Network protocol implementation.
 
 ## Proposed local pipeline
 
@@ -40,7 +40,7 @@ not a claim about a vendor's exact codec, packet framing, endpoints or permissio
 
 | Layer | Status |
 | --- | --- |
-| Windows capture/playback | Not implemented |
+| Windows local level test | WinMM volatile input buffers only; fake-driver QA; no playback, codec wiring or transport |
 | Voice processing, mute/PTT | Simulated controls only |
 | Standards-based Opus wrapper | Separate draft, synthetic PCM only |
 | WebRTC transport | Local test peers not implemented |

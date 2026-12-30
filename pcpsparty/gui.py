@@ -1,4 +1,4 @@
-"""Tk desktop demo. No audio or live network services; explicit loopback rehearsal only."""
+"""Tk desktop demo with optional local microphone level test; no live voice services."""
 
 import tkinter as tk
 from pathlib import Path
@@ -12,10 +12,12 @@ from .auth import DISCONNECTED, open_official_signin
 from .oauth import OAuthRejected
 from .oauth_demo import CANCELLED, LocalBrowserOAuthDemo
 from .tray import WindowsTray
+from .mic_dialog import MicDiagnosticWindow
+from .mic_meter import WindowsMicMeter
 
 
 class PartyWindow:
-    def __init__(self, root: tk.Tk, party: Party | None = None) -> None:
+    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None) -> None:
         self.root, self.party = root, party or Party()
         root.title(f"{APP_NAME} | Offline prototype")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -46,6 +48,9 @@ class PartyWindow:
         self.browser_demo = None
         self.demo_timer = None
         self.exiting = False
+        self.mic_diagnostic = None
+        self.mic_factory = mic_factory if mic_factory is not None else WindowsMicMeter
+        self.mic_supported = sys.platform == "win32" or mic_factory is not None
         self.icon_path = icons / "squaddock.ico"
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
@@ -105,6 +110,8 @@ class PartyWindow:
         self.ptt.bind("<Leave>", self.release)
         ttk.Label(right, textvariable=self.voice, wraplength=155).grid(
             row=5, column=0, sticky="w", pady=6)
+        ttk.Button(right, text="Local microphone test", command=self.open_local_mic).grid(
+            row=6, column=0, sticky="ew", pady=2)
         ttk.Label(root, textvariable=self.error, foreground="#B00020",
                   padding=(12, 2)).grid(row=3, column=0, sticky="w")
         ttk.Label(root, text="Open Mic is default in joined demo rooms. Mute or leave to stop the indicator. PTT is optional; Esc releases it.",
@@ -157,6 +164,7 @@ class PartyWindow:
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
         root.bind("<Escape>", self.release)
+        root.bind("<Unmap>", self._main_unmap, add="+")
         root.protocol("WM_DELETE_WINDOW", self.close)
         menu = tk.Menu(root)
         file_menu = tk.Menu(menu, tearoff=False)
@@ -180,6 +188,9 @@ class PartyWindow:
     def create(self) -> None:
         name = simpledialog.askstring("Create local room", "Demo room name:", parent=self.root)
         if name is not None:
+            self._close_mic()
+            if self.exiting:
+                return
             self.reset_controller_edges()
             self.run(lambda: self.party.join(self.party.create(name)))
 
@@ -188,10 +199,16 @@ class PartyWindow:
         if name is None:
             self.error.set("Choose a demo room.")
         else:
+            self._close_mic()
+            if self.exiting:
+                return
             self.reset_controller_edges()
             self.run(lambda: self.party.join(name))
 
     def leave(self) -> None:
+        self._close_mic()
+        if self.exiting:
+            return
         self.reset_controller_edges()
         self.run(self.party.leave)
 
@@ -264,7 +281,8 @@ class PartyWindow:
             mute_down=buttons[0], ptt_down=buttons[1],
             ptt_enabled=self.controller_ptt.get())
         self.refresh_voice()
-        self.controller_timer = self.root.after(40, self.poll_controller)
+        if not self.exiting:
+            self.controller_timer = self.root.after(40, self.poll_controller)
 
     def disable_controller(self):
         if self.controller_timer is not None:
@@ -370,7 +388,31 @@ class PartyWindow:
             self.overlay_button.configure(text="Hide overlay")
             self.overlay_status.set("Visible • click-through" if click else "Visible • not click-through; hide to avoid intercepting clicks")
 
+    def open_local_mic(self):
+        if self.mic_diagnostic is not None:
+            self.mic_diagnostic.window.deiconify()
+            self.mic_diagnostic.window.lift()
+            return
+        self.mic_diagnostic = MicDiagnosticWindow(
+            self.root, factory=self.mic_factory, supported=self.mic_supported,
+            can_start=lambda: not self.party.muted,
+            on_close=lambda: setattr(self, "mic_diagnostic", None),
+            fatal=self.exit_app,
+        )
+
+    def _close_mic(self):
+        diagnostic, self.mic_diagnostic = self.mic_diagnostic, None
+        if diagnostic is not None:
+            diagnostic.close()
+
+    def _main_unmap(self, event):
+        if event.widget is self.root:
+            self._close_mic()
+
     def close(self):
+        self._close_mic()
+        if self.exiting:
+            return
         if sys.platform != "win32":
             self.exit_app()
             return
@@ -401,6 +443,7 @@ class PartyWindow:
         if self.exiting:
             return
         self.exiting = True
+        self._close_mic()
         self._stop_browser_demo()
         if self.tray is not None:
             self.tray.close()
@@ -411,6 +454,10 @@ class PartyWindow:
         self.root.destroy()
 
     def refresh_voice(self) -> None:
+        if self.mic_diagnostic is not None:
+            self.mic_diagnostic.update_mute()
+        if self.exiting:
+            return
         if not self.party.room:
             description = "Join a demo room"
         elif self.party.muted:
