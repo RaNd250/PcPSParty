@@ -1,0 +1,40 @@
+# Third-party app packages and extracted data
+*.apk
+*.apks
+*.xapk
+*.aab
+*.dex
+*.pcap
+*.pcapng
+*.har
+*.dump
+*.dmp
+research-artifacts/
+extracted/
+dumps/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials/
+secrets/
+local/
+
+# Build and editor output
+node_modules/
+dist/
+build/
+target/
+.venv/
+__pycache__/
+.idea/
+.vscode/
+.DS_Store
+*.log
