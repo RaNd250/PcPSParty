@@ -37,7 +37,7 @@ Linux/macOS with Python and Tkinter available:
 python3 -m pcpsparty
 ```
 
-The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Closing the app discards demo data. It does **not** connect to PSN.
+The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Exiting the app discards demo data. On Windows, clicking X hides the app in the notification area (system tray). Click the PcPSParty icon to reopen, or right-click and choose Exit to quit. If the tray is unavailable, the window minimizes to the taskbar instead. File → Exit always quits. It does **not** connect to PSN.
 
 Model-only smoke check (no display):
 
@@ -72,13 +72,13 @@ Use the **PcPSParty** Start menu shortcut. To uninstall, run:
 & "$env:LOCALAPPDATA\PcPSParty\scripts\uninstall.ps1"
 ```
 
-The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Close the app before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
+The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Use File → Exit or tray → Exit before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
 
 This is a source installer, not a standalone or signed setup EXE. The Windows install/uninstall flow must be tested on a Windows machine before claiming verification. See [runtime and license notices](THIRD_PARTY_NOTICES.md).
 
 ### Optional desktop overlay
 
-Enable **Show overlay** in the main window and choose a screen corner. This is a separate always-on-top desktop window showing the local demo room, mock roster and simulated microphone state. On Windows the app attempts to apply click-through and no-activation styles to its own window only. If those styles are unavailable, it explicitly indicates topmost-only behavior; hide the overlay before gaming to avoid intercepting clicks. The overlay is hidden by default and closes with the main app. No game hooks, injected libraries, capture, input interception, or anti-cheat bypass are used.
+Enable **Show overlay** in the main window and choose a screen corner. This is a separate always-on-top desktop window showing the local demo room, mock roster and simulated microphone state. On Windows the app attempts to apply click-through and no-activation styles to its own window only. If those styles are unavailable, it explicitly indicates topmost-only behavior; hide the overlay before gaming to avoid intercepting clicks. The overlay is hidden by default and closes when the app exits. A click-through overlay can remain enabled while the main window is in the tray. No game hooks, injected libraries, capture, input interception, or anti-cheat bypass are used.
 
 Intended for windowed/borderless games; visibility over exclusive fullscreen games is not guaranteed. Controller input remains foreground-only. No real party voice, PSN connection or audio activity is represented. Windows implementation references: [layered windows](https://learn.microsoft.com/windows/win32/winmsg/window-features), [SetWindowLongPtr](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongptra), [SetWindowPos](https://learn.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-setwindowpos).
 

@@ -9,6 +9,7 @@ from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
 from .auth import DISCONNECTED, open_official_signin
+from .tray import WindowsTray
 
 
 class PartyWindow:
@@ -39,6 +40,9 @@ class PartyWindow:
         self.controller_ptt = tk.BooleanVar(value=False)
         self.controller_timer = None
         self.overlay = DesktopOverlay(root, self.party)
+        self.tray = None
+        self.exiting = False
+        self.icon_path = icons / "pcpsparty.ico"
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
                           pady=10, bg="#184268", fg="white",
@@ -137,6 +141,11 @@ class PartyWindow:
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
         root.bind("<Escape>", self.release)
         root.protocol("WM_DELETE_WINDOW", self.close)
+        menu = tk.Menu(root)
+        file_menu = tk.Menu(menu, tearoff=False)
+        file_menu.add_command(label="Exit", command=self.exit_app)
+        menu.add_cascade(label="File", menu=file_menu)
+        root.config(menu=menu)
         self.refresh()
 
     def selected(self) -> str | None:
@@ -275,6 +284,39 @@ class PartyWindow:
             self.overlay_status.set("Visible • click-through" if click else "Visible • not click-through; hide to avoid intercepting clicks")
 
     def close(self):
+        if sys.platform != "win32":
+            self.exit_app()
+            return
+        if self.exiting:
+            return
+        self.on_focus_lost()
+        try:
+            if self.tray is None:
+                self.tray = WindowsTray(self.root, self.icon_path, self.restore_window, self.exit_app)
+            if not self.tray.show():
+                raise OSError("Tray icon unavailable")
+        except (OSError, RuntimeError, AttributeError):
+            # Leave a recoverable taskbar window if Explorer cannot register the icon.
+            self.root.iconify()
+            return
+        if self.overlay.visible and not self.overlay.click_through:
+            self.toggle_overlay()
+        self.root.withdraw()
+
+    def restore_window(self):
+        if self.exiting:
+            return
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+
+    def exit_app(self):
+        if self.exiting:
+            return
+        self.exiting = True
+        if self.tray is not None:
+            self.tray.close()
+            self.tray = None
         self.overlay.hide()
         self.disable_controller()
         self.party.focus_lost()
