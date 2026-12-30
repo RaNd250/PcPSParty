@@ -20,3 +20,30 @@ See [research milestones](docs/research.md).
 ## License
 
 MIT for original contributions in this repository. Third-party products and trademarks belong to their respective owners.
+
+## Run the offline desktop prototype
+
+Requires Python 3.11+ with Tkinter (included in the standard Windows Python installer when Tcl/Tk is selected). No pip dependencies, console, emulator, or PSN account is required.
+
+Windows PowerShell, from the repository folder:
+
+```powershell
+py -3 -m pcpsparty
+```
+
+Linux/macOS with Python and Tkinter available:
+
+```sh
+python3 -m pcpsparty
+```
+
+The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and push-to-talk indicators. Hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears the indicator. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Closing the app discards demo data. It does **not** connect to PSN.
+
+Model-only smoke check (no display):
+
+```sh
+python3 -m pcpsparty --self-test
+python3 -m unittest discover -s tests -v
+```
+
+On Windows use `py -3` in place of `python3`.
