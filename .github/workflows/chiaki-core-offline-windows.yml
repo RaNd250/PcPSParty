@@ -1,0 +1,152 @@
+name: Chiaki core Windows offline QA
+on:
+  push:
+    branches:
+      - qa/chiaki-core-windows-offline
+permissions:
+  contents: read
+jobs:
+  offline-build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - name: Checkout pinned chiaki-ng-core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: d15662dce2b301b822911422d3f6dec84da98232
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Checkout pinned Xiph Opus
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: xiph/opus
+          ref: ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+          path: opus
+          persist-credentials: false
+          fetch-depth: 1
+          submodules: false
+          lfs: false
+      - name: Verify revisions and toolchain
+        shell: pwsh
+        run: |
+          $core = Join-Path $env:GITHUB_WORKSPACE core
+          $opus = Join-Path $env:GITHUB_WORKSPACE opus
+          if ((git -C $core rev-parse HEAD).Trim() -ne 'd15662dce2b301b822911422d3f6dec84da98232') { throw 'Unexpected core revision' }
+          if ((git -C $opus rev-parse HEAD).Trim() -ne 'ddbe48383984d56acd9e1ab6a090c54ca6b735a6') { throw 'Unexpected Opus revision' }
+          cmake --version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Run three isolated upstream audio-level tests
+        shell: pwsh
+        run: |
+          $core = Join-Path $env:GITHUB_WORKSPACE core
+          $src = Join-Path $env:RUNNER_TEMP audio-level-harness
+          $build = Join-Path $env:RUNNER_TEMP audio-level-build
+          New-Item -ItemType Directory -Path $src | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.24)
+          project(offline_audio_level LANGUAGES CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+          set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+          add_subdirectory("${CORE_SRC}/tests/lib/googletest" gtest EXCLUDE_FROM_ALL)
+          enable_testing()
+          add_executable(offline_audio_level
+             "${CORE_SRC}/src/core/party/model/audio_level.cpp"
+             "${CORE_SRC}/tests/unit/core/party/model/audio_level_tests.cpp")
+          target_include_directories(offline_audio_level PRIVATE "${CORE_SRC}")
+          target_link_libraries(offline_audio_level PRIVATE GTest::gtest_main)
+          add_test(NAME synthetic_audio_level COMMAND offline_audio_level --gtest_filter=AudioLevel.*)
+          '@ | Set-Content -LiteralPath (Join-Path $src CMakeLists.txt) -Encoding utf8
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC=$core"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target offline_audio_level --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir $build -C Release --output-on-failure --verbose --no-tests=error -R '^synthetic_audio_level$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build pinned static Opus without programs or tests
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE opus
+          $build = Join-Path $env:RUNNER_TEMP opus-build
+          $prefix = Join-Path $env:RUNNER_TEMP opus-prefix
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_INSTALL_PREFIX=$prefix" -DBUILD_TESTING=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target opus --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install $build --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'lib/opus.lib'))) { throw 'Pinned static Opus library missing' }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'include/opus/opus.h'))) { throw 'Pinned Opus headers missing' }
+      - name: Configure core with only pinned Opus and no live service providers
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP core-harness
+          $build = Join-Path $env:RUNNER_TEMP core-build
+          $core = Join-Path $env:GITHUB_WORKSPACE core
+          $prefix = Join-Path $env:RUNNER_TEMP opus-prefix
+          New-Item -ItemType Directory -Path $src | Out-Null
+          @'
+          cmake_minimum_required(VERSION 3.24)
+          project(offline_chiaki_core LANGUAGES C CXX)
+          set(CMAKE_CXX_STANDARD 23)
+          set(CMAKE_CXX_STANDARD_REQUIRED ON)
+          set(CMAKE_CXX_EXTENSIONS OFF)
+          # Imported target is limited to the exact local, pinned Opus build.
+          # Suppress incidental host pkg-config dependencies.
+          set(CMAKE_DISABLE_FIND_PACKAGE_PkgConfig TRUE CACHE BOOL "" FORCE)
+          add_library(PkgConfig::LIBCHIAKING_OPUS STATIC IMPORTED GLOBAL)
+          set_target_properties(PkgConfig::LIBCHIAKING_OPUS PROPERTIES
+             IMPORTED_LOCATION "${OPUS_PREFIX}/lib/opus.lib"
+             INTERFACE_INCLUDE_DIRECTORIES "${OPUS_PREFIX}/include/opus")
+          set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_NETWORK_TESTS OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_MEDIA_OPUS ON CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_CRYPTO_OPENSSL OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_CRYPTO_BORINGSSL OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_DTLS_MBEDTLS OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_CURL OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_LIBDATACHANNEL OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_MINIUPNPC OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_CLOUD OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_PS5_CLOUD_LAUNCH OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_PS4_CLOUD_LAUNCH OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_KAKUSAN OFF CACHE BOOL "" FORCE)
+          set(LIBCHIAKING_SYSTEM_SIMDUTF OFF CACHE BOOL "" FORCE)
+          add_subdirectory("${CORE_SRC}" chiaki-core EXCLUDE_FROM_ALL)
+          if(NOT TARGET libchiaking_media_opus OR NOT TARGET libchiaking_chiaki_ng)
+             message(FATAL_ERROR "Core/Opus targets not available")
+          endif()
+          # Build only a named, reviewed synthetic encoder/decoder test file.
+          # No upstream network, account, login, signaling, or session tests.
+          set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+          set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+          add_subdirectory("${CORE_SRC}/tests/lib/googletest" gtest EXCLUDE_FROM_ALL)
+          enable_testing()
+          add_executable(offline_voice_frames
+             "${CORE_SRC}/tests/unit/core/play/adapters/media/voice_encoder_tests.cpp")
+          target_include_directories(offline_voice_frames PRIVATE "${CORE_SRC}")
+          target_link_libraries(offline_voice_frames PRIVATE GTest::gtest_main libchiaking_media_opus)
+          add_test(NAME synthetic_voice_frames COMMAND offline_voice_frames --gtest_filter=VoiceEncoder.EncodesSpeechADecoderReadsBack)
+          '@ | Set-Content -LiteralPath (Join-Path $src CMakeLists.txt) -Encoding utf8
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC=$core" "-DOPUS_PREFIX=$prefix"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile core and party library, never start a client
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP core-build
+          cmake --build $build --config Release --target libchiaking_chiaki_ng --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Compile and run one synthetic Opus frame round-trip
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP core-build
+          cmake --build $build --config Release --target offline_voice_frames --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ctest --test-dir $build -C Release --output-on-failure --verbose --no-tests=error -R '^synthetic_voice_frames$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
