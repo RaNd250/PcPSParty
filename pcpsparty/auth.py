@@ -21,7 +21,10 @@ CALLBACK_PATH = "/oauth/callback"
 
 def open_official_signin(opener=None):
     """Call only from an explicit user's button press; never inspect browser state."""
-    return bool((opener or webbrowser.open)(OFFICIAL_ACCOUNT, new=2))
+    try:
+        return bool((opener or webbrowser.open)(OFFICIAL_ACCOUNT, new=2))
+    except (OSError, webbrowser.Error):
+        return False
 
 
 def s256(verifier):
@@ -76,7 +79,9 @@ class CallbackAttempt:
             if self._closed or self._clock() >= self._deadline:
                 self._clear()
                 raise CallbackRejected("Attempt unavailable")
-            if host != self.host or len(target) > 4096 or not target.startswith("/") or target.startswith("//"):
+            if (host != self.host or not isinstance(target, str) or len(target) > 4096
+                    or not target.startswith("/") or target.startswith("//")
+                    or any(not 33 <= ord(c) <= 126 for c in target)):
                 raise CallbackRejected("Invalid callback")
             try:
                 parsed = urlsplit(target)
@@ -116,6 +121,10 @@ class MockLoopbackReceiver:
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
+            def setup(self):
+                super().setup()
+                self.connection.settimeout(2)  # Bound partial local HTTP requests.
+
             def log_message(self, *_):
                 pass  # Never log request targets, states or authorization codes.
 

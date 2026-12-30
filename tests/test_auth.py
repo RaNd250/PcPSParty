@@ -1,5 +1,5 @@
 import http.client
-import re
+import webbrowser
 import unittest
 from pcpsparty.auth import (
     CallbackAttempt, CallbackRejected, MockLoopbackReceiver,
@@ -19,6 +19,9 @@ class AuthTests(unittest.TestCase):
         calls = []
         self.assertTrue(open_official_signin(lambda url, **kw: calls.append((url, kw)) or True))
         self.assertEqual(calls, [(OFFICIAL_ACCOUNT, {"new": 2})])
+        def unavailable(*_args, **_kwargs):
+            raise webbrowser.Error("No browser")
+        self.assertFalse(open_official_signin(unavailable))
 
     def test_s256_rfc_example_and_randomness(self):
         self.assertEqual(s256("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
@@ -57,6 +60,7 @@ class AuthTests(unittest.TestCase):
             "/oauth/callback?state=" + a.state + "&code=%0A",
             "/oauth/callback?state=" + a.state + "&code=%FF",
             "/oauth/callback?state=" + a.state + "&code",
+            self.target(a, code="x") + "\n",
         ]
         for target in bad:
             with self.assertRaises(CallbackRejected):
