@@ -107,3 +107,5 @@ end-to-end testing have been verified.
 [terms]: https://www.playstation.com/el-gr/legal/terms-of-service/
 [native]: https://www.rfc-editor.org/rfc/rfc8252
 [device]: https://www.rfc-editor.org/rfc/rfc8628
+
+The integration QA draft defines a fail-closed account, party membership, peer-voice and capture gate in pcpsparty/feature_gates.py. It exposes no enable switch. A later independently reviewed peer-provider implementation must establish provider authorization and handle capability enforcement before those features can be enabled. Completing the synthetic browser flow cannot alter the gate.

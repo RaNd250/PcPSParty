@@ -101,3 +101,7 @@ The provider-neutral mock exchange tests additionally cover explicit approval, e
 Windows release signing through SignPath Foundation is planned, not yet
 approved or available. See the [Code signing policy](docs/code-signing-policy.md)
 and [Privacy](docs/privacy.md).
+
+### Integrated unsigned QA build
+
+This draft combines the local browser rehearsal, signing readiness and separate synthetic native audio test. The portable Windows QA bundle is unsigned, not a release or installer, and omits the native research DLL and SDL2. Live account, party and peer-voice capabilities remain closed; synthetic completion never grants them. See [Windows QA instructions](packaging/windows/README.md).

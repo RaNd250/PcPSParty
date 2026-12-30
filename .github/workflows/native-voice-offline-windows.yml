@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - qa/native-voice-offline
+      - qa/integrated-offline-windows
 permissions:
   contents: read
 jobs:
