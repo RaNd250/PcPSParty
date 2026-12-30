@@ -9,6 +9,17 @@
 #include <libchiaking/detail/media/audio_decoder.hpp>
 #include "src/core/party/model/audio_level.hpp"
 
+#ifdef _WIN32
+#include <iostream>
+// No equivalent verified network isolation on hosted Windows. The volatile
+// pointer forces a real link to the provider, but never calls it.
+int main() {
+    auto* volatile provider_link = &libchiaking::platform::make_peer_connection_provider;
+    if (!provider_link) return 2;
+    std::cerr << "Refused: Windows peer execution is not authorized by an isolated network namespace.\n";
+    return 1;
+}
+#else
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <arpa/inet.h>
@@ -209,3 +220,5 @@ int main() {
               << "; decoded_samples=" << decoded_samples
               << "; datachannel message verified; ICE servers=0; legacy SHA1=off\n";
 }
+
+#endif // _WIN32

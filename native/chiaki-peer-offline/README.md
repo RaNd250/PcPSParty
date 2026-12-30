@@ -89,9 +89,13 @@ unshare --net -- sh -c 'ip link set lo up && exec timeout 35s "$1"' sh \
   "$(realpath build/native-peer/synthetic_loopback_peer)"
 ```
 
-The test is Linux-only because it requires the OS network-namespace gate.
-A normal host invocation should refuse, before peer creation. A Windows
-compile/isolated-loopback test is a separate milestone. The upstream provider
+The transport execution is Linux-only because it requires the OS network-namespace gate.
+A normal host invocation should refuse, before peer creation. The Windows QA
+workflow compiles and links the pinned provider against official pinned dependencies
+and runs an unconditional refusal executable only; no peer creation or sockets
+are permitted. Windows uses pinned Opus v1.5.2 source and the hosted runner
+OpenSSL toolchain (its installed version is recorded, not independently pinned).
+A verified equivalent isolation mechanism is required for Windows transport tests. The upstream provider
 also emits a deprecation warning for its RTP body accessor under libdatachannel
 0.25.0; use a reviewed size-aware accessor and malformed-packet tests before
 ever considering less-constrained transport. No full upstream build,
