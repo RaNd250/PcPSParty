@@ -47,3 +47,13 @@ python3 -m unittest discover -s tests -v
 ```
 
 On Windows use `py -3` in place of `python3`.
+
+### Optional DualSense controls (offline demo)
+
+The app can optionally read a controller recognized by SDL2 as a PS5 controller. It does not remap system controls, send controller outputs, modify firmware or access the microphone. The dedicated microphone button toggles the local mute indicator once per press when SDL exposes its MISC1 binding. The optional R1 checkbox enables hold-to-PTT only in Push to Talk mode. Controller input is disabled by default, must be enabled and selected explicitly, and acts only while the app has focus and a demo room is joined; disconnect requires selecting again. Release held buttons before using controls after focus/connection changes.
+
+- On Windows, obtain the appropriate SDL2 runtime (2.0.14+) from [official SDL releases](https://github.com/libsdl-org/SDL/releases), extract it outside the repository, and set `$env:PCPSPARTY_SDL2 = "C:\path\to\SDL2.dll"` in PowerShell before starting. Do not copy the DLL into this repository.
+- On Linux/macOS, the app attempts to locate the installed SDL2 library, or accepts an absolute library path through the same variable. No SDL2 is needed for mouse/keyboard use.
+- Select **Enable / select controller**, choose a detected controller, and confirm the mapping status. If the microphone button is unavailable, mouse/keyboard mute still works; a controller shown only as generic/XInput is not treated as DualSense without verification.
+
+References: [SDL2 button enum](https://wiki.libsdl.org/SDL2/SDL_GameControllerButton), [button availability](https://wiki.libsdl.org/SDL2/SDL_GameControllerHasButton), [attachment state](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetAttached). Physical DualSense behavior over USB/Bluetooth has not been tested yet. Hardware acceptance: test a short press, long hold, release, disconnect/reconnect and focus change; verify mute toggles only once per deliberate press, and R1 never activates without the opt-in and PTT mode. All indicators remain simulated; no audio capture or PSN connectivity.

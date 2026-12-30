@@ -4,13 +4,14 @@ import tkinter as tk
 from tkinter import ttk, simpledialog
 from . import OFFLINE_NOTICE
 from .model import Party
+from .controller import SDLDualSense, ControllerEdges
 
 
 class PartyWindow:
     def __init__(self, root: tk.Tk, party: Party | None = None) -> None:
         self.root, self.party = root, party or Party()
         root.title("PcPSParty | Offline prototype")
-        root.geometry("820x540")
+        root.geometry("820x610")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
@@ -18,6 +19,11 @@ class PartyWindow:
         self.voice = tk.StringVar()
         self.mic_mode = tk.StringVar(value=self.party.mic_mode)
         self.error = tk.StringVar()
+        self.controller = None
+        self.controller_edges = ControllerEdges()
+        self.controller_status = tk.StringVar(value="Controller input disabled")
+        self.controller_ptt = tk.BooleanVar(value=False)
+        self.controller_timer = None
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
                           pady=10, bg="#184268", fg="white",
@@ -81,6 +87,16 @@ class PartyWindow:
         ttk.Label(root, text="Open Mic is default in joined demo rooms. Mute or leave to stop the indicator. PTT is optional; Esc releases it.",
                   padding=(12, 6), wraplength=650).grid(row=4, column=0, sticky="w")
 
+        controls = ttk.LabelFrame(root, text="Optional DualSense input — foreground only", padding=8)
+        controls.grid(row=5, column=0, sticky="ew", padx=12, pady=(0, 8))
+        ttk.Button(controls, text="Enable / select controller", command=self.enable_controller).grid(row=0, column=0, padx=4)
+        ttk.Button(controls, text="Disable", command=self.disable_controller).grid(row=0, column=1, padx=4)
+        self.controller_ptt_check = ttk.Checkbutton(controls, text="R1 for PTT (optional)", variable=self.controller_ptt,
+                                                   command=self.reset_controller_edges, state="disabled")
+        self.controller_ptt_check.grid(row=0, column=2, padx=4)
+        ttk.Label(controls, textvariable=self.controller_status, wraplength=680).grid(
+            row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
+
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
         root.bind("<Escape>", self.release)
@@ -102,6 +118,7 @@ class PartyWindow:
     def create(self) -> None:
         name = simpledialog.askstring("Create local room", "Demo room name:", parent=self.root)
         if name is not None:
+            self.reset_controller_edges()
             self.run(lambda: self.party.join(self.party.create(name)))
 
     def join(self) -> None:
@@ -109,9 +126,11 @@ class PartyWindow:
         if name is None:
             self.error.set("Choose a demo room.")
         else:
+            self.reset_controller_edges()
             self.run(lambda: self.party.join(name))
 
     def leave(self) -> None:
+        self.reset_controller_edges()
         self.run(self.party.leave)
 
     def send(self) -> None:
@@ -124,6 +143,7 @@ class PartyWindow:
         self.run(self.party.toggle_mute)
 
     def change_mode(self) -> None:
+        self.reset_controller_edges()
         self.run(lambda: self.party.select_mic_mode(self.mic_mode.get()))
 
     def press(self, _event=None):
@@ -137,9 +157,67 @@ class PartyWindow:
 
     def on_focus_lost(self, _event=None):
         self.party.focus_lost()
+        self.reset_controller_edges()
         self.refresh_voice()
 
+    def reset_controller_edges(self):
+        self.controller_edges.reset(self.party)
+        self.refresh_voice()
+
+    def enable_controller(self):
+        self.disable_controller()
+        try:
+            self.controller = SDLDualSense()
+            devices = self.controller.devices()
+            if not devices:
+                raise RuntimeError("No SDL2 PS5 controller detected. Connect it, then select again.")
+            labels = "\n".join(f"{i+1}: {d.name}" for i, d in enumerate(devices))
+            index = simpledialog.askinteger("Select DualSense", "Choose a detected controller:\n"+labels,
+                                            minvalue=1, maxvalue=len(devices), parent=self.root)
+            if index is None:
+                self.disable_controller()
+                return
+            self.controller.open(devices[index-1])
+            mute = "mic button: local mute toggle" if self.controller.has_mute else "mic button unavailable in SDL mapping"
+            ptt = "R1 optional" if self.controller.has_ptt else "R1 unavailable"
+            self.controller_status.set(f"{mute}; {ptt}. Active only while this app has focus.")
+            self.controller_ptt_check.configure(state="normal" if self.controller.has_ptt else "disabled")
+            self.reset_controller_edges()
+            self.controller_timer = self.root.after(40, self.poll_controller)
+        except RuntimeError as exc:
+            self.disable_controller()
+            self.controller_status.set(str(exc))
+
+    def poll_controller(self):
+        self.controller_timer = None
+        if not self.controller:
+            return
+        buttons = self.controller.poll()
+        if buttons is None:
+            self.disable_controller()
+            self.controller_status.set("Controller disconnected. Select it again to enable input.")
+            return
+        self.controller_edges.update(
+            self.party, active=self.root.focus_displayof() is not None,
+            mute_down=buttons[0], ptt_down=buttons[1],
+            ptt_enabled=self.controller_ptt.get())
+        self.refresh_voice()
+        self.controller_timer = self.root.after(40, self.poll_controller)
+
+    def disable_controller(self):
+        if self.controller_timer is not None:
+            self.root.after_cancel(self.controller_timer)
+            self.controller_timer = None
+        self.reset_controller_edges()
+        if self.controller:
+            self.controller.close()
+            self.controller = None
+        self.controller_ptt.set(False)
+        self.controller_ptt_check.configure(state="disabled")
+        self.controller_status.set("Controller input disabled")
+
     def close(self):
+        self.disable_controller()
         self.party.focus_lost()
         self.root.destroy()
 
