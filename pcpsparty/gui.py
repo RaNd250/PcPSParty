@@ -8,6 +8,7 @@ from . import OFFLINE_NOTICE
 from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
+from .auth import DISCONNECTED, open_official_signin
 
 
 class PartyWindow:
@@ -24,7 +25,7 @@ class PartyWindow:
         except (tk.TclError, OSError):
             # A missing/unsupported icon must not prevent the window opening.
             pass
-        root.geometry("820x660")
+        root.geometry("820x720")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
@@ -123,6 +124,14 @@ class PartyWindow:
         corners.bind("<<ComboboxSelected>>", lambda _e: self.overlay.set_corner(self.overlay_corner.get()))
         self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
         ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
+
+        account = ttk.LabelFrame(root, text="PlayStation account — not connected", padding=8)
+        account.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 8))
+        ttk.Button(account, text="Open PlayStation sign-in in browser", command=self.browser_signin).grid(
+            row=0, column=0, padx=4, sticky="w")
+        self.account_status = tk.StringVar(value=DISCONNECTED)
+        ttk.Label(account, textvariable=self.account_status, wraplength=480).grid(
+            row=0, column=1, sticky="w", padx=4)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -242,6 +251,14 @@ class PartyWindow:
         self.controller_ptt.set(False)
         self.controller_ptt_check.configure(state="disabled")
         self.controller_status.set("Controller input disabled")
+
+    def browser_signin(self, opener=None):
+        try:
+            opened = open_official_signin(opener)
+        except (OSError, RuntimeError):
+            opened = False
+        prefix = "Official account page opened. " if opened else "Could not open browser. "
+        self.account_status.set(prefix + DISCONNECTED)
 
     def toggle_overlay(self):
         if self.overlay.visible:
