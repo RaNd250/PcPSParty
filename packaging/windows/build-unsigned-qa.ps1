@@ -43,14 +43,15 @@ try {
     $dist = Join-Path $out 'dist'
     $work = Join-Path $out 'work'
     $spec = Join-Path $out 'spec'
+    $icons = Join-Path $repo 'assets/icons'
     $pyargs = @(
         '-m', 'PyInstaller', '--noconfirm', '--clean', '--noupx', '--onedir', '--windowed',
-        '--name', 'SquadDock', '--paths', '.',
+        '--name', 'SquadDock', '--paths', $repo,
         '--distpath', $dist, '--workpath', $work, '--specpath', $spec,
-        '--icon', 'assets/icons/squaddock.ico',
-        '--version-file', 'packaging/windows/version-info.txt',
-        '--add-data', 'assets/icons:assets/icons',
-        'packaging/windows/launcher.py'
+        '--icon', (Join-Path $icons 'squaddock.ico'),
+        '--version-file', (Join-Path $PSScriptRoot 'version-info.txt'),
+        '--add-data', "${icons}:assets/icons",
+        (Join-Path $PSScriptRoot 'launcher.py')
     )
     & python @pyargs
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
