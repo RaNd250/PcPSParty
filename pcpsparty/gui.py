@@ -7,6 +7,7 @@ from tkinter import ttk, simpledialog
 from . import OFFLINE_NOTICE
 from .model import Party
 from .controller import SDLDualSense, ControllerEdges
+from .overlay import DesktopOverlay
 
 
 class PartyWindow:
@@ -23,7 +24,7 @@ class PartyWindow:
         except (tk.TclError, OSError):
             # A missing/unsupported icon must not prevent the window opening.
             pass
-        root.geometry("820x610")
+        root.geometry("820x660")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
@@ -36,6 +37,7 @@ class PartyWindow:
         self.controller_status = tk.StringVar(value="Controller input disabled")
         self.controller_ptt = tk.BooleanVar(value=False)
         self.controller_timer = None
+        self.overlay = DesktopOverlay(root, self.party)
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
                           pady=10, bg="#184268", fg="white",
@@ -108,6 +110,19 @@ class PartyWindow:
         self.controller_ptt_check.grid(row=0, column=2, padx=4)
         ttk.Label(controls, textvariable=self.controller_status, wraplength=680).grid(
             row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
+
+        overlay_controls = ttk.LabelFrame(root, text="Optional desktop overlay (offline)", padding=8)
+        overlay_controls.grid(row=6, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self.overlay_button = ttk.Button(overlay_controls, text="Show overlay", command=self.toggle_overlay)
+        self.overlay_button.grid(row=0, column=0, padx=4)
+        self.overlay_corner = tk.StringVar(value="top-right")
+        corners = ttk.Combobox(overlay_controls, textvariable=self.overlay_corner,
+                               values=("top-right", "top-left", "bottom-right", "bottom-left"),
+                               state="readonly", width=14)
+        corners.grid(row=0, column=1, padx=4)
+        corners.bind("<<ComboboxSelected>>", lambda _e: self.overlay.set_corner(self.overlay_corner.get()))
+        self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
+        ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -228,7 +243,22 @@ class PartyWindow:
         self.controller_ptt_check.configure(state="disabled")
         self.controller_status.set("Controller input disabled")
 
+    def toggle_overlay(self):
+        if self.overlay.visible:
+            self.overlay.hide()
+            self.overlay_button.configure(text="Show overlay")
+            self.overlay_status.set("Hidden • borderless/windowed games only")
+        else:
+            try:
+                click = self.overlay.show()
+            except (tk.TclError, RuntimeError) as exc:
+                self.overlay_status.set("Overlay unavailable; main app unchanged")
+                return
+            self.overlay_button.configure(text="Hide overlay")
+            self.overlay_status.set("Visible • click-through" if click else "Visible • not click-through; hide to avoid intercepting clicks")
+
     def close(self):
+        self.overlay.hide()
         self.disable_controller()
         self.party.focus_lost()
         self.root.destroy()
@@ -248,6 +278,7 @@ class PartyWindow:
         self.mute.configure(text="Unmute demo" if self.party.muted else "Mute demo")
         self.ptt.configure(state="normal" if self.party.room and not self.party.muted
                            and self.party.mic_mode == "ptt" else "disabled")
+        self.overlay.refresh()
 
     def refresh(self) -> None:
         selection = self.selected() or self.party.current

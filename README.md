@@ -75,3 +75,9 @@ Use the **PcPSParty** Start menu shortcut. To uninstall, run:
 The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Close the app before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
 
 This is a source installer, not a standalone or signed setup EXE. The Windows install/uninstall flow must be tested on a Windows machine before claiming verification. See [runtime and license notices](THIRD_PARTY_NOTICES.md).
+
+### Optional desktop overlay
+
+Enable **Show overlay** in the main window and choose a screen corner. This is a separate always-on-top desktop window showing the local demo room, mock roster and simulated microphone state. On Windows the app attempts to apply click-through and no-activation styles to its own window only. If those styles are unavailable, it explicitly indicates topmost-only behavior; hide the overlay before gaming to avoid intercepting clicks. The overlay is hidden by default and closes with the main app. No game hooks, injected libraries, capture, input interception, or anti-cheat bypass are used.
+
+Intended for windowed/borderless games; visibility over exclusive fullscreen games is not guaranteed. Controller input remains foreground-only. No real party voice, PSN connection or audio activity is represented. Windows implementation references: [layered windows](https://learn.microsoft.com/windows/win32/winmsg/window-features), [SetWindowLongPtr](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setwindowlongptra), [SetWindowPos](https://learn.microsoft.com/en-us/windows/desktop/api/winuser/nf-winuser-setwindowpos).

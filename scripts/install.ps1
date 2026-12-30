@@ -9,7 +9,7 @@ $shortcut = Join-Path $programs 'PcPSParty.lnk'
 $marker = 'PcPSParty offline source install v1'
 $files = @(
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
-    'pcpsparty/gui.py', 'pcpsparty/controller.py',
+    'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py',
     'assets/icons/pcpsparty.svg', 'assets/icons/pcpsparty-512.png',
     'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
