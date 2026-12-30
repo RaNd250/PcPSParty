@@ -93,8 +93,10 @@ The transport execution is Linux-only because it requires the OS network-namespa
 A normal host invocation should refuse, before peer creation. The Windows QA
 workflow compiles and links the pinned provider against official pinned dependencies
 and runs an unconditional refusal executable only; no peer creation or sockets
-are permitted. Windows uses pinned Opus v1.5.2 source and the hosted runner
-OpenSSL toolchain (its installed version is recorded, not independently pinned).
+are permitted. Windows builds pinned Opus v1.5.2 and [official OpenSSL 3.0.22](https://github.com/openssl/openssl/tree/a279090b9cd6b682a5a178410765a63e619fa2d9)
+(Apache-2.0) from source in runner temp, since the runner lacks development
+headers. The OpenSSL static build has no tests or assembly acceleration;
+its TLS protocols and signature policy are unchanged.
 A verified equivalent isolation mechanism is required for Windows transport tests. The upstream provider
 also emits a deprecation warning for its RTP body accessor under libdatachannel
 0.25.0; use a reviewed size-aware accessor and malformed-packet tests before

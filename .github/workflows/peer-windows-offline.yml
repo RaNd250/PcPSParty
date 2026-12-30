@@ -8,7 +8,7 @@ permissions:
 jobs:
   offline-peer-compile:
     runs-on: windows-2022
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Preserve exact checkout bytes
         shell: pwsh
@@ -52,7 +52,17 @@ jobs:
           fetch-depth: 1
           lfs: false
           submodules: false
-      - name: Verify the exact four source revisions
+      - name: Checkout pinned official OpenSSL
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: openssl/openssl
+          ref: a279090b9cd6b682a5a178410765a63e619fa2d9
+          path: openssl
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Verify the exact five source revisions
         shell: pwsh
         run: |
           $sources = @{
@@ -60,6 +70,7 @@ jobs:
             core = 'd15662dce2b301b822911422d3f6dec84da98232'
             opus = 'ddbe48383984d56acd9e1ab6a090c54ca6b735a6'
             ldc = 'af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc'
+            openssl = 'a279090b9cd6b682a5a178410765a63e619fa2d9'
           }
           foreach ($src in $sources.Keys) {
             $head = git -C (Join-Path $env:GITHUB_WORKSPACE $src) rev-parse HEAD
@@ -105,6 +116,37 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'lib/opus.lib'))) { throw 'Static Opus output missing' }
           if (-not (Test-Path -LiteralPath (Join-Path $prefix 'include/opus/opus.h'))) { throw 'Static Opus headers missing' }
+      - name: Build pinned OpenSSL 3.0.22 in runner temp (static, no tests)
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE openssl
+          $ssl = Join-Path $env:RUNNER_TEMP openssl-prefix
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'MSVC toolchain missing' }
+          $devcmd = Join-Path $vs 'Common7/Tools/VsDevCmd.bat'
+          $script = Join-Path $env:RUNNER_TEMP 'build-pinned-openssl.cmd'
+          @"
+          @echo off
+          call "$devcmd" -arch=x64 -host_arch=x64
+          if errorlevel 1 exit /b 1
+          cd /d "$src"
+          if errorlevel 1 exit /b 1
+          perl Configure VC-WIN64A no-shared no-tests no-asm --prefix="$ssl" --openssldir="$ssl\ssl" --libdir=lib
+          if errorlevel 1 exit /b 1
+          nmake build_sw
+          if errorlevel 1 exit /b 1
+          nmake install_sw
+          if errorlevel 1 exit /b 1
+          "@ | Set-Content -LiteralPath $script -Encoding ascii
+          cmd.exe /d /c $script
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($file in @('include/openssl/ssl.h','lib/libssl.lib','lib/libcrypto.lib')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $ssl $file))) { throw "Pinned OpenSSL development output missing: $file" }
+          }
+          Get-FileHash -Algorithm SHA256 (Join-Path $ssl 'lib/libssl.lib'), (Join-Path $ssl 'lib/libcrypto.lib')
+          & "$ssl/bin/openssl.exe" version
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile/link only the pinned restricted provider and its dependencies
         shell: pwsh
         run: |
@@ -114,12 +156,9 @@ jobs:
           $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
           $opusHash = (Get-FileHash -LiteralPath (Join-Path $prefix 'lib/opus.lib') -Algorithm SHA256).Hash
           $build = Join-Path $env:RUNNER_TEMP peer-build
-          $ssl = $env:OPENSSL_ROOT_DIR
-          if (-not $ssl) { $ssl = 'C:/Program Files/OpenSSL-Win64' }
-          if (-not (Test-Path -LiteralPath "$ssl/include/openssl/ssl.h")) { throw 'Runner OpenSSL development headers missing' }
-          & "$ssl/bin/openssl.exe" version
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCHIAKI_CORE_SRC:PATH=$core" "-DLDC_SRC:PATH=$ldc" "-DOPUS_ROOT:PATH=$prefix" "-DOPUS_EXPECTED_SHA256=$opusHash" "-DOPENSSL_ROOT_DIR:PATH=$ssl"
+          $ssl = Join-Path $env:RUNNER_TEMP openssl-prefix
+          if (-not (Test-Path -LiteralPath "$ssl/include/openssl/ssl.h")) { throw 'Pinned OpenSSL development headers missing' }
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCHIAKI_CORE_SRC:PATH=$core" "-DLDC_SRC:PATH=$ldc" "-DOPUS_ROOT:PATH=$prefix" "-DOPUS_EXPECTED_SHA256=$opusHash" "-DOPENSSL_ROOT_DIR:PATH=$ssl" -DOPENSSL_USE_STATIC_LIBS=TRUE "-DOPENSSL_SSL_LIBRARY:FILEPATH=$ssl/lib/libssl.lib" "-DOPENSSL_CRYPTO_LIBRARY:FILEPATH=$ssl/lib/libcrypto.lib"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build $build --config Release --target synthetic_loopback_peer --parallel 3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -128,9 +167,6 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'peer-build/Release/synthetic_loopback_peer.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows QA executable missing' }
-          $ssl = $env:OPENSSL_ROOT_DIR
-          if (-not $ssl) { $ssl = 'C:/Program Files/OpenSSL-Win64' }
-          $env:Path = "$ssl/bin;$env:Path"
           $output = & $exe 2>&1
           $exitCode = $LASTEXITCODE
           $output | Write-Output
