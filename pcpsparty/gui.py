@@ -16,6 +16,7 @@ class PartyWindow:
         root.rowconfigure(2, weight=1)
         self.status = tk.StringVar(value="Not in a demo room")
         self.voice = tk.StringVar()
+        self.mic_mode = tk.StringVar(value=self.party.mic_mode)
         self.error = tk.StringVar()
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
@@ -61,17 +62,23 @@ class PartyWindow:
         self.roster.grid(row=0, column=0, sticky="nsew")
         self.mute = ttk.Button(right, text="Mute demo", command=self.toggle_mute)
         self.mute.grid(row=1, column=0, sticky="ew", pady=(6, 2))
+        ttk.Radiobutton(right, text="Open Mic (demo)", variable=self.mic_mode,
+                        value="open", command=self.change_mode).grid(
+            row=2, column=0, sticky="w")
+        ttk.Radiobutton(right, text="Push to Talk", variable=self.mic_mode,
+                        value="ptt", command=self.change_mode).grid(
+            row=3, column=0, sticky="w")
         self.ptt = ttk.Button(right, text="Hold to simulate PTT")
-        self.ptt.grid(row=2, column=0, sticky="ew", pady=2)
+        self.ptt.grid(row=4, column=0, sticky="ew", pady=2)
         self.ptt.bind("<ButtonPress-1>", self.press)
         self.ptt.bind("<KeyPress-space>", self.press)
         self.ptt.bind("<KeyRelease-space>", self.release)
         self.ptt.bind("<Leave>", self.release)
         ttk.Label(right, textvariable=self.voice, wraplength=155).grid(
-            row=3, column=0, sticky="w", pady=6)
+            row=5, column=0, sticky="w", pady=6)
         ttk.Label(root, textvariable=self.error, foreground="#B00020",
                   padding=(12, 2)).grid(row=3, column=0, sticky="w")
-        ttk.Label(root, text="PTT is an indicator only. Mouse hold or Space on the PTT button. Esc releases.",
+        ttk.Label(root, text="Open Mic is default in joined demo rooms. Mute or leave to stop the indicator. PTT is optional; Esc releases it.",
                   padding=(12, 6), wraplength=650).grid(row=4, column=0, sticky="w")
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
@@ -116,6 +123,9 @@ class PartyWindow:
     def toggle_mute(self) -> None:
         self.run(self.party.toggle_mute)
 
+    def change_mode(self) -> None:
+        self.run(lambda: self.party.select_mic_mode(self.mic_mode.get()))
+
     def press(self, _event=None):
         self.party.press_ptt()
         self.refresh_voice()
@@ -138,13 +148,16 @@ class PartyWindow:
             description = "Join a demo room"
         elif self.party.muted:
             description = "Demo muted"
+        elif self.party.mic_mode == "open":
+            description = "Open Mic active (simulated; no audio)"
         elif self.party.ptt_held:
-            description = "PTT held (local indicator only)"
+            description = "PTT held (simulated; no audio)"
         else:
             description = "PTT idle (no audio)"
         self.voice.set(description)
         self.mute.configure(text="Unmute demo" if self.party.muted else "Mute demo")
-        self.ptt.configure(state="normal" if self.party.room and not self.party.muted else "disabled")
+        self.ptt.configure(state="normal" if self.party.room and not self.party.muted
+                           and self.party.mic_mode == "ptt" else "disabled")
 
     def refresh(self) -> None:
         selection = self.selected() or self.party.current

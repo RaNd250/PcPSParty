@@ -13,6 +13,8 @@ def main():
         party = Party()
         party.join(party.create("Smoke test"))
         assert party.send("Local hello").text == "Local hello"
+        assert party.mic_active
+        party.select_mic_mode("ptt")
         assert party.press_ptt()
         party.focus_lost()
         assert not party.ptt_held

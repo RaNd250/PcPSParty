@@ -33,6 +33,7 @@ class Party:
         }
         self.current: str | None = None
         self.muted = False
+        self.mic_mode = "open"
         self.ptt_held = False
         self.transport = MockTransport()
 
@@ -76,8 +77,21 @@ class Party:
         if self.muted:
             self.release_ptt()
 
+    @property
+    def mic_active(self) -> bool:
+        """Local indicator only. No audio device or recording exists."""
+        return self.room is not None and not self.muted and (
+            self.mic_mode == "open" or self.ptt_held
+        )
+
+    def select_mic_mode(self, mode: str) -> None:
+        if mode not in ("open", "ptt"):
+            raise ValueError("Choose Open Mic or Push to Talk.")
+        self.release_ptt()
+        self.mic_mode = mode
+
     def press_ptt(self) -> bool:
-        self.ptt_held = self.room is not None and not self.muted
+        self.ptt_held = self.room is not None and not self.muted and self.mic_mode == "ptt"
         return self.ptt_held
 
     def release_ptt(self) -> None:

@@ -37,7 +37,7 @@ Linux/macOS with Python and Tkinter available:
 python3 -m pcpsparty
 ```
 
-The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and push-to-talk indicators. Hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears the indicator. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Closing the app discards demo data. It does **not** connect to PSN.
+The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Closing the app discards demo data. It does **not** connect to PSN.
 
 Model-only smoke check (no display):
 

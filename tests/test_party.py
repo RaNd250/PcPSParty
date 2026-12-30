@@ -19,6 +19,41 @@ class PartyTests(unittest.TestCase):
         self.party.leave()
         self.assertIsNone(self.party.room)
 
+    def test_open_mic_default_and_focus(self):
+        self.assertEqual(self.party.mic_mode, "open")
+        self.assertFalse(self.party.mic_active)
+        self.party.join("Weekend party")
+        self.assertTrue(self.party.mic_active)
+        self.assertFalse(self.party.press_ptt())
+        self.party.focus_lost()
+        self.assertTrue(self.party.mic_active)
+        self.party.toggle_mute()
+        self.assertFalse(self.party.mic_active)
+        self.party.toggle_mute()
+        self.assertTrue(self.party.mic_active)
+        self.party.leave()
+        self.assertFalse(self.party.mic_active)
+        self.party.join("Game night")
+        self.assertTrue(self.party.mic_active)
+
+    def test_mode_switch_and_mute_persist(self):
+        self.party.join("Weekend party")
+        self.party.select_mic_mode("ptt")
+        self.assertFalse(self.party.mic_active)
+        self.assertTrue(self.party.press_ptt())
+        self.assertTrue(self.party.mic_active)
+        self.party.select_mic_mode("open")
+        self.assertFalse(self.party.ptt_held)
+        self.assertTrue(self.party.mic_active)
+        self.party.toggle_mute()
+        self.party.leave()
+        self.party.join("Game night")
+        self.assertFalse(self.party.mic_active)
+        self.party.toggle_mute()
+        self.assertTrue(self.party.mic_active)
+        with self.assertRaises(ValueError):
+            self.party.select_mic_mode("unknown")
+
     def test_validation(self):
         for name in ("", " " * 4, "x" * 41, "weekend PARTY"):
             with self.assertRaises(ValueError):
@@ -47,6 +82,7 @@ class PartyTests(unittest.TestCase):
         self.assertEqual(self.party.participants, ("You (local)", "Alex (mock)", "Sam (mock)"))
 
     def test_ptt_release_and_focus_loss(self):
+        self.party.select_mic_mode("ptt")
         self.party.join("Weekend party")
         self.assertTrue(self.party.press_ptt())
         self.party.release_ptt()
@@ -56,6 +92,7 @@ class PartyTests(unittest.TestCase):
         self.assertFalse(self.party.ptt_held)
 
     def test_muting_releases_and_blocks_ptt(self):
+        self.party.select_mic_mode("ptt")
         self.party.join("Weekend party")
         self.assertTrue(self.party.press_ptt())
         self.party.toggle_mute()
@@ -65,6 +102,7 @@ class PartyTests(unittest.TestCase):
         self.assertTrue(self.party.press_ptt())
 
     def test_room_transitions_release_ptt(self):
+        self.party.select_mic_mode("ptt")
         self.party.join("Weekend party")
         self.assertTrue(self.party.press_ptt())
         self.party.join("Game night")
