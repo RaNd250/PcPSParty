@@ -4,7 +4,7 @@ import tkinter as tk
 from pathlib import Path
 import sys
 from tkinter import ttk, simpledialog
-from . import OFFLINE_NOTICE
+from . import APP_NAME, OFFLINE_NOTICE
 from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
@@ -15,13 +15,13 @@ from .tray import WindowsTray
 class PartyWindow:
     def __init__(self, root: tk.Tk, party: Party | None = None) -> None:
         self.root, self.party = root, party or Party()
-        root.title("PcPSParty | Offline prototype")
+        root.title(f"{APP_NAME} | Offline prototype")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
         try:
             if sys.platform == "win32":
-                root.iconbitmap(str(icons / "pcpsparty.ico"))
+                root.iconbitmap(str(icons / "squaddock.ico"))
             else:
-                self.window_icon = tk.PhotoImage(file=str(icons / "pcpsparty-512.png"))
+                self.window_icon = tk.PhotoImage(file=str(icons / "squaddock-512.png"))
                 root.iconphoto(True, self.window_icon)
         except (tk.TclError, OSError):
             # A missing/unsupported icon must not prevent the window opening.
@@ -42,7 +42,7 @@ class PartyWindow:
         self.overlay = DesktopOverlay(root, self.party)
         self.tray = None
         self.exiting = False
-        self.icon_path = icons / "pcpsparty.ico"
+        self.icon_path = icons / "squaddock.ico"
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
                           pady=10, bg="#184268", fg="white",

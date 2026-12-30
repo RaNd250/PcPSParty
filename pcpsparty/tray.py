@@ -2,6 +2,7 @@
 import ctypes as c
 import os
 from ctypes import wintypes as w
+from . import APP_NAME
 
 WM_TRAY = 0x8001
 WM_LBUTTONUP, WM_LBUTTONDBLCLK, WM_RBUTTONUP = 0x202, 0x203, 0x205
@@ -47,7 +48,7 @@ class WindowsTray:
         self.root, self.restore, self.exit_app = root, restore, exit_app
         self.hwnd = self.icon = self.instance = None
         self.registered = self.added = False
-        self.name = f"PcPSPartyTray_{os.getpid()}_{id(self)}"
+        self.name = f"{APP_NAME}Tray_{os.getpid()}_{id(self)}"
         self.proc = WNDPROC(self._window_proc)  # Keep callback alive until destroyed.
         user = c.WinDLL("user32", use_last_error=True)
         shell = c.WinDLL("shell32", use_last_error=True)
@@ -82,15 +83,15 @@ class WindowsTray:
                 raise c.WinError(c.get_last_error())
             self.registered = True
             # Hidden top-level window receives Explorer's TaskbarCreated broadcast.
-            self.hwnd = self.create(0, self.name, "PcPSParty", 0, 0, 0, 0, 0,
+            self.hwnd = self.create(0, self.name, APP_NAME, 0, 0, 0, 0, 0,
                                     None, None, self.instance, None)
             if not self.hwnd:
                 raise c.WinError(c.get_last_error())
             self.icon = self.load_icon(None, str(icon_path), 1, 0, 0, 0x10 | 0x40)
             if not self.icon:
-                raise OSError("Could not load PcPSParty tray icon")
+                raise OSError(f"Could not load {APP_NAME} tray icon")
             if not self.show():
-                raise OSError("Could not add PcPSParty notification icon")
+                raise OSError(f"Could not add {APP_NAME} notification icon")
         except Exception:
             self.close()
             raise
@@ -99,7 +100,7 @@ class WindowsTray:
         data = NotifyIcon()
         data.size, data.hwnd, data.id = c.sizeof(NotifyIcon), self.hwnd, 1
         data.flags, data.callback, data.icon = NIF_MESSAGE | NIF_ICON | NIF_TIP, WM_TRAY, self.icon
-        data.tip = "PcPSParty"
+        data.tip = APP_NAME
         return data
 
     def show(self):
@@ -133,7 +134,7 @@ class WindowsTray:
             self.root.after_idle(self.restore)
             return
         try:
-            if not (self.menu_append(menu, 0, 1, "Open PcPSParty")
+            if not (self.menu_append(menu, 0, 1, f"Open {APP_NAME}")
                     and self.menu_append(menu, 0, 2, "Exit")):
                 self.root.after_idle(self.restore)
                 return

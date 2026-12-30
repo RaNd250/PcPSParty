@@ -1,6 +1,6 @@
-# PcPSParty
+# SquadDock
 
-An independent, open-source research project exploring a desktop client for PlayStation Party voice and text on PC, without requiring a console or Android emulator.
+Formerly PcPSParty. An independent, open-source research project exploring a desktop client for PlayStation Party voice and text on PC, without requiring a console or Android emulator.
 
 **Status:** Research only. No working PlayStation Network (PSN) integration, party connectivity, authentication or voice support is implemented. No Sony affiliation, endorsement or official SDK access is implied.
 
@@ -19,7 +19,7 @@ See [research milestones](docs/research.md).
 
 ## License
 
-PcPSParty is distributed under the GNU Affero General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Earlier MIT-licensed material retains its existing permissions and notice in [LICENSES/MIT.txt](LICENSES/MIT.txt). Third-party products and trademarks belong to their respective owners. No chiaki-ng-core source or binary is included yet.
+SquadDock is distributed under the GNU Affero General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Earlier MIT-licensed material retains its existing permissions and notice in [LICENSES/MIT.txt](LICENSES/MIT.txt). Third-party products and trademarks belong to their respective owners. No chiaki-ng-core source or binary is included yet.
 
 ## Run the offline desktop prototype
 
@@ -37,7 +37,7 @@ Linux/macOS with Python and Tkinter available:
 python3 -m pcpsparty
 ```
 
-The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Exiting the app discards demo data. On Windows, clicking X hides the app in the notification area (system tray). Click the PcPSParty icon to reopen, or right-click and choose Exit to quit. If the tray is unavailable, the window minimizes to the taskbar instead. File → Exit always quits. It does **not** connect to PSN.
+The prototype simulates joining/creating/leaving rooms, a participant roster, in-memory local text, mute and microphone-mode indicators. Open Mic is the default when you join; mute or leave to stop the simulated active indicator. It remains active when focus changes. Select Push to Talk if preferred, then hold the PTT button or focus it and press Space; releasing, losing focus, muting, leaving, switching rooms or pressing Esc clears PTT. Your chosen mode and mute setting persist across simulated room changes. No microphone/audio device is opened, no audio is transmitted, and no data leaves the process. Exiting the app discards demo data. On Windows, clicking X hides the app in the notification area (system tray). Click the SquadDock icon to reopen, or right-click and choose Exit to quit. If the tray is unavailable, the window minimizes to the taskbar instead. File → Exit always quits. It does **not** connect to PSN.
 
 Model-only smoke check (no display):
 
@@ -52,7 +52,7 @@ On Windows use `py -3` in place of `python3`.
 
 The app can optionally read a controller recognized by SDL2 as a PS5 controller. It does not remap system controls, send controller outputs, modify firmware or access the microphone. The dedicated microphone button toggles the local mute indicator once per press when SDL exposes its MISC1 binding. The optional R1 checkbox enables hold-to-PTT only in Push to Talk mode. Controller input is disabled by default, must be enabled and selected explicitly, and acts only while the app has focus and a demo room is joined; disconnect requires selecting again. Release held buttons before using controls after focus/connection changes.
 
-- On Windows, obtain the appropriate SDL2 runtime (2.0.14+) from [official SDL releases](https://github.com/libsdl-org/SDL/releases), extract it outside the repository, and set `$env:PCPSPARTY_SDL2 = "C:\path\to\SDL2.dll"` in PowerShell before starting. Do not copy the DLL into this repository.
+- On Windows, obtain the appropriate SDL2 runtime (2.0.14+) from [official SDL releases](https://github.com/libsdl-org/SDL/releases), extract it outside the repository, and set `$env:SQUADDOCK_SDL2 = "C:\path\to\SDL2.dll"` in PowerShell before starting. The former `PCPSPARTY_SDL2` environment variable remains supported. Do not copy the DLL into this repository.
 - On Linux/macOS, the app attempts to locate the installed SDL2 library, or accepts an absolute library path through the same variable. No SDL2 is needed for mouse/keyboard use.
 - Select **Enable / select controller**, choose a detected controller, and confirm the mapping status. If the microphone button is unavailable, mouse/keyboard mute still works; a controller shown only as generic/XInput is not treated as DualSense without verification.
 
@@ -66,13 +66,13 @@ A free PowerShell installer is provided for Windows with an existing Python 3.11
 .\scripts\install.ps1 -PythonExe "C:\path\to\python.exe"
 ```
 
-Use the **PcPSParty** Start menu shortcut. To uninstall, run:
+Use the **SquadDock** Start menu shortcut. To uninstall, run:
 
 ```powershell
 & "$env:LOCALAPPDATA\PcPSParty\scripts\uninstall.ps1"
 ```
 
-The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Use File → Exit or tray → Exit before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
+The internal Python module name `pcpsparty`, installation directory `%LOCALAPPDATA%\PcPSParty`, and the legacy install marker are intentionally retained for compatibility with existing installs and saved controller configuration. Only the visible application and shortcut names change to SquadDock. The uninstaller recognizes both the new SquadDock shortcut and the former PcPSParty shortcut, only when they point to the verified installation. The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Use File → Exit or tray → Exit before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
 
 This is a source installer, not a standalone or signed setup EXE. The Windows install/uninstall flow must be tested on a Windows machine before claiming verification. See [runtime and license notices](THIRD_PARTY_NOTICES.md).
 
@@ -84,7 +84,7 @@ Intended for windowed/borderless games; visibility over exclusive fullscreen gam
 
 ### PlayStation account sign-in
 
-The main window has **Open PlayStation sign-in in browser**. Clicking it opens only the official Sony account-management URL linked by the [PlayStation account page](https://www.playstation.com/en-gr/your-account-for-playstation/). The app does not open a browser until explicitly clicked, read browser cookies, collect credentials, or connect to PSN. Signing in to Sony in the browser alone does not authorize PcPSParty; an approved application identity and scopes are still required. If the browser sign-in finishes but the app stays disconnected, that is the expected current behavior, not a hidden session.
+The main window has **Open PlayStation sign-in in browser**. Clicking it opens only the official Sony account-management URL linked by the [PlayStation account page](https://www.playstation.com/en-gr/your-account-for-playstation/). The app does not open a browser until explicitly clicked, read browser cookies, collect credentials, or connect to PSN. Signing in to Sony in the browser alone does not authorize SquadDock; an approved application identity and scopes are still required. If the browser sign-in finishes but the app stays disconnected, that is the expected current behavior, not a hidden session.
 
 An independent local mock-only OAuth foundation implements PKCE S256 and one-use state with an explicitly approved loopback test receiver. It is not wired to the account button, makes no Sony authorization/token requests, and stores no session. See [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636) and [RFC 8252](https://www.rfc-editor.org/rfc/rfc8252). Only an independently verified, authorized provider configuration and secure OS credential vault should enable a future live flow.
 

@@ -15,7 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import parse_qsl, urlsplit
 
 OFFICIAL_ACCOUNT = "https://id.sonyentertainmentnetwork.com/id/management_ca/"
-DISCONNECTED = "Browser sign-in alone does not connect PcPSParty; authorized app credentials/scopes required."
+DISCONNECTED = "Browser sign-in alone does not connect SquadDock; authorized app credentials/scopes required."
 CALLBACK_PATH = "/oauth/callback"
 
 

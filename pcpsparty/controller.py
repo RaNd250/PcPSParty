@@ -63,14 +63,14 @@ class SDLDualSense:
     def __init__(self):
         # On Windows use a user-provided absolute SDL2.dll from the official
         # release; do not load DLLs from the current directory implicitly.
-        path = os.environ.get("PCPSPARTY_SDL2")
+        path = os.environ.get("SQUADDOCK_SDL2") or os.environ.get("PCPSPARTY_SDL2")
         if path:
             p = Path(path).expanduser()
             if not p.is_absolute() or not p.is_file():
-                raise RuntimeError("PCPSPARTY_SDL2 must point to an existing absolute SDL2 library path.")
+                raise RuntimeError("SQUADDOCK_SDL2 (or legacy PCPSPARTY_SDL2) must point to an existing absolute SDL2 library path.")
             path = str(p)
         elif os.name == "nt":
-            raise RuntimeError("Set PCPSPARTY_SDL2 to your official SDL2.dll path.")
+            raise RuntimeError("Set SQUADDOCK_SDL2 to your official SDL2.dll path (legacy PCPSPARTY_SDL2 is also supported).")
         else:
             path = ctypes.util.find_library("SDL2-2.0") or ctypes.util.find_library("SDL2")
         if not path:

@@ -3,19 +3,21 @@ param([string]$PythonExe)
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'This installer is for Windows only.' }
 $source = Split-Path -Parent $PSScriptRoot
+# Retain the former internal directory and marker for in-place upgrades.
 $install = Join-Path $env:LOCALAPPDATA 'PcPSParty'
 $programs = [Environment]::GetFolderPath('Programs')
-$shortcut = Join-Path $programs 'PcPSParty.lnk'
+$shortcut = Join-Path $programs 'SquadDock.lnk'
+$legacyShortcut = Join-Path $programs 'PcPSParty.lnk'
 $marker = 'PcPSParty offline source install v1'
 $files = @(
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
     'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/tray.py',
-    'assets/icons/pcpsparty.svg', 'assets/icons/pcpsparty-512.png',
-    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
+    'assets/icons/squaddock.svg', 'assets/icons/squaddock-512.png',
+    'assets/icons/squaddock.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
 )
-if (Test-Path -LiteralPath $install) { throw 'PcPSParty installation folder already exists. Review and uninstall the previous source installation first.' }
-if (Test-Path -LiteralPath $shortcut) { throw 'A PcPSParty Start menu shortcut already exists. Review it before installing.' }
+if (Test-Path -LiteralPath $install) { throw 'SquadDock (legacy PcPSParty) installation folder already exists. Review and uninstall the previous source installation first.' }
+if ((Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $legacyShortcut)) { throw 'A SquadDock or legacy PcPSParty Start menu shortcut already exists. Review it before installing.' }
 if (-not $PythonExe) {
     $cmd = Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
     $PythonExe = $cmd.Source
@@ -31,7 +33,7 @@ foreach ($rel in $files) {
         throw "Required project file missing: $rel"
     }
 }
-$staging = Join-Path $env:LOCALAPPDATA ('PcPSParty-staging-' + [Guid]::NewGuid().ToString('N'))
+$staging = Join-Path $env:LOCALAPPDATA ('SquadDock-staging-' + [Guid]::NewGuid().ToString('N'))
 $createdInstall = $false
 $createdShortcut = $false
 try {
@@ -48,7 +50,7 @@ try {
         & $PythonExe -B -m pcpsparty --self-test
         if ($LASTEXITCODE -ne 0) { throw 'Staged local smoke test failed.' }
     } finally { Pop-Location }
-    if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $shortcut)) {
+    if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $shortcut) -or (Test-Path -LiteralPath $legacyShortcut)) {
         throw 'Installation destination appeared during staging. No overwrite attempted.'
     }
     # Atomic rename on the same volume; fails if the destination now exists.
@@ -59,12 +61,12 @@ try {
     $lnk.TargetPath = $launcher
     $lnk.Arguments = '-B -m pcpsparty'
     $lnk.WorkingDirectory = $install
-    $lnk.IconLocation = (Join-Path $install 'assets/icons/pcpsparty.ico')
-    $lnk.Description = 'PcPSParty offline demo - no PSN or audio'
+    $lnk.IconLocation = (Join-Path $install 'assets/icons/squaddock.ico')
+    $lnk.Description = 'SquadDock offline demo - no PSN or audio'
     $lnk.Save()
     $createdShortcut = $true
     Write-Output "Installed locally: $install"
-    Write-Output 'Start menu: PcPSParty'
+    Write-Output 'Start menu: SquadDock'
     Write-Output "Uninstall: & '$install\scripts\uninstall.ps1'"
 } catch {
     if ($createdShortcut -and (Test-Path -LiteralPath $shortcut)) {

@@ -1,6 +1,6 @@
 # PSN login plan (research gate)
 
-Status: design only, updated 30 December 2026. PcPSParty is an independent,
+Status: design only, updated 30 December 2026. SquadDock is an independent,
 unofficial Windows prototype. Its current login and party backend are simulated;
 nothing here is a supported Sony integration or permission to access PSN.
 
@@ -12,7 +12,7 @@ nothing here is a supported Sony integration or permission to access PSN.
 - Sony supports [passkeys][passkey] for account sign-in on computers and mobile
   devices. A genuine Sony sign-in page may offer its own available
   authentication options; the provider/browser controls these. Do not assume
-  that the PS App can scan a PcPSParty QR, or that a successful account sign-in
+  that the PS App can scan a SquadDock QR, or that a successful account sign-in
   authorizes this application.
 - Sony's [PC sign-in instructions][pc-sign-in] apply to eligible PlayStation
   games and their supported overlay. They do not establish a general-purpose
@@ -34,7 +34,7 @@ application was independently verified.
 
 1. **Sign in with PlayStation** opens the user's system browser to the Sony
    authorization page documented for our own approved integration. Never ask
-   the user to enter a Sony password, passkey or two-factor code in PcPSParty.
+   the user to enter a Sony password, passkey or two-factor code in SquadDock.
 2. The normal native-app approach is authorization code with PKCE (S256) and
    the external browser, following [RFC 8252][native]. The deployed OAuth
    client registration and redirect must be explicitly permitted by Sony.
@@ -57,7 +57,7 @@ application was independently verified.
 
 ## Required provider decisions before live implementation
 
-- Is PcPSParty eligible as an independent desktop social/voice client?
+- Is SquadDock eligible as an independent desktop social/voice client?
 - Own client registration, grant type(s), authoritative authorization/token
   endpoints and approved redirect scheme/URI; no credentials borrowed from
   Sony mobile/console/game applications.

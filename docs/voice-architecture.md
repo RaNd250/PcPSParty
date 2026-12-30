@@ -1,6 +1,6 @@
 # Future voice architecture (research only)
 
-The current PcPSParty implementation is an offline UI/state demonstration. It neither opens a microphone nor transmits audio. This document proposes a separately testable desktop audio architecture, not a PlayStation Network protocol implementation.
+The current SquadDock implementation is an offline UI/state demonstration. It neither opens a microphone nor transmits audio. This document proposes a separately testable desktop audio architecture, not a PlayStation Network protocol implementation.
 
 ## Proposed local pipeline
 
