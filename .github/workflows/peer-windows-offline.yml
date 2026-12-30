@@ -167,7 +167,15 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'peer-build/Release/synthetic_loopback_peer.exe'
           if (-not (Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Windows QA executable missing' }
-          $output = & $exe 2>&1
-          $exitCode = $LASTEXITCODE
-          $output | Write-Output
-          if ($exitCode -ne 1 -or "$output" -notmatch 'Refused: Windows peer execution is not authorized by an isolated network namespace') { throw 'Expected unconditional refusal not observed' }
+          # Capture the expected native failure without PowerShell treating stderr as an error record.
+          $stdoutPath = Join-Path $env:RUNNER_TEMP 'peer-refusal.stdout'
+          $stderrPath = Join-Path $env:RUNNER_TEMP 'peer-refusal.stderr'
+          $process = Start-Process -FilePath $exe -Wait -PassThru -NoNewWindow -RedirectStandardOutput $stdoutPath -RedirectStandardError $stderrPath
+          $stdout = [System.IO.File]::ReadAllText($stdoutPath)
+          $stderr = [System.IO.File]::ReadAllText($stderrPath).TrimEnd([char]13, [char]10)
+          $stderr | Write-Output
+          if ($process.ExitCode -ne 1 -or $stdout.Length -ne 0 -or $stderr -cne 'Refused: Windows peer execution is not authorized by an isolated network namespace.') {
+            throw 'Expected unconditional refusal not observed'
+          }
+          Write-Output 'PASS: Windows peer execution was unconditionally refused.'
+          exit 0
