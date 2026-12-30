@@ -80,6 +80,8 @@ This is a source installer, not a standalone or signed setup EXE. The Windows in
 
 The [offline Chiaki audio adapter](native/chiaki-offline/README.md) compiles selected public upstream audio sources and tests generated samples. It is not shipped with the source installer or connected to the UI/PSN. No real microphone, peer transport or party integration is implemented by this probe.
 
+The [isolated peer transport QA](native/chiaki-peer-offline/README.md) is a separate Linux-only research executable using two local peers, no ICE servers, no real microphone and no service connection. It is not part of the installed app.
+
 ### Optional desktop overlay
 
 Enable **Show overlay** in the main window and choose a screen corner. This is a separate always-on-top desktop window showing the local demo room, mock roster and simulated microphone state. On Windows the app attempts to apply click-through and no-activation styles to its own window only. If those styles are unavailable, it explicitly indicates topmost-only behavior; hide the overlay before gaming to avoid intercepting clicks. The overlay is hidden by default and closes when the app exits. A click-through overlay can remain enabled while the main window is in the tray. No game hooks, injected libraries, capture, input interception, or anti-cheat bypass are used.
