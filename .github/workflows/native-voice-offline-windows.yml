@@ -1,0 +1,101 @@
+name: SquadDock narrow native audio Windows QA
+on:
+  push:
+    branches:
+      - qa/native-voice-offline
+permissions:
+  contents: read
+jobs:
+  offline-audio:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - name: Checkout exact SquadDock QA commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: squaddock
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned chiaki-ng-core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: d15662dce2b301b822911422d3f6dec84da98232
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Checkout pinned Xiph Opus
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: xiph/opus
+          ref: ddbe48383984d56acd9e1ab6a090c54ca6b735a6
+          path: opus
+          persist-credentials: false
+          fetch-depth: 1
+          lfs: false
+          submodules: false
+      - name: Verify the exact three revisions
+        shell: pwsh
+        run: |
+          $sources = @{
+            squaddock = $env:GITHUB_SHA
+            core = 'd15662dce2b301b822911422d3f6dec84da98232'
+            opus = 'ddbe48383984d56acd9e1ab6a090c54ca6b735a6'
+          }
+          foreach ($src in $sources.Keys) {
+            $head = git -C (Join-Path $env:GITHUB_WORKSPACE $src) rev-parse HEAD
+            if ($LASTEXITCODE -ne 0 -or $head.Trim() -ne $sources[$src]) {
+              throw "Unexpected source revision: $src"
+            }
+          }
+          cmake --version
+          python --version
+      - name: Build pinned static Opus, no programs or tests
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE opus
+          $build = Join-Path $env:RUNNER_TEMP opus-build
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_INSTALL_PREFIX:PATH=$prefix" -DBUILD_TESTING=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target opus --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install $build --config Release
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'lib/opus.lib'))) { throw 'Static Opus output missing' }
+          if (-not (Test-Path -LiteralPath (Join-Path $prefix 'include/opus/opus.h'))) { throw 'Static Opus headers missing' }
+      - name: Configure and compile only the four pure-audio upstream sources
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE 'squaddock/native/chiaki-offline'
+          $core = (Join-Path $env:GITHUB_WORKSPACE core).Replace('\','/')
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
+          $opusHash = (Get-FileHash -LiteralPath (Join-Path $prefix 'lib/opus.lib') -Algorithm SHA256).Hash
+          $build = Join-Path $env:RUNNER_TEMP native-audio-build
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCHIAKI_CORE_SRC:PATH=$core" "-DOPUS_ROOT:PATH=$prefix" "-DOPUS_EXPECTED_SHA256=$opusHash"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --build $build --config Release --target synthetic_voice_probe_test --parallel 3
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Execute only the synthetic C ABI test
+        shell: pwsh
+        run: |
+          $build = Join-Path $env:RUNNER_TEMP native-audio-build
+          ctest --test-dir $build -C Release --verbose --output-on-failure --no-tests=error -R '^synthetic_voice_roundtrip$'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Execute hash-loader guards and the synthetic DLL probe
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:GITHUB_WORKSPACE 'squaddock/native/chiaki-offline'
+          $build = Join-Path $env:RUNNER_TEMP native-audio-build
+          $dll = Join-Path $build 'Release/squaddock_chiaki_audio.dll'
+          if (-not (Test-Path -LiteralPath $dll -PathType Leaf)) { throw 'Narrow native test DLL missing' }
+          $hash = (Get-FileHash -LiteralPath $dll -Algorithm SHA256).Hash
+          python -B -m unittest discover -s $src -p test_probe.py -v
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B (Join-Path $src probe.py) --library $dll --sha256 $hash
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
