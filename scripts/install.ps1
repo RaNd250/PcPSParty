@@ -1,0 +1,81 @@
+# Per-user offline source installer. No admin, package download or network call.
+param([string]$PythonExe)
+$ErrorActionPreference = 'Stop'
+if ($env:OS -ne 'Windows_NT') { throw 'This installer is for Windows only.' }
+$source = Split-Path -Parent $PSScriptRoot
+$install = Join-Path $env:LOCALAPPDATA 'PcPSParty'
+$programs = [Environment]::GetFolderPath('Programs')
+$shortcut = Join-Path $programs 'PcPSParty.lnk'
+$marker = 'PcPSParty offline source install v1'
+$files = @(
+    'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
+    'pcpsparty/gui.py', 'pcpsparty/controller.py',
+    'assets/icons/pcpsparty.svg', 'assets/icons/pcpsparty-512.png',
+    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE',
+    'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
+)
+if (Test-Path -LiteralPath $install) { throw 'PcPSParty installation folder already exists. Review and uninstall the previous source installation first.' }
+if (Test-Path -LiteralPath $shortcut) { throw 'A PcPSParty Start menu shortcut already exists. Review it before installing.' }
+if (-not $PythonExe) {
+    $cmd = Get-Command python.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1
+    $PythonExe = $cmd.Source
+}
+$PythonExe = (Get-Item -LiteralPath $PythonExe -ErrorAction Stop).FullName
+# Validate actual runtime first; never install/modify it.
+& $PythonExe -c "import sys, tkinter; assert sys.version_info >= (3, 11); print('Python', sys.version.split()[0], 'Tk', tkinter.TkVersion)"
+if ($LASTEXITCODE -ne 0) { throw 'Python 3.11+ with Tkinter is required.' }
+$pythonw = Join-Path (Split-Path -Parent $PythonExe) 'pythonw.exe'
+$launcher = if (Test-Path -LiteralPath $pythonw -PathType Leaf) { $pythonw } else { $PythonExe }
+foreach ($rel in $files) {
+    if (-not (Test-Path -LiteralPath (Join-Path $source $rel) -PathType Leaf)) {
+        throw "Required project file missing: $rel"
+    }
+}
+$staging = Join-Path $env:LOCALAPPDATA ('PcPSParty-staging-' + [Guid]::NewGuid().ToString('N'))
+$createdInstall = $false
+$createdShortcut = $false
+try {
+    New-Item -ItemType Directory -Path $staging | Out-Null
+    foreach ($rel in $files) {
+        $dest = Join-Path $staging $rel
+        New-Item -ItemType Directory -Path (Split-Path -Parent $dest) -Force | Out-Null
+        Copy-Item -LiteralPath (Join-Path $source $rel) -Destination $dest
+    }
+    Set-Content -LiteralPath (Join-Path $staging '.pcpsparty-install') -Value $marker -Encoding UTF8
+    # Verify the staged source model with the real host interpreter.
+    Push-Location $staging
+    try {
+        & $PythonExe -B -m pcpsparty --self-test
+        if ($LASTEXITCODE -ne 0) { throw 'Staged local smoke test failed.' }
+    } finally { Pop-Location }
+    if ((Test-Path -LiteralPath $install) -or (Test-Path -LiteralPath $shortcut)) {
+        throw 'Installation destination appeared during staging. No overwrite attempted.'
+    }
+    Move-Item -LiteralPath $staging -Destination $install
+    $createdInstall = $true
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut($shortcut)
+    $lnk.TargetPath = $launcher
+    $lnk.Arguments = '-B -m pcpsparty'
+    $lnk.WorkingDirectory = $install
+    $lnk.IconLocation = (Join-Path $install 'assets/icons/pcpsparty.ico')
+    $lnk.Description = 'PcPSParty offline demo — no PSN or audio'
+    $lnk.Save()
+    $createdShortcut = $true
+    Write-Output "Installed locally: $install"
+    Write-Output 'Start menu: PcPSParty'
+    Write-Output "Uninstall: & '$install\scripts\uninstall.ps1'"
+} catch {
+    if ($createdShortcut -and (Test-Path -LiteralPath $shortcut)) {
+        Remove-Item -LiteralPath $shortcut
+    }
+    if ($createdInstall -and (Test-Path -LiteralPath (Join-Path $install '.pcpsparty-install'))) {
+        # Only the exact installation this invocation created.
+        Remove-Item -LiteralPath $install -Recurse -Force
+    }
+    throw
+} finally {
+    if (Test-Path -LiteralPath $staging) {
+        Remove-Item -LiteralPath $staging -Recurse -Force
+    }
+}

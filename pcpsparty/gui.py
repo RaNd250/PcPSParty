@@ -1,6 +1,8 @@
 """Tk desktop demo. It does not initialize any audio or network device."""
 
 import tkinter as tk
+from pathlib import Path
+import sys
 from tkinter import ttk, simpledialog
 from . import OFFLINE_NOTICE
 from .model import Party
@@ -11,6 +13,16 @@ class PartyWindow:
     def __init__(self, root: tk.Tk, party: Party | None = None) -> None:
         self.root, self.party = root, party or Party()
         root.title("PcPSParty | Offline prototype")
+        icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
+        try:
+            if sys.platform == "win32":
+                root.iconbitmap(str(icons / "pcpsparty.ico"))
+            else:
+                self.window_icon = tk.PhotoImage(file=str(icons / "pcpsparty-512.png"))
+                root.iconphoto(True, self.window_icon)
+        except (tk.TclError, OSError):
+            # A missing/unsupported icon must not prevent the window opening.
+            pass
         root.geometry("820x610")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)

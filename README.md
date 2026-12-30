@@ -57,3 +57,21 @@ The app can optionally read a controller recognized by SDL2 as a PS5 controller.
 - Select **Enable / select controller**, choose a detected controller, and confirm the mapping status. If the microphone button is unavailable, mouse/keyboard mute still works; a controller shown only as generic/XInput is not treated as DualSense without verification.
 
 References: [SDL2 button enum](https://wiki.libsdl.org/SDL2/SDL_GameControllerButton), [button availability](https://wiki.libsdl.org/SDL2/SDL_GameControllerHasButton), [attachment state](https://wiki.libsdl.org/SDL2/SDL_GameControllerGetAttached). Physical DualSense behavior over USB/Bluetooth has not been tested yet. Hardware acceptance: test a short press, long hold, release, disconnect/reconnect and focus change; verify mute toggles only once per deliberate press, and R1 never activates without the opt-in and PTT mode. All indicators remain simulated; no audio capture or PSN connectivity.
+
+### Windows per-user source installer
+
+A free PowerShell installer is provided for Windows with an existing Python 3.11+ and Tkinter. It copies original project files into `%LOCALAPPDATA%\PcPSParty`, creates a Start menu shortcut with the original project icon, and includes the MIT license and runtime notices. No administrator access, bundled Python/SDL2, or external download is required. Review the script and run it from the checked-out project:
+
+```powershell
+.\scripts\install.ps1 -PythonExe "C:\path\to\python.exe"
+```
+
+Use the **PcPSParty** Start menu shortcut. To uninstall, run:
+
+```powershell
+& "$env:LOCALAPPDATA\PcPSParty\scripts\uninstall.ps1"
+```
+
+The installer intentionally refuses an existing installation or conflicting shortcut rather than overwriting unknown files. Close the app before uninstalling. It does not require the Python launcher (`py`). Follow normal Windows script execution policies; no security-setting bypass is required or provided.
+
+This is a source installer, not a standalone or signed setup EXE. The Windows install/uninstall flow must be tested on a Windows machine before claiming verification. See [runtime and license notices](THIRD_PARTY_NOTICES.md).
