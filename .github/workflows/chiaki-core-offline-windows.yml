@@ -33,7 +33,7 @@ jobs:
       - name: Verify revisions and toolchain
         shell: pwsh
         run: |
-          $core = Join-Path $env:GITHUB_WORKSPACE core
+          $core = (Join-Path $env:GITHUB_WORKSPACE core).Replace('\','/')
           $opus = Join-Path $env:GITHUB_WORKSPACE opus
           if ((git -C $core rev-parse HEAD).Trim() -ne 'd15662dce2b301b822911422d3f6dec84da98232') { throw 'Unexpected core revision' }
           if ((git -C $opus rev-parse HEAD).Trim() -ne 'ddbe48383984d56acd9e1ab6a090c54ca6b735a6') { throw 'Unexpected Opus revision' }
@@ -42,7 +42,7 @@ jobs:
       - name: Run three isolated upstream audio-level tests
         shell: pwsh
         run: |
-          $core = Join-Path $env:GITHUB_WORKSPACE core
+          $core = (Join-Path $env:GITHUB_WORKSPACE core).Replace('\','/')
           $src = Join-Path $env:RUNNER_TEMP audio-level-harness
           $build = Join-Path $env:RUNNER_TEMP audio-level-build
           New-Item -ItemType Directory -Path $src | Out-Null
@@ -51,18 +51,22 @@ jobs:
           project(offline_audio_level LANGUAGES CXX)
           set(CMAKE_CXX_STANDARD 23)
           set(CMAKE_CXX_STANDARD_REQUIRED ON)
-          set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-          set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-          add_subdirectory("${CORE_SRC}/tests/lib/googletest" gtest EXCLUDE_FROM_ALL)
+          # Upstream vendors the GoogleTest sources, without a nested CMakeLists.
+          add_library(offline_gtest STATIC
+             "${CORE_SRC}/tests/lib/googletest/src/gtest-all.cc"
+             "${CORE_SRC}/tests/lib/googletest/src/gtest_main.cc")
+          target_include_directories(offline_gtest PUBLIC
+             "${CORE_SRC}/tests/lib/googletest/include"
+             PRIVATE "${CORE_SRC}/tests/lib/googletest")
           enable_testing()
           add_executable(offline_audio_level
              "${CORE_SRC}/src/core/party/model/audio_level.cpp"
              "${CORE_SRC}/tests/unit/core/party/model/audio_level_tests.cpp")
           target_include_directories(offline_audio_level PRIVATE "${CORE_SRC}")
-          target_link_libraries(offline_audio_level PRIVATE GTest::gtest_main)
+          target_link_libraries(offline_audio_level PRIVATE offline_gtest)
           add_test(NAME synthetic_audio_level COMMAND offline_audio_level --gtest_filter=AudioLevel.*)
           '@ | Set-Content -LiteralPath (Join-Path $src CMakeLists.txt) -Encoding utf8
-          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC=$core"
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC:PATH=$core"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build $build --config Release --target offline_audio_level --parallel 3
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -73,7 +77,7 @@ jobs:
         run: |
           $src = Join-Path $env:GITHUB_WORKSPACE opus
           $build = Join-Path $env:RUNNER_TEMP opus-build
-          $prefix = Join-Path $env:RUNNER_TEMP opus-prefix
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
           cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCMAKE_INSTALL_PREFIX=$prefix" -DBUILD_TESTING=OFF -DOPUS_BUILD_TESTING=OFF -DOPUS_BUILD_PROGRAMS=OFF -DOPUS_BUILD_SHARED_LIBRARY=OFF
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cmake --build $build --config Release --target opus --parallel 3
@@ -87,8 +91,8 @@ jobs:
         run: |
           $src = Join-Path $env:RUNNER_TEMP core-harness
           $build = Join-Path $env:RUNNER_TEMP core-build
-          $core = Join-Path $env:GITHUB_WORKSPACE core
-          $prefix = Join-Path $env:RUNNER_TEMP opus-prefix
+          $core = (Join-Path $env:GITHUB_WORKSPACE core).Replace('\','/')
+          $prefix = (Join-Path $env:RUNNER_TEMP opus-prefix).Replace('\','/')
           New-Item -ItemType Directory -Path $src | Out-Null
           @'
           cmake_minimum_required(VERSION 3.24)
@@ -124,17 +128,21 @@ jobs:
           endif()
           # Build only a named, reviewed synthetic encoder/decoder test file.
           # No upstream network, account, login, signaling, or session tests.
-          set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
-          set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
-          add_subdirectory("${CORE_SRC}/tests/lib/googletest" gtest EXCLUDE_FROM_ALL)
+          # Upstream vendors the GoogleTest sources, without a nested CMakeLists.
+          add_library(offline_gtest STATIC
+             "${CORE_SRC}/tests/lib/googletest/src/gtest-all.cc"
+             "${CORE_SRC}/tests/lib/googletest/src/gtest_main.cc")
+          target_include_directories(offline_gtest PUBLIC
+             "${CORE_SRC}/tests/lib/googletest/include"
+             PRIVATE "${CORE_SRC}/tests/lib/googletest")
           enable_testing()
           add_executable(offline_voice_frames
              "${CORE_SRC}/tests/unit/core/play/adapters/media/voice_encoder_tests.cpp")
           target_include_directories(offline_voice_frames PRIVATE "${CORE_SRC}")
-          target_link_libraries(offline_voice_frames PRIVATE GTest::gtest_main libchiaking_media_opus)
+          target_link_libraries(offline_voice_frames PRIVATE offline_gtest libchiaking_media_opus)
           add_test(NAME synthetic_voice_frames COMMAND offline_voice_frames --gtest_filter=VoiceEncoder.EncodesSpeechADecoderReadsBack)
           '@ | Set-Content -LiteralPath (Join-Path $src CMakeLists.txt) -Encoding utf8
-          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC=$core" "-DOPUS_PREFIX=$prefix"
+          cmake -S $src -B $build -G 'Visual Studio 17 2022' -A x64 "-DCORE_SRC:PATH=$core" "-DOPUS_PREFIX:PATH=$prefix"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile core and party library, never start a client
         shell: pwsh
