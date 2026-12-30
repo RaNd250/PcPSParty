@@ -8,8 +8,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <numbers>
 #include <opus.h>
 
 using libchiaking::media::AudioDecoder;
@@ -19,6 +22,55 @@ using libchiaking::party::AudioLevel;
 
 static_assert(sizeof(sd_audio_result) == 8 * sizeof(std::uint32_t));
 static_assert(VoiceEncoder::samples_per_frame == 960);
+
+static int check_tone(double frequency, double other_frequency) {
+    auto encoder = VoiceEncoder::create();
+    auto decoder = AudioDecoder::create(AudioFormat{
+        .channels = 1, .bits = 16, .rate = 48000, .frame_size = 960});
+    if (!encoder || !decoder)
+        return SD_AUDIO_CODEC_UNAVAILABLE;
+
+    constexpr double radians = 2.0 * std::numbers::pi / 48000.0;
+    constexpr int warmup = 5;
+    constexpr int measured = 10;
+    std::array<std::int16_t, VoiceEncoder::samples_per_frame> samples{};
+    std::complex<double> target{}, other{};
+    double energy = 0.0;
+    std::size_t sample_index = 0;
+    for (int block = 0; block < warmup + measured; ++block) {
+        for (auto &sample : samples) {
+            sample = static_cast<std::int16_t>(
+                6000.0 * std::sin(radians * frequency * sample_index));
+            ++sample_index;
+        }
+        auto frame = encoder->encode(samples);
+        if (!frame || frame->empty() ||
+            frame->size() > VoiceEncoder::most_frame_bytes)
+            return SD_AUDIO_CODEC_FAILED;
+        auto decoded = decoder->decode(*frame);
+        if (!decoded || decoded->size() != samples.size())
+            return SD_AUDIO_CODEC_FAILED;
+        if (block < warmup)
+            continue;
+
+        for (auto value : *decoded) {
+            const double x = value;
+            const double phase = radians * (sample_index - samples.size());
+            target += x * std::polar(1.0, phase * frequency);
+            other += x * std::polar(1.0, phase * other_frequency);
+            energy += x * x;
+            ++sample_index;
+        }
+        sample_index -= samples.size();
+    }
+
+    // Both tones span whole cycles in 200 ms. Magnitudes tolerate codec delay.
+    constexpr auto count = measured * VoiceEncoder::samples_per_frame;
+    if (energy <= 0.0 || 2.0 * std::norm(target) < 0.5 * count * energy ||
+        std::norm(target) < 10.0 * std::norm(other))
+        return SD_AUDIO_UNEXPECTED_RESULT;
+    return SD_AUDIO_OK;
+}
 
 uint32_t sd_audio_abi_version(void) {
     return SD_AUDIO_ABI_VERSION;
@@ -76,6 +128,12 @@ int sd_audio_run_probe(uint32_t abi_version, uint32_t result_size,
             local.frames != 50 || local.decoded_samples != 48000 ||
             !local.decoded_nonzero_samples)
             return SD_AUDIO_UNEXPECTED_RESULT;
+        const int low = check_tone(440.0, 880.0);
+        if (low != SD_AUDIO_OK)
+            return low;
+        const int high = check_tone(880.0, 440.0);
+        if (high != SD_AUDIO_OK)
+            return high;
         *out = local;
         return SD_AUDIO_OK;
     } catch (...) {

@@ -4,6 +4,7 @@ on:
     branches:
       - qa/native-voice-offline
       - qa/integrated-offline-windows
+      - qa/codec-tone-discrimination
 permissions:
   contents: read
 jobs:

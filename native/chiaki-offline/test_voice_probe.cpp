@@ -28,5 +28,6 @@ int main() {
               << " encoded_bytes=" << result.encoded_bytes
               << " decoded_samples=" << result.decoded_samples
               << " conceal_samples=" << result.concealed_samples
+              << " codec_tones_hz=440,880"
               << " Opus=" << sd_audio_opus_version() << '\n';
 }
