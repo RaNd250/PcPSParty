@@ -11,7 +11,7 @@ $legacyShortcut = Join-Path $programs 'PcPSParty.lnk'
 $marker = 'PcPSParty offline source install v1'
 $files = @(
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
-    'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/tray.py',
+    'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/oauth_demo.py', 'pcpsparty/tray.py',
     'assets/icons/squaddock.svg', 'assets/icons/squaddock-512.png',
     'assets/icons/squaddock.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'

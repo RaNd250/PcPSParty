@@ -1,4 +1,4 @@
-"""Tk desktop demo. It does not initialize any audio or network device."""
+"""Tk desktop demo. No audio or live network services; explicit loopback rehearsal only."""
 
 import tkinter as tk
 from pathlib import Path
@@ -9,6 +9,8 @@ from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
 from .auth import DISCONNECTED, open_official_signin
+from .oauth import OAuthRejected
+from .oauth_demo import LocalBrowserOAuthDemo
 from .tray import WindowsTray
 
 
@@ -26,7 +28,7 @@ class PartyWindow:
         except (tk.TclError, OSError):
             # A missing/unsupported icon must not prevent the window opening.
             pass
-        root.geometry("820x720")
+        root.geometry("900x780")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(2, weight=1)
@@ -41,6 +43,8 @@ class PartyWindow:
         self.controller_timer = None
         self.overlay = DesktopOverlay(root, self.party)
         self.tray = None
+        self.browser_demo = None
+        self.demo_timer = None
         self.exiting = False
         self.icon_path = icons / "squaddock.ico"
 
@@ -131,11 +135,24 @@ class PartyWindow:
 
         account = ttk.LabelFrame(root, text="PlayStation account — not connected", padding=8)
         account.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 8))
-        ttk.Button(account, text="Open PlayStation sign-in in browser", command=self.browser_signin).grid(
+        account.columnconfigure(0, weight=1)
+        ttk.Button(account, text="Open official account page (not connect)", command=self.browser_signin).grid(
             row=0, column=0, padx=4, sticky="w")
         self.account_status = tk.StringVar(value=DISCONNECTED)
-        ttk.Label(account, textvariable=self.account_status, wraplength=480).grid(
-            row=0, column=1, sticky="w", padx=4)
+        ttk.Label(account, textvariable=self.account_status, wraplength=820).grid(
+            row=1, column=0, sticky="w", padx=4)
+        mock_controls = ttk.Frame(account)
+        mock_controls.grid(row=2, column=0, sticky="w", pady=(5, 0))
+        ttk.Button(mock_controls, text="Start local OAuth demo", command=self.start_browser_demo).pack(side="left", padx=4)
+        self.demo_copy = ttk.Button(mock_controls, text="Copy demo URL", command=self.copy_demo_url, state="disabled")
+        self.demo_copy.pack(side="left", padx=4)
+        self.demo_paste = ttk.Button(mock_controls, text="Paste demo callback", command=self.paste_demo_callback, state="disabled")
+        self.demo_paste.pack(side="left", padx=4)
+        self.demo_cancel = ttk.Button(mock_controls, text="Cancel demo", command=self.cancel_browser_demo, state="disabled")
+        self.demo_cancel.pack(side="left", padx=4)
+        self.demo_status = tk.StringVar(value="Local demo only: a real PSN integration still needs provider registration.")
+        ttk.Label(account, textvariable=self.demo_status, wraplength=820).grid(
+            row=3, column=0, sticky="w", padx=4)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -269,6 +286,76 @@ class PartyWindow:
         prefix = "Official account page opened. " if opened else "Could not open browser. "
         self.account_status.set(prefix + DISCONNECTED)
 
+    def _demo_buttons(self, enabled):
+        for button in (self.demo_copy, self.demo_paste, self.demo_cancel):
+            button.configure(state="normal" if enabled else "disabled")
+
+    def start_browser_demo(self, opener=None):
+        self._stop_browser_demo()
+        try:
+            self.browser_demo = LocalBrowserOAuthDemo(approved_mock=True)
+        except (OSError, OAuthRejected):
+            self.demo_status.set("Local demo unavailable — no PSN session")
+            self._demo_buttons(False)
+            return
+        self._demo_buttons(True)
+        if self.browser_demo.open(opener):
+            self.demo_status.set(self.browser_demo.status)
+        else:
+            self.demo_status.set("Browser unavailable. Use Copy demo URL; local demo only.")
+        self.demo_timer = self.root.after(150, self._poll_browser_demo)
+
+    def copy_demo_url(self):
+        flow = self.browser_demo
+        if flow is None or not flow.pending:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(flow.browser_url)
+            self.demo_status.set("Local demo URL copied. Open it in your browser.")
+        except tk.TclError:
+            self.demo_status.set("Could not copy local demo URL.")
+
+    def paste_demo_callback(self):
+        flow = self.browser_demo
+        if flow is None or not flow.pending:
+            return
+        value = simpledialog.askstring(
+            "Local mock callback only",
+            "Paste this local demo's exact loopback callback URL, not a PlayStation or other login URL.",
+            parent=self.root,
+        )
+        if value is None or flow is not self.browser_demo:
+            return
+        try:
+            self.demo_status.set(flow.complete_manual(value))
+        except OAuthRejected:
+            self.demo_status.set("Only the current local demo callback is accepted.")
+
+    def _poll_browser_demo(self):
+        self.demo_timer = None
+        flow = self.browser_demo
+        if flow is None:
+            return
+        if flow.pending:
+            self.demo_timer = self.root.after(150, self._poll_browser_demo)
+            return
+        self.demo_status.set(flow.status)
+        self._stop_browser_demo()
+
+    def _stop_browser_demo(self):
+        if self.demo_timer is not None:
+            self.root.after_cancel(self.demo_timer)
+            self.demo_timer = None
+        flow, self.browser_demo = self.browser_demo, None
+        if flow is not None:
+            flow.close()
+        self._demo_buttons(False)
+
+    def cancel_browser_demo(self):
+        self._stop_browser_demo()
+        self.demo_status.set("Local demo cancelled — no PSN session")
+
     def toggle_overlay(self):
         if self.overlay.visible:
             self.overlay.hide()
@@ -314,6 +401,7 @@ class PartyWindow:
         if self.exiting:
             return
         self.exiting = True
+        self._stop_browser_demo()
         if self.tray is not None:
             self.tray.close()
             self.tray = None

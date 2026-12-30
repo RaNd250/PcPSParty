@@ -1,6 +1,6 @@
 # PSN login plan (research gate)
 
-Status: design only, updated 30 December 2026. SquadDock is an independent,
+Status: local browser rehearsal implemented; live integration design only, updated 30 December 2026. SquadDock is an independent,
 unofficial Windows prototype. Its current login and party backend are simulated;
 nothing here is a supported Sony integration or permission to access PSN.
 
@@ -70,7 +70,7 @@ application was independently verified.
 
 ## Local engineering milestone (offline only)
 
-Continue with an injectable mock authorization provider and synthetic accounts.
+The local-only browser rehearsal uses a temporary random loopback port and the existing synthetic OAuth exchange. Explicit approval in the default browser returns automatically; manual one-time paste is limited to the exact synthetic callback generated for that run. Cancel, denial and expiry terminate the mock. The local demo never asks for a real account or accepts a Sony URL.
 No external traffic, real PSN requests or data from the proprietary APK.
 
 - Model an explicit signed-out -> authorizing -> account confirmation ->
