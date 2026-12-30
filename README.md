@@ -19,4 +19,8 @@ See [research milestones](docs/research.md).
 
 ## License
 
-MIT for original contributions in this repository. Third-party products and trademarks belong to their respective owners.
+SquadDock is licensed under the GNU Affero General Public License, version 3 or (at your option) any later version (**AGPL-3.0-or-later**). See [LICENSE](LICENSE). Previously distributed MIT-licensed material retains its existing permissions and copyright notice in [LICENSES/MIT.txt](LICENSES/MIT.txt).
+
+We gratefully acknowledge the Chiaki-ng contributors and the open-source libraries used in our research builds. See [Third-party notices and upstream repositories](THIRD_PARTY_NOTICES.md) for precise source provenance, licenses and what is actually used. Dependencies retain their original licenses. Third-party trademarks belong to their respective owners.
+
+The main branch currently contains project documentation only; the implementation and research builds are in draft pull requests. No live PSN client or signed release is available yet.
