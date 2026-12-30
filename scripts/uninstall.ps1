@@ -22,11 +22,11 @@ $files = @(
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
     'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/tray.py',
     'assets/icons/pcpsparty.svg', 'assets/icons/pcpsparty-512.png',
-    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE',
+    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
 )
 # Refuse to traverse nested linked directories: inspect the expected tree only.
-foreach ($rel in @('pcpsparty','assets','assets/icons','scripts')) {
+foreach ($rel in @('pcpsparty','assets','assets/icons','scripts','LICENSES')) {
     $dir = Join-Path $install $rel
     if ((Test-Path -LiteralPath $dir) -and ((Get-Item -LiteralPath $dir).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
         throw "Installation directory is a link: $rel. No project files removed."
@@ -37,7 +37,7 @@ foreach ($rel in $files) {
     if (Test-Path -LiteralPath $file -PathType Leaf) { Remove-Item -LiteralPath $file }
 }
 Remove-Item -LiteralPath $markerPath
-foreach ($rel in @('pcpsparty','assets/icons','assets','scripts')) {
+foreach ($rel in @('pcpsparty','assets/icons','assets','scripts','LICENSES')) {
     $dir = Join-Path $install $rel
     if ((Test-Path -LiteralPath $dir -PathType Container) -and -not (Get-ChildItem -LiteralPath $dir -Force | Select-Object -First 1)) {
         Remove-Item -LiteralPath $dir

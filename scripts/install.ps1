@@ -11,7 +11,7 @@ $files = @(
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
     'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/tray.py',
     'assets/icons/pcpsparty.svg', 'assets/icons/pcpsparty-512.png',
-    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE',
+    'assets/icons/pcpsparty.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
 )
 if (Test-Path -LiteralPath $install) { throw 'PcPSParty installation folder already exists. Review and uninstall the previous source installation first.' }

@@ -19,7 +19,7 @@ See [research milestones](docs/research.md).
 
 ## License
 
-MIT for original contributions in this repository. Third-party products and trademarks belong to their respective owners.
+PcPSParty is distributed under the GNU Affero General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Earlier MIT-licensed material retains its existing permissions and notice in [LICENSES/MIT.txt](LICENSES/MIT.txt). Third-party products and trademarks belong to their respective owners. No chiaki-ng-core source or binary is included yet.
 
 ## Run the offline desktop prototype
 
@@ -60,7 +60,7 @@ References: [SDL2 button enum](https://wiki.libsdl.org/SDL2/SDL_GameControllerBu
 
 ### Windows per-user source installer
 
-A free PowerShell installer is provided for Windows with an existing Python 3.11+ and Tkinter. It copies original project files into `%LOCALAPPDATA%\PcPSParty`, creates a Start menu shortcut with the original project icon, and includes the MIT license and runtime notices. No administrator access, bundled Python/SDL2, or external download is required. Review the script and run it from the checked-out project:
+A free PowerShell installer is provided for Windows with an existing Python 3.11+ and Tkinter. It copies original project files into `%LOCALAPPDATA%\PcPSParty`, creates a Start menu shortcut with the original project icon, and includes the AGPL license, preserved MIT notice and runtime notices. No administrator access, bundled Python/SDL2, or external download is required. Review the script and run it from the checked-out project:
 
 ```powershell
 .\scripts\install.ps1 -PythonExe "C:\path\to\python.exe"

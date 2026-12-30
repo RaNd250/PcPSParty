@@ -52,3 +52,5 @@ capture/playback and safe device loss; connect two test peers over loopback
 using generated audio; verify real local indicators, mute, PTT and disconnect;
 only then evaluate a documented, authorized service integration. No external
 signaling or voice servers are needed for the initial local tests.
+
+The AGPL-3.0-or-later chiaki-ng-core library is being evaluated separately for Windows feasibility. The provider remains disconnected; an offline build or test pass does not establish authorization to connect to PSN. The repository's previous MIT notice is retained, and any combined distribution must comply with upstream and dependency terms.
