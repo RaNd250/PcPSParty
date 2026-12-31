@@ -15,6 +15,7 @@ def _check(condition, detail):
 
 def run_mic_smoke(root, window_factory):
     created = []
+    played = []
 
     class SyntheticMeter:
         def __init__(self):
@@ -39,10 +40,13 @@ def run_mic_smoke(root, window_factory):
     mic_meter._load_winmm = prohibit_device
     app = None
     try:
-        app = window_factory(root, mic_factory=SyntheticMeter)
+        app = window_factory(root, mic_factory=SyntheticMeter, speaker_player=played.append)
         root.update_idletasks()
         root.update()
         _check(app.mic_diagnostic is None, "device opened during startup")
+        _check(not played, "speaker played at startup")
+        app.speaker_button.invoke()
+        _check(len(played) == 1 and played[0][:4] == b"RIFF", "speaker test did not make local PCM")
         app.open_local_mic()
         root.update()
         diagnostic = app.mic_diagnostic

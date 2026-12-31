@@ -10,14 +10,16 @@ from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
 from .auth import DISCONNECTED, open_official_signin
 from .oauth import OAuthRejected
-from .oauth_demo import CANCELLED, LocalBrowserOAuthDemo
+from .oauth_demo import CANCELLED, COMPLETE, LocalBrowserOAuthDemo
+from .demo_session import DemoSession
+from .speaker_test import play_test_tone
 from .tray import WindowsTray
 from .mic_dialog import MicDiagnosticWindow
 from .mic_meter import WindowsMicMeter
 
 
 class PartyWindow:
-    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None) -> None:
+    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None, speaker_player=None) -> None:
         self.root, self.party = root, party or Party()
         root.title(f"{APP_NAME} | Offline prototype")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -47,6 +49,9 @@ class PartyWindow:
         self.tray = None
         self.browser_demo = None
         self.demo_timer = None
+        self.demo_session = DemoSession()
+        self.demo_session_timer = None
+        self.speaker_player = speaker_player
         self.exiting = False
         self.mic_diagnostic = None
         self.mic_factory = mic_factory if mic_factory is not None else WindowsMicMeter
@@ -112,6 +117,9 @@ class PartyWindow:
             row=5, column=0, sticky="w", pady=6)
         ttk.Button(right, text="Local microphone test", command=self.open_local_mic).grid(
             row=6, column=0, sticky="ew", pady=2)
+        self.speaker_button = ttk.Button(right, text="Play local test tone", command=self.test_speaker,
+                                         state="normal" if sys.platform == "win32" or speaker_player is not None else "disabled")
+        self.speaker_button.grid(row=7, column=0, sticky="ew", pady=2)
         ttk.Label(root, textvariable=self.error, foreground="#B00020",
                   padding=(12, 2)).grid(row=3, column=0, sticky="w")
         ttk.Label(root, text="Open Mic is default in joined demo rooms. Mute or leave to stop the indicator. PTT is optional; Esc releases it.",
@@ -160,6 +168,15 @@ class PartyWindow:
         self.demo_status = tk.StringVar(value="Local demo only: a real PSN integration still needs provider registration.")
         ttk.Label(account, textvariable=self.demo_status, wraplength=820).grid(
             row=3, column=0, sticky="w", padx=4)
+
+        demo_session_row = ttk.Frame(account)
+        demo_session_row.grid(row=4, column=0, sticky="w")
+        self.demo_session_status = tk.StringVar(value="Local demo session: signed out")
+        ttk.Label(demo_session_row, textvariable=self.demo_session_status).pack(side="left", padx=4)
+        self.demo_confirm = ttk.Button(demo_session_row, text="Confirm demo account", command=self.confirm_demo_account, state="disabled")
+        self.demo_confirm.pack(side="left", padx=4)
+        self.demo_signout = ttk.Button(demo_session_row, text="Sign out demo", command=self.sign_out_demo, state="disabled")
+        self.demo_signout.pack(side="left", padx=4)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -309,7 +326,7 @@ class PartyWindow:
             button.configure(state="normal" if enabled else "disabled")
 
     def start_browser_demo(self, opener=None):
-        self._stop_browser_demo()
+        self.sign_out_demo()
         try:
             self.browser_demo = LocalBrowserOAuthDemo(approved_mock=True)
         except (OSError, OAuthRejected):
@@ -358,8 +375,12 @@ class PartyWindow:
         if flow.pending:
             self.demo_timer = self.root.after(150, self._poll_browser_demo)
             return
-        self.demo_status.set(flow.status)
+        status = flow.status
+        self.demo_status.set(status)
         self._stop_browser_demo()
+        if status == COMPLETE:
+            self.demo_session.authorize()
+            self._refresh_demo_session()
 
     def _stop_browser_demo(self):
         if self.demo_timer is not None:
@@ -371,8 +392,41 @@ class PartyWindow:
         self._demo_buttons(False)
 
     def cancel_browser_demo(self):
-        self._stop_browser_demo()
+        self.sign_out_demo()
         self.demo_status.set(CANCELLED)
+
+    def _refresh_demo_session(self):
+        if self.demo_session_timer is not None:
+            self.root.after_cancel(self.demo_session_timer)
+            self.demo_session_timer = None
+        state = self.demo_session.state
+        labels = {
+            "confirm": "Local demo: confirm synthetic account only",
+            "signed-in": "Local demo account confirmed (no PSN session)",
+            "expired": "Local demo session expired",
+            "signed-out": "Local demo session: signed out",
+        }
+        self.demo_session_status.set(labels[state])
+        self.demo_confirm.configure(state="normal" if state == "confirm" else "disabled")
+        self.demo_signout.configure(state="normal" if state in ("confirm", "signed-in") else "disabled")
+        if state in ("confirm", "signed-in"):
+            self.demo_session_timer = self.root.after(500, self._refresh_demo_session)
+
+    def confirm_demo_account(self):
+        self.demo_session.confirm()
+        self._refresh_demo_session()
+
+    def sign_out_demo(self):
+        self._stop_browser_demo()
+        self.demo_session.sign_out()
+        self._refresh_demo_session()
+
+    def test_speaker(self):
+        self.error.set("")
+        try:
+            play_test_tone(self.speaker_player)
+        except (ImportError, OSError, RuntimeError):
+            self.error.set("Local speaker test unavailable. Check Windows output device.")
 
     def toggle_overlay(self):
         if self.overlay.visible:
@@ -444,7 +498,7 @@ class PartyWindow:
             return
         self.exiting = True
         self._close_mic()
-        self._stop_browser_demo()
+        self.sign_out_demo()
         if self.tray is not None:
             self.tray.close()
             self.tray = None

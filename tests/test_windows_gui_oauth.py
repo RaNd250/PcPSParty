@@ -78,6 +78,13 @@ class WindowsBrowserOAuthGuiTests(unittest.TestCase):
             self.app.paste_demo_callback()
             paste.assert_called_once()
             self.wait_for_finish(COMPLETE, flow)
+            self.assertEqual(self.app.demo_session.state, "confirm")
+            self.app.demo_confirm.invoke()
+            self.assertEqual(self.app.demo_session.state, "signed-in")
+            self.assertEqual(self.app.account_status.get(), DISCONNECTED)
+            self.app.demo_signout.invoke()
+            self.assertEqual(self.app.demo_session.state, "signed-out")
+            self.assertIsNone(self.app.demo_session_timer)
 
 
 if __name__ == "__main__":
