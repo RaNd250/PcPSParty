@@ -130,6 +130,14 @@ void test_c_abi_null_safety() {
   CHECK(sb_send_microphone(nullptr, samples, 960) == SB_ERR_NOT_OPEN);
   CHECK(sb_send_microphone(static_cast<SbBridge*>(nullptr), nullptr, 960) ==
         SB_ERR_NOT_OPEN);
+  const char* err = nullptr;
+  char* friends = reinterpret_cast<char*>(1);
+  CHECK(sb_friends_json(nullptr, &friends, &err) == SB_ERR_NOT_OPEN);
+  CHECK(friends == nullptr);
+  CHECK(sb_friends_json(nullptr, nullptr, nullptr) == SB_ERR_NOT_OPEN);
+  CHECK(sb_start_party(nullptr, 1) == SB_ERR_NOT_OPEN);
+  CHECK(sb_invite_friends(nullptr, "1") == SB_ERR_INVALID_ARG);
+  CHECK(sb_invite_friends(nullptr, nullptr) == SB_ERR_INVALID_ARG);
 }
 
 void test_open_flow() {
@@ -149,6 +157,17 @@ void test_open_flow() {
   short samples[960] = {};
   CHECK(sb_send_microphone(bridge, samples, 960) == SB_ERR_NOT_SIGNED_IN);
   CHECK(sb_sign_in_npsso(bridge, "") == SB_ERR_INVALID_ARG);
+  // Friends/party management is fail-closed while signed out.
+  const char* frerr = nullptr;
+  char* frjson = reinterpret_cast<char*>(1);
+  CHECK(sb_friends_json(bridge, &frjson, &frerr) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(frjson == nullptr);
+  CHECK(frerr != nullptr);
+  CHECK(sb_start_party(bridge, 1) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(sb_invite_friends(bridge, "1") == SB_ERR_NOT_SIGNED_IN);
+  CHECK(sb_invite_friends(bridge, "") == SB_ERR_INVALID_ARG);
+  CHECK(sb_invite_friends(bridge, "abc") == SB_ERR_INVALID_ARG);
+  CHECK(sb_invite_friends(bridge, nullptr) == SB_ERR_INVALID_ARG);
   char* json = sb_status_json(bridge);
   CHECK(json != nullptr);
   if (json != nullptr) {
@@ -180,6 +199,16 @@ void test_injected_factory_sign_in_fails_offline() {
   CHECK(bridge.enable_microphone() == SB_ERR_NOT_SIGNED_IN);
   short samples[960] = {};
   CHECK(bridge.send_microphone(samples) == SB_ERR_NOT_SIGNED_IN);
+  // Friends/party management is fail-closed while signed out, and none of
+  // it dispatches a status snapshot.
+  auto friends = bridge.friends_json();
+  CHECK(!friends.has_value());
+  if (!friends) CHECK_EQ(friends.error(), SB_ERR_NOT_SIGNED_IN);
+  CHECK_EQ(bridge.start_party(true), SB_ERR_NOT_SIGNED_IN);
+  CHECK_EQ(bridge.invite_friends("1"), SB_ERR_NOT_SIGNED_IN);
+  CHECK_EQ(bridge.invite_friends(" 1 , 2 "), SB_ERR_NOT_SIGNED_IN);
+  CHECK_EQ(bridge.invite_friends(""), SB_ERR_INVALID_ARG);
+  CHECK_EQ(bridge.invite_friends("abc"), SB_ERR_INVALID_ARG);
   CHECK(status_calls == 0);  // nothing dispatched: no visit, failed sign-in
   CHECK(bridge.mute() == SB_OK);
   CHECK(status_calls == 1);  // mute pushes a snapshot

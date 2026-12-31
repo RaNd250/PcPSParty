@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// squadbridge: a stable C ABI over chiaki-ng-core's PSN sign-in and party
-// voice. Research prototype: not a Sony-sanctioned integration, not wired
-// into the SquadDock GUI, and not for release until the project's release
+// squadbridge: a stable C ABI over chiaki-ng-core's PSN sign-in, party
+// voice, friends and party-management APIs, consumed by the SquadDock GUI
+// through pcpsparty/squadbridge.py. Research prototype: not a Sony-
+// sanctioned integration, and not for release until the project's release
 // gate is satisfied.
 //
 // Threading: every sb_* function may be called from one thread at a time;
@@ -50,6 +51,7 @@ enum {
   SB_ERR_NOT_IN_PARTY = -10,     /* no active visit */
   SB_ERR_ALREADY_IN_PARTY = -11, /* leave before joining another party */
   SB_ERR_MIC_DISABLED = -12,     /* microphone not enabled or visit not live */
+  SB_ERR_PSN_FAILED = -13,       /* PSN did not answer or refused the call */
 };
 
 typedef struct SbBridge SbBridge;
@@ -97,6 +99,37 @@ int SQUADBRIDGE_API sb_send_microphone(SbBridge* bridge, const short* samples, s
    sb_free_string. NULL on failure. */
 char* SQUADBRIDGE_API sb_status_json(SbBridge* bridge);
 void SQUADBRIDGE_API sb_free_string(char* text);
+
+/* Friends and party creation/invitations (chiaki-ng-core's consoles and
+   session-manager APIs). Each call blocks for its PSN round trips: run them
+   on a worker thread, never on the GUI thread. Research features: friend
+   data is personal information, held in memory only, never logged or
+   persisted.
+
+   Returns an SB_ERR_* result code. On SB_OK, *json_out is set to a
+   heap-allocated JSON array (free with sb_free_string), online friends
+   first, stable keys:
+   [{"account_id":"<decimal>","online_id":"<name>","online":true,
+     "playing":"<title or empty>"}]
+   On failure *json_out is NULL and, when err_out is not NULL, it is set to
+   a static message explaining why (the same policy as sb_open's err_out). */
+int SQUADBRIDGE_API sb_friends_json(SbBridge* bridge, char** json_out,
+                                    const char** err_out);
+
+/* Starts a new invite-only party with the signed-in user as its first
+   member and voice chat on, and joins it as the active visit. The party's
+   session id arrives through sb_status once PSN has created it
+   (party.party_id); friends are invited to it with sb_invite_friends.
+   Refuses with SB_ERR_ALREADY_IN_PARTY while a visit is active. */
+int SQUADBRIDGE_API sb_start_party(SbBridge* bridge, int bridge_only);
+
+/* Invites friends to the party the bridge is currently in (the one
+   sb_join or sb_start_party established). account_ids_csv is a comma-
+   separated list of decimal account ids as returned by sb_friends_json;
+   empty entries are ignored, any other malformed entry fails the whole
+   call with SB_ERR_INVALID_ARG. SB_ERR_NOT_IN_PARTY when no visit is
+   active or PSN has not named the party yet. */
+int SQUADBRIDGE_API sb_invite_friends(SbBridge* bridge, const char* account_ids_csv);
 
 #ifdef __cplusplus
 }

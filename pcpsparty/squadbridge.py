@@ -39,6 +39,7 @@ SB_ERR_JOIN_REFUSED = -9
 SB_ERR_NOT_IN_PARTY = -10
 SB_ERR_ALREADY_IN_PARTY = -11
 SB_ERR_MIC_DISABLED = -12
+SB_ERR_PSN_FAILED = -13
 
 ERROR_TEXT = {
     SB_OK: "ok",
@@ -54,6 +55,7 @@ ERROR_TEXT = {
     SB_ERR_NOT_IN_PARTY: "not in a party",
     SB_ERR_ALREADY_IN_PARTY: "already in a party; leave first",
     SB_ERR_MIC_DISABLED: "microphone not enabled or the visit is not live",
+    SB_ERR_PSN_FAILED: "PSN did not answer the request",
 }
 
 SAMPLES_PER_FRAME = 960  # 20 ms at 48 kHz, int16 mono
@@ -100,6 +102,17 @@ def format_status(status: dict | None) -> str:
         if names:
             line += f" — {len(members)}: {names}"
     return line
+
+
+def parse_friends(text: str | None) -> list[dict] | None:
+    """Decode a native friends snapshot; None when absent or malformed."""
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, list) else None
 
 
 def silence_frame() -> bytes:
@@ -278,6 +291,13 @@ class SquadBridge:
         lib.sb_send_microphone.restype = ctypes.c_int
         lib.sb_status_json.restype = void_p
         lib.sb_status_json.argtypes = [void_p]
+        lib.sb_friends_json.restype = ctypes.c_int
+        lib.sb_friends_json.argtypes = [void_p, ctypes.POINTER(void_p),
+                                        ctypes.POINTER(ctypes.c_char_p)]
+        lib.sb_start_party.argtypes = [void_p, ctypes.c_int]
+        lib.sb_start_party.restype = ctypes.c_int
+        lib.sb_invite_friends.argtypes = [void_p, ctypes.c_char_p]
+        lib.sb_invite_friends.restype = ctypes.c_int
         lib.sb_free_string.argtypes = [void_p]
 
     @property
@@ -341,6 +361,42 @@ class SquadBridge:
             return parse_status(text.decode("utf-8", "replace") if text else None)
         finally:
             self._lib.sb_free_string(raw)
+
+    def friends_json(self) -> tuple[list[dict] | None, int]:
+        """Fetch the PSN friends list; ``(friends, code)``.
+
+        ``friends`` is None on failure, when ``code`` explains why. The list
+        blocks on a PSN round trip, so call it from a worker thread.
+        """
+        if self._closed or not self._handle:
+            return None, SB_ERR_NOT_OPEN
+        raw = ctypes.c_void_p()
+        err = ctypes.c_char_p()
+        try:
+            code = self._lib.sb_friends_json(self._handle, ctypes.byref(raw),
+                                             ctypes.byref(err))
+        except AttributeError:
+            # An older library without this symbol degrades like an error.
+            return None, SB_ERR_INTERNAL
+        if code != SB_OK or not raw:
+            return None, code if code != SB_OK else SB_ERR_INTERNAL
+        try:
+            text = ctypes.cast(raw, ctypes.c_char_p).value
+            friends = parse_friends(text.decode("utf-8", "replace") if text else None)
+            return friends, SB_OK if friends is not None else SB_ERR_INTERNAL
+        finally:
+            self._lib.sb_free_string(raw)
+
+    def start_party(self, *, bridge_only: bool = True) -> int:
+        if self._closed:
+            return SB_ERR_NOT_OPEN
+        return self._lib.sb_start_party(self._handle, 1 if bridge_only else 0)
+
+    def invite_friends(self, account_ids_csv: str) -> int:
+        if self._closed:
+            return SB_ERR_NOT_OPEN
+        return self._lib.sb_invite_friends(self._handle,
+                                           account_ids_csv.encode("utf-8"))
 
     def close(self) -> None:
         if not self._closed and self._handle:

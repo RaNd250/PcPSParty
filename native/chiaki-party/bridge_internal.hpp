@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -28,6 +29,7 @@ namespace cn = libchiaking;
 namespace party = libchiaking::party;
 namespace users = libchiaking::users;
 namespace pf = libchiaking::platform;
+namespace consoles = libchiaking::consoles;
 
 struct BridgeCallbacks {
   std::function<void(const std::string& status_json)> on_status;
@@ -78,6 +80,14 @@ class Bridge final : public party::VoiceChatListener {
   int mute();
   int send_microphone(std::span<const std::int16_t> pcm);
   std::string status_json() const;
+
+  // Friends and party management (chiaki-ng-core consoles/session-manager
+  // APIs). Each blocks for its PSN round trips; the mutex serializes them
+  // like every other call. friends_json returns the JSON array or an
+  // SB_ERR_* code; start_party/invite_friends map to C result codes.
+  std::expected<std::string, int> friends_json();
+  int start_party(bool bridge_only);
+  int invite_friends(std::string_view account_ids_csv);
 
   // party::VoiceChatListener. Called on bridge threads; neither override
   // takes the mutex, and neither re-enters the adapter.

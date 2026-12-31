@@ -228,6 +228,9 @@ class PartyWindow:
         self.party_leave = ttk.Button(join_row, text="Leave",
                                       command=self.party_leave_clicked, state="disabled")
         self.party_leave.pack(side="left", padx=4)
+        self.party_create = ttk.Button(join_row, text="Create party",
+                                       command=self.party_create_clicked, state="disabled")
+        self.party_create.pack(side="left", padx=4)
         mic_row = ttk.Frame(party_frame)
         mic_row.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         self.party_mic = ttk.Button(mic_row, text="Enable mic",
@@ -244,20 +247,48 @@ class PartyWindow:
             mic_row, text="Party speaker: off",
             command=self.party_speaker_clicked, state="disabled")
         self.party_speaker_button.pack(side="left", padx=4)
+        friends_frame = ttk.LabelFrame(party_frame, text="PSN friends", padding=4)
+        friends_frame.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        friends_frame.columnconfigure(0, weight=1)
+        friends_buttons = ttk.Frame(friends_frame)
+        friends_buttons.grid(row=0, column=0, sticky="w")
+        self.party_refresh_friends = ttk.Button(
+            friends_buttons, text="Load friends",
+            command=self.party_refresh_friends_clicked, state="disabled")
+        self.party_refresh_friends.pack(side="left", padx=4)
+        self.party_invite = ttk.Button(
+            friends_buttons, text="Invite selected",
+            command=self.party_invite_clicked, state="disabled")
+        self.party_invite.pack(side="left", padx=4)
+        self.friends_note = tk.StringVar(value="Load the friends list after signing in.")
+        ttk.Label(friends_buttons, textvariable=self.friends_note,
+                  wraplength=560).pack(side="left", padx=8)
+        self.friends_tree = ttk.Treeview(
+            friends_frame, columns=("name", "status", "playing"), height=6,
+            selectmode="extended")
+        self.friends_tree.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        self.friends_tree.heading("name", text="Friend")
+        self.friends_tree.heading("status", text="Status")
+        self.friends_tree.heading("playing", text="Playing")
+        self.friends_tree.column("name", width=180)
+        self.friends_tree.column("status", width=80)
+        self.friends_tree.column("playing", width=240)
+        self.party_friend_ids = {}
         self.party_status = tk.StringVar(value="Native bridge not loaded")
         ttk.Label(party_frame, textvariable=self.party_status,
-                  wraplength=820).grid(row=3, column=0, sticky="w", padx=4, pady=(6, 0))
+                  wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(6, 0))
         self.party_audio_status = tk.StringVar(value="capture off • speaker off")
         ttk.Label(party_frame, textvariable=self.party_audio_status,
-                  wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(2, 0))
+                  wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(2, 0))
         ttk.Label(
             party_frame,
             text="Research build: paste an NPSSO from playstation.net (Sign-in Security "
                  "\u2192 Generate). It is held in memory only, never logged or saved. "
                  "Not a Sony-sanctioned integration. Microphone capture runs only "
                  "after Enable mic and stops on Mute/Leave; party audio plays only "
-                 "while the speaker is on.",
-            wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(2, 0))
+                 "while the speaker is on. Friends are fetched live from PSN and "
+                 "shown in memory only.",
+            wraplength=820).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
         self.party_bridge = None
         self.party_busy = False
         self.party_note = ""
@@ -532,11 +563,16 @@ class PartyWindow:
             code = squadbridge.SB_ERR_INTERNAL
             try:
                 result = action()
-                code = squadbridge.SB_OK if result is None else result
+                if isinstance(result, tuple):
+                    result, code = result
+                else:
+                    code = squadbridge.SB_OK if result is None else result
             except Exception as exc:  # a bridge fault must not kill the app
                 self.party_events.put(("error", f"{type(exc).__name__}: {exc}"))
                 self.party_events.put(("code", code))
                 return
+            if code == squadbridge.SB_OK and isinstance(result, list):
+                self.party_events.put(("friends", result))
             if code == squadbridge.SB_OK and on_ok is not None:
                 try:
                     on_ok()  # local follow-up (e.g. start a voice session)
@@ -560,6 +596,8 @@ class PartyWindow:
                     parsed = squadbridge.parse_status(value)
                     self.party_last_status = parsed
                     self.party_note = ""
+                elif kind == "friends":
+                    self._render_friends(value)
                 elif kind == "code":
                     self.party_busy = False
                     if value != squadbridge.SB_OK:
@@ -604,6 +642,13 @@ class PartyWindow:
             state="normal" if signed_in and not party and not busy else "disabled")
         self.party_leave.configure(
             state="normal" if party and not busy else "disabled")
+        self.party_create.configure(
+            state="normal" if signed_in and not party and not busy else "disabled")
+        self.party_refresh_friends.configure(
+            state="normal" if signed_in and not busy else "disabled")
+        self.party_invite.configure(
+            state="normal" if live and not busy and self.party_friend_ids
+            else "disabled")
         self.party_mic.configure(
             state="normal" if live and not mic_on and not busy else "disabled")
         self.party_mute.configure(
@@ -630,6 +675,9 @@ class PartyWindow:
 
     def party_sign_out(self):
         self.party_last_status = None
+        self.friends_tree.delete(*self.friends_tree.get_children())
+        self.party_friend_ids.clear()
+        self.friends_note.set("Load the friends list after signing in.")
         self._stop_party_capture()
         self._stop_party_speaker()
         bridge = self.party_bridge
@@ -660,6 +708,45 @@ class PartyWindow:
     def party_send_silence(self):
         bridge = self.party_bridge
         self._party_call(lambda: bridge.send_microphone_frame(squadbridge.silence_frame()))
+
+    def party_refresh_friends_clicked(self):
+        bridge = self.party_bridge
+        self.friends_note.set("Loading PSN friends…")
+        self._party_call(bridge.friends_json)
+
+    def _render_friends(self, friends):
+        self.friends_tree.delete(*self.friends_tree.get_children())
+        self.party_friend_ids.clear()
+        for friend in friends:
+            if not isinstance(friend, dict):
+                continue
+            account_id = str(friend.get("account_id", ""))
+            if not account_id:
+                continue
+            status = "online" if friend.get("online") else "offline"
+            iid = self.friends_tree.insert(
+                "", tk.END,
+                values=(friend.get("online_id") or "?", status,
+                        friend.get("playing") or ""))
+            self.party_friend_ids[iid] = account_id
+        self.friends_note.set(f"{len(self.party_friend_ids)} friends loaded.")
+
+    def party_create_clicked(self):
+        bridge = self.party_bridge
+        bridge_only = self.party_bridge_only.get()
+        self.friends_note.set("Starting a new party…")
+        self._party_call(lambda: bridge.start_party(bridge_only=bridge_only))
+
+    def party_invite_clicked(self):
+        selected = self.friends_tree.selection()
+        ids = [self.party_friend_ids[iid] for iid in selected
+               if iid in self.party_friend_ids]
+        if not ids:
+            self.friends_note.set("Select at least one friend to invite.")
+            return
+        bridge = self.party_bridge
+        self.friends_note.set(f"Inviting {len(ids)} friend(s)…")
+        self._party_call(lambda: bridge.invite_friends(",".join(ids)))
 
     # --- Party voice sessions (party_audio.py) --------------------------
 

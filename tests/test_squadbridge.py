@@ -76,6 +76,19 @@ class PureHelperTests(unittest.TestCase):
             "problem": "timeout", "members": []}}
         self.assertIn("timeout", squadbridge.format_status(failed))
 
+    def test_parse_friends(self):
+        self.assertEqual(
+            squadbridge.parse_friends(
+                '[{"account_id":"1","online_id":"a","online":true,'
+                '"playing":""}]'),
+            [{"account_id": "1", "online_id": "a", "online": True,
+              "playing": ""}])
+        self.assertEqual(squadbridge.parse_friends("[]"), [])
+        self.assertIsNone(squadbridge.parse_friends(None))
+        self.assertIsNone(squadbridge.parse_friends(""))
+        self.assertIsNone(squadbridge.parse_friends("not json"))
+        self.assertIsNone(squadbridge.parse_friends('{"signed_in":false}'))
+
     def test_silence_frame_shape(self):
         frame = squadbridge.silence_frame()
         self.assertEqual(len(frame), squadbridge.SAMPLES_PER_FRAME * 2)
@@ -185,6 +198,17 @@ class LibraryDegradationTests(unittest.TestCase):
             self.assertEqual(bridge.mute(), squadbridge.SB_OK)
             self.assertEqual(bridge.send_microphone_frame(b"short"),
                              squadbridge.SB_ERR_INVALID_ARG)
+            # Friends/party management is fail-closed while signed out:
+            # rejected without any network call.
+            friends, code = bridge.friends_json()
+            self.assertIsNone(friends)
+            self.assertEqual(code, squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.start_party(),
+                             squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.invite_friends("1"),
+                             squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.invite_friends(""),
+                             squadbridge.SB_ERR_INVALID_ARG)
             status = bridge.status()
             self.assertIsInstance(status, dict)
             self.assertFalse(status.get("signed_in"))
@@ -193,7 +217,10 @@ class LibraryDegradationTests(unittest.TestCase):
         self.assertTrue(bridge.closed)
         # Calls after close are inert, not crashes.
         self.assertEqual(bridge.join("1"), squadbridge.SB_ERR_NOT_OPEN)
+        self.assertEqual(bridge.start_party(), squadbridge.SB_ERR_NOT_OPEN)
+        self.assertEqual(bridge.invite_friends("1"), squadbridge.SB_ERR_NOT_OPEN)
         self.assertIsNone(bridge.status())
+        self.assertEqual(bridge.friends_json(), (None, squadbridge.SB_ERR_NOT_OPEN))
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows Tk lifecycle only")
@@ -214,7 +241,8 @@ class WindowsPartyGuiTests(unittest.TestCase):
             self.assertIsNone(app.party_bridge)
             buttons = (app.party_signin, app.party_signout, app.party_join,
                        app.party_leave, app.party_mic, app.party_mute,
-                       app.party_silence)
+                       app.party_silence, app.party_create,
+                       app.party_refresh_friends, app.party_invite)
             for button in buttons:
                 self.assertEqual(str(button["state"]), "disabled")
             self.assertIn("Native bridge", app.party_status.get())

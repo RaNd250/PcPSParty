@@ -62,6 +62,23 @@ int map_sign_in_error(users::SignInErrorKind kind) {
 
 const char* bool_json(bool value) { return value ? "true" : "false"; }
 
+// Maps a consoles/session-manager failure onto the C result codes. The
+// sign-in-shaped reasons ask for a new sign-in; everything else is one
+// opaque "PSN did not answer" code — PSN's cause strings are never
+// surfaced or logged.
+int map_unanswered(const users::Unanswered& failure) {
+  switch (failure.reason) {
+    case users::Unanswered::Reason::signed_out:
+    case users::Unanswered::Reason::sign_in_expired:
+    case users::Unanswered::Reason::store_access_lapsed:
+      return SB_ERR_NOT_SIGNED_IN;
+    default:
+      // cancelled, rate_limited, unavailable, rejected, malformed,
+      // remote_play_access_missing, old_service_refused: one opaque code.
+      return SB_ERR_PSN_FAILED;
+  }
+}
+
 }  // namespace
 
 std::string stage_name(party::VoiceChatStage stage) {
@@ -386,6 +403,104 @@ std::string Bridge::status_json_locked() const {
                                     : std::optional<party::VoiceChatStatus>{});
 }
 
+std::expected<std::string, int> Bridge::friends_json() {
+  std::lock_guard lock{mutex_};
+  if (!chiaki_) return std::unexpected(SB_ERR_NOT_OPEN);
+  if (!user_) return std::unexpected(SB_ERR_NOT_SIGNED_IN);
+  const auto stop = threading_.create_stop_source();
+  if (!stop) return std::unexpected(SB_ERR_INTERNAL);
+  const auto result = chiaki_->consoles().friends(*user_, stop.value()->token());
+  if (!result) return std::unexpected(map_unanswered(result.error()));
+  std::string json = "[";
+  bool first = true;
+  for (const auto& f : *result) {
+    if (!first) json += ',';
+    first = false;
+    json += "{\"account_id\":\"";
+    json += f.account_id.decimal();
+    json += "\",\"online_id\":\"";
+    json += escape_json(f.online_id);
+    json += "\",\"online\":";
+    json += bool_json(f.online);
+    json += ",\"playing\":\"";
+    json += escape_json(f.playing);
+    json += "\"}";
+  }
+  json += "]";
+  return json;
+}
+
+int Bridge::start_party(bool bridge_only) {
+  std::string snapshot;
+  int code;
+  {
+    std::lock_guard lock{mutex_};
+    if (!chiaki_) return SB_ERR_NOT_OPEN;
+    if (!user_) return SB_ERR_NOT_SIGNED_IN;
+    if (adapter_->in_party()) return SB_ERR_ALREADY_IN_PARTY;
+    if (!chiaki_->party_voice().available()) return SB_ERR_PARTY_UNAVAILABLE;
+    const auto result = adapter_->start_party(bridge_only);
+    if (!result) {
+      switch (result.error()) {
+        case party::VoiceJoinRefusal::signed_out:
+          code = SB_ERR_NOT_SIGNED_IN;
+          break;
+        case party::VoiceJoinRefusal::unavailable:
+          code = SB_ERR_PARTY_UNAVAILABLE;
+          break;
+        case party::VoiceJoinRefusal::invalid_party:
+          code = SB_ERR_INVALID_PARTY;
+          break;
+        case party::VoiceJoinRefusal::internal:
+        default:
+          code = SB_ERR_JOIN_REFUSED;
+          break;
+      }
+      return code;
+    }
+    snapshot = status_json_locked();
+    code = SB_OK;
+  }
+  dispatch_status(snapshot);
+  return code;
+}
+
+int Bridge::invite_friends(std::string_view account_ids_csv) {
+  // Parse before taking the lock: bad input must not touch any state.
+  std::vector<cn::AccountId> ids;
+  std::size_t pos = 0;
+  while (true) {
+    const auto comma = account_ids_csv.find(',', pos);
+    auto token = account_ids_csv.substr(
+        pos, comma == std::string_view::npos ? comma : comma - pos);
+    const auto first = token.find_first_not_of(" \t\r\n");
+    if (first != std::string_view::npos) {
+      const auto last = token.find_last_not_of(" \t\r\n");
+      const auto id = cn::AccountId::parse(token.substr(first, last - first + 1));
+      if (!id) return SB_ERR_INVALID_ARG;
+      ids.push_back(*id);
+    }
+    if (comma == std::string_view::npos) break;
+    pos = comma + 1;
+  }
+  if (ids.empty()) return SB_ERR_INVALID_ARG;
+  std::lock_guard lock{mutex_};
+  if (!chiaki_) return SB_ERR_NOT_OPEN;
+  if (!user_) return SB_ERR_NOT_SIGNED_IN;
+  if (!adapter_ || !adapter_->in_party()) return SB_ERR_NOT_IN_PARTY;
+  const auto party_id = adapter_->party_id();
+  if (party_id.empty()) return SB_ERR_INVALID_PARTY;
+  const auto stop = threading_.create_stop_source();
+  if (!stop) return SB_ERR_INTERNAL;
+  const consoles::InvitationTarget target{
+      .kind = consoles::InvitationTarget::Kind::party,
+      .session_id = party_id};
+  const auto result =
+      chiaki_->consoles().invite_friends(*user_, target, ids, stop.value()->token());
+  if (!result) return map_unanswered(result.error());
+  return SB_OK;
+}
+
 void Bridge::dispatch_status(const std::string& json) const {
   if (callbacks_.on_status) callbacks_.on_status(json);
 }
@@ -542,3 +657,49 @@ extern "C" char* sb_status_json(SbBridge* bridge) {
 }
 
 extern "C" void sb_free_string(char* text) { std::free(text); }
+
+extern "C" int sb_friends_json(SbBridge* bridge, char** json_out,
+                               const char** err_out) {
+  if (json_out != nullptr) *json_out = nullptr;
+  if (bridge == nullptr) {
+    if (err_out != nullptr) *err_out = "squadbridge: null bridge handle";
+    return SB_ERR_NOT_OPEN;
+  }
+  try {
+    const auto json = bridge->bridge->friends_json();
+    if (!json) {
+      // Static message: err_out must outlive the returned error string.
+      if (err_out != nullptr)
+        *err_out = json.error() == SB_ERR_NOT_SIGNED_IN
+                       ? "squadbridge: sign in first"
+                       : "squadbridge: PSN did not answer the friends request";
+      return json.error();
+    }
+    auto* text = static_cast<char*>(std::malloc(json->size() + 1));
+    if (text == nullptr) return SB_ERR_INTERNAL;
+    std::memcpy(text, json->data(), json->size() + 1);
+    if (json_out != nullptr) *json_out = text;
+    return SB_OK;
+  } catch (...) {
+    if (err_out != nullptr) *err_out = "squadbridge: unexpected internal error";
+    return SB_ERR_INTERNAL;
+  }
+}
+
+extern "C" int sb_start_party(SbBridge* bridge, int bridge_only) {
+  if (bridge == nullptr) return SB_ERR_NOT_OPEN;
+  try {
+    return bridge->bridge->start_party(bridge_only != 0);
+  } catch (...) {
+    return SB_ERR_INTERNAL;
+  }
+}
+
+extern "C" int sb_invite_friends(SbBridge* bridge, const char* account_ids_csv) {
+  if (bridge == nullptr || account_ids_csv == nullptr) return SB_ERR_INVALID_ARG;
+  try {
+    return bridge->bridge->invite_friends(account_ids_csv);
+  } catch (...) {
+    return SB_ERR_INTERNAL;
+  }
+}

@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -48,6 +49,30 @@ class PartyAdapter final {
     visit_ = std::move(*result);
     visit_->set_microphone_muted(true);
     return {};
+  }
+
+  // Starts a new invite-only party and joins it as the visit. Mirrors
+  // join(); the party's session id becomes visible through status().
+  // party_id once PSN has created it.
+  [[nodiscard]] JoinResult start_party(bool bridge_only = true) {
+    if (visit_) return std::unexpected(Refusal::internal);
+    if (!user_ || user_->sign_in_state() != users::SignInState::signed_in)
+      return std::unexpected(Refusal::signed_out);
+    if (!service_.available()) return std::unexpected(Refusal::unavailable);
+    mic_enabled_ = false;
+    auto result = service_.start_party(*user_, listener_,
+                                       party::VoiceChatOptions{.bridge_only = bridge_only});
+    if (!result) return std::unexpected(result.error());
+    if (!*result) return std::unexpected(Refusal::internal);
+    visit_ = std::move(*result);
+    visit_->set_microphone_muted(true);
+    return {};
+  }
+
+  // The party's session id while a visit is active; empty until PSN has
+  // named it (a just-started party) or once the visit is gone.
+  [[nodiscard]] std::string party_id() const {
+    return visit_ ? visit_->status().party_id : std::string{};
   }
 
   [[nodiscard]] bool in_party() const noexcept {
