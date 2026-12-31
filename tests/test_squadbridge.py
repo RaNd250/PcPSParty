@@ -119,7 +119,10 @@ class FrozenBridgeDiscoveryTests(unittest.TestCase):
 
     def test_bundled_bridge_folder_is_used(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            # resolve(): Windows runners hand out 8.3 short TEMP paths
+            # (RUNNER~1) while find_library resolves the exe path to its
+            # long form; both sides must be normalized before comparing.
+            root = Path(tmp).resolve()
             folder = root / "bridge"
             folder.mkdir()
             bundled = folder / "squaddock_party_bridge_shared.dll"
@@ -136,7 +139,7 @@ class FrozenBridgeDiscoveryTests(unittest.TestCase):
 
     def test_missing_bundle_degrades_to_none(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             frozen_attr, frozen_exe = self.frozen_at(root)
             with frozen_attr, frozen_exe:
                 self.assertIsNone(squadbridge.find_library())
