@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - qa/pc-test-build
+      - qa/party-bridge
 
 permissions:
   contents: read
