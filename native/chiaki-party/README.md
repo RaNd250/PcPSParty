@@ -57,18 +57,50 @@ The library target `squaddock_party_bridge` links `libchiaking`,
 from a build directory, from `$SQUADBRIDGE_LIBRARY`, or stays disabled.
 The shared build configures the core with position-independent code.
 
-## Runtime status (P1: linkable, not live)
+## Runtime status (verified recipe, 2026-12-31)
 
-`sb_open` needs chiaki-ng-core's stock platform, which needs a curl build
-with WebSocket support (`CURL_VERSION_WS`, curl 8.13+) and OpenSSL 3.x.
-Distributions that ship older curl (Ubuntu 24.04, Debian 12) build without
-the HTTP backend; `sb_open` then returns NULL with an explanatory message
-and the offline tests cover exactly that path. Live party QA (a later
-phase) needs a host with a suitable curl, or the Windows/vcpkg stack.
+`sb_open` needs chiaki-ng-core's stock platform: a curl build with WebSocket
+support (`CURL_VERSION_WS`, curl 8.13+) and OpenSSL 3.x. `PartyVoice`
+additionally requires the platform to supply **peer_connection + websocket +
+http**: peer connections come from libdatachannel (with chiaki's
+SHA1-DTLS-signature patch), websocket/http from curl, and Opus via
+pkg-config. Distributions that ship older curl (Ubuntu 24.04, Debian 12)
+build without the HTTP backend; `sb_open` then returns NULL with an
+explanatory message and the offline tests cover exactly that path.
 
-The Linux CI workflow (`party-bridge-linux.yml`) builds the bridge and runs
-the offline tests on Ubuntu 24.04 with clang and libstdc++-13; the
-Windows workflow (`party-bridge-windows.yml`) keeps the compile-only check.
+Verified working on the build VM (Debian 12, clang-19 + libc++-19 against
+the scratch-patched core for the libc++ float `from_chars` gap — see
+`SQUADDOCK_ALLOW_DIRTY_CORE`):
+
+- curl 8.24.0 from source (`./configure --prefix=/opt/curl-ws
+  --with-openssl`; needs `libpsl-dev`) → `sb_open` succeeds.
+- CMake 4.5.2 binary tarball: the system CMake 3.25's FindCURL does not
+  know the `WS`/`WSS` components the core requests, so with an older CMake
+  the backend stays off even when a new curl is installed.
+- libjuice 1.7.4 and libdatachannel 0.24.6 (the versions chiaki-ng-swift
+  pins), both with the project-local patches from that repository's
+  `lib/patches/`, installed under `/opt/dc-deps`. They MUST be built with
+  the same stdlib as the core (clang-19 + libc++ here): a libstdc++-built
+  libdatachannel exports `std::` mangling that does not link against the
+  core's `std::__1::` references.
+- Result: `party_available()` is true, and signed-out `join`/`leave`/
+  `enable_microphone` are refused fail-closed without network. The live
+  session driver is `pcpsparty/party_qa.py` (silence up, party playback
+  down to a WAV file); it needs a fresh NPSSO and a real party id, nothing
+  else. Point the GUI or the harness at the build with
+  `$SQUADBRIDGE_LIBRARY` and `LD_LIBRARY_PATH=/opt/curl-ws/lib:/opt/dc-deps/lib`.
+
+Direct RUDP peer links still need the OpenSSL >= 3.2 secure-datagram binding
+(the build VM has 3.0.x); `bridge_only` joins work through PlayStation's
+relays without it.
+
+CI: `party-bridge-linux.yml` builds and runs the offline tests on Ubuntu
+24.04 (LLVM 21 + libc++-21, no curl backend). `party-bridge-windows-full.yml`
+builds on MSYS2 mingw64 — chiaki-ng's own supported Windows toolchain; the
+pinned core does NOT compile under MSVC (C3493 lambda capture in
+`authorised_request.cpp`, C3867 on `error.kind` in `diagnostics/trace.hpp`)
+and upstream never builds with MSVC. `party-bridge-windows.yml` keeps the
+compile-only check.
 
 ## Known limits
 

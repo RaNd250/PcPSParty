@@ -107,9 +107,13 @@ class LibraryDegradationTests(unittest.TestCase):
             self.assertTrue(reason)
             return
         # A real, openable bridge: only signed-out, network-free paths here.
+        # party_available depends on the build's provider stack (curl with
+        # WebSocket, a peer-connection provider, Opus); the fail-closed
+        # contract is that signed-out calls are rejected without network,
+        # whatever the availability flag says.
         try:
             self.assertFalse(bridge.is_signed_in())
-            self.assertFalse(bridge.party_available())
+            self.assertIsInstance(bridge.party_available(), bool)
             self.assertEqual(bridge.join("1"), squadbridge.SB_ERR_NOT_SIGNED_IN)
             self.assertEqual(bridge.leave(), squadbridge.SB_ERR_NOT_IN_PARTY)
             self.assertEqual(bridge.enable_microphone(), squadbridge.SB_ERR_NOT_SIGNED_IN)
