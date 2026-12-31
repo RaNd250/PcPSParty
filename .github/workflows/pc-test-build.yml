@@ -6,6 +6,17 @@ on:
       - qa/pc-test-build
       - qa/party-bridge
       - qa/windows-client-rc
+  # bridge_source=agentvm skips the in-CI bridge build and packages the
+  # bundle that the agentvm cross-build publishes to the
+  # agentvm-bridge-bundle prerelease instead. The frozen
+  # --self-test-bridge gate still validates whatever bundle is used.
+  workflow_dispatch:
+    inputs:
+      bridge_source:
+        description: Bridge bundle source for package-qa
+        type: choice
+        options: [ci, agentvm]
+        default: ci
 
 permissions:
   contents: read
@@ -23,6 +34,7 @@ jobs:
   # only supported Windows toolchain: the pinned chiaki-ng-core does not
   # compile under MSVC (upstream never builds with it).
   build-party-bridge:
+    if: github.event_name != 'workflow_dispatch' || inputs.bridge_source == 'ci'
     runs-on: windows-2022
     timeout-minutes: 45
     defaults:
@@ -264,6 +276,9 @@ jobs:
 
   package-qa:
     needs: build-party-bridge
+    # Run when the bridge job succeeded OR was skipped (agentvm bundle
+    # mode); only a real bridge-build failure blocks packaging.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -274,11 +289,33 @@ jobs:
         with:
           architecture: x64
           python-version: '3.14.11'
-      - name: Download the prebuilt party bridge bundle
+      - name: Download the CI-built party bridge bundle
+        if: github.event_name != 'workflow_dispatch' || inputs.bridge_source != 'agentvm'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: squaddock-party-bridge-bundle
           path: ${{ runner.temp }}/bridge-bundle
+      - name: Fetch the agentvm-built party bridge bundle (release asset)
+        if: github.event_name == 'workflow_dispatch' && inputs.bridge_source == 'agentvm'
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:RUNNER_TEMP 'bridge-bundle'
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP 'bridge-bundle.zip'
+          gh release download 'agentvm-bridge-bundle' -R $env:GITHUB_REPOSITORY `
+            --pattern 'squaddock-party-bridge-bundle.zip' --output $zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Expand-Archive -LiteralPath $zip -DestinationPath $dest -Force
+          $dll = Get-ChildItem -LiteralPath $dest -Recurse -File |
+            Where-Object { $_.Name -match '^(lib)?squaddock_party_bridge_shared\.dll$' } |
+            Select-Object -First 1
+          if (-not $dll) {
+            Get-ChildItem -LiteralPath $dest -Recurse -File |
+              Select-Object -First 40 -ExpandProperty FullName
+            throw 'agentvm bundle lacks squaddock_party_bridge_shared.dll.'
+          }
+          Get-Content -LiteralPath (Join-Path $dll.DirectoryName 'BUNDLE-INFO.txt') `
+            -ErrorAction SilentlyContinue
       - name: Test full offline app and fail-closed signing gate
         shell: pwsh
         run: |
