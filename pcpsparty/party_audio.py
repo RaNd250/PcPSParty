@@ -97,6 +97,7 @@ class CapturePump:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.error: str | None = None
+        self._backend_stopped = False
 
     @property
     def running(self) -> bool:
@@ -120,11 +121,27 @@ class CapturePump:
         try:
             while not self._stop.is_set():
                 data = self._backend.poll()
+                if self._stop.is_set():
+                    break
                 for frame in self._pump.feed(data):
+                    if self._stop.is_set():
+                        return
                     self._on_frame(frame)
                 self._stop.wait(self._poll_interval)
         except Exception as exc:
+            self._stop.set()
             self.error = f"{type(exc).__name__}: {exc}"
+        finally:
+            # Stop capture on its own worker, even on a poll/callback
+            # failure. Never close the device from another thread while
+            # a poll is in flight. A later close still releases resources.
+            self._stop.set()
+            try:
+                self._backend.stop()
+                self._backend_stopped = True
+            except Exception as exc:
+                detail = f"capture stop failed: {type(exc).__name__}: {exc}"
+                self.error = f"{self.error}; {detail}" if self.error else detail
 
     def stop(self) -> None:
         """Synchronously stop the worker; no frames are emitted afterwards."""
@@ -138,7 +155,11 @@ class CapturePump:
                     "capture thread did not stop; restart the app")
         self._thread = None
         self._pump.reset()
-        self._backend.stop()
+        # A successful worker stop needs no duplicate driver call. If
+        # it failed, retry after the worker joined; surface any failure.
+        if not self._backend_stopped:
+            self._backend.stop()
+            self._backend_stopped = True
 
     def close(self) -> None:
         self.stop()
