@@ -22,6 +22,15 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
+      # The bridge CMake enforces a pristine pinned core via `git status`.
+      # The host git (used by actions/checkout) may convert to CRLF while the
+      # MSYS2 git (used by CMake) reads a different ~/.gitconfig and then sees
+      # every file as modified. Force LF checkouts for both.
+      - name: Keep checkouts LF-clean on Windows
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
       - name: Checkout exact SquadDock commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
         with:
@@ -51,6 +60,12 @@ jobs:
             mingw-w64-x86_64-opus
             mingw-w64-x86_64-curl
             mingw-w64-x86_64-openssl
+      - name: Show pinned core checkout state
+        run: |
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          git -C "$WS/core" rev-parse HEAD
+          git -C "$WS/core" status --porcelain --untracked-files=all -- src include | head -20
+          git -C "$WS/core" config --list --show-origin 2>/dev/null | grep -iE "crlf|eol" || true
       - name: Configure bridge and pinned core (MinGW-w64)
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
