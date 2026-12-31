@@ -19,10 +19,16 @@ from .speaker_test import play_test_tone
 from .tray import WindowsTray
 from .mic_dialog import MicDiagnosticWindow
 from .mic_meter import WindowsMicMeter
+from .party_audio import (
+    CapturePump, PartyAudioUnavailable, SpeakerSink,
+    WindowsMicCaptureBackend, WindowsSpeakerBackend,
+)
 
 
 class PartyWindow:
-    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None, speaker_player=None) -> None:
+    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None,
+                 speaker_player=None, party_capture_factory=None,
+                 party_speaker_factory=None) -> None:
         self.root, self.party = root, party or Party()
         root.title(f"{APP_NAME} | Offline prototype")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -59,6 +65,16 @@ class PartyWindow:
         self.mic_diagnostic = None
         self.mic_factory = mic_factory if mic_factory is not None else WindowsMicMeter
         self.mic_supported = sys.platform == "win32" or mic_factory is not None
+        # Party voice sessions are explicit and injectable for offline tests;
+        # without a factory (non-Windows) capture/speaker stay unavailable.
+        self.party_capture_factory = (
+            party_capture_factory if party_capture_factory is not None
+            else (WindowsMicCaptureBackend if sys.platform == "win32" else None))
+        self.party_speaker_factory = (
+            party_speaker_factory if party_speaker_factory is not None
+            else (WindowsSpeakerBackend if sys.platform == "win32" else None))
+        self.party_capture = None   # CapturePump while a session runs
+        self.party_speaker = None   # SpeakerSink while a session runs
         self.icon_path = icons / "squaddock.ico"
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
@@ -182,7 +198,7 @@ class PartyWindow:
         self.demo_signout.pack(side="left", padx=4)
 
         party_frame = ttk.LabelFrame(
-            root, text="Party — research (native bridge; no audio I/O yet)", padding=8)
+            root, text="Party — research (native bridge; voice on Windows)", padding=8)
         party_frame.grid(row=8, column=0, sticky="ew", padx=12, pady=(0, 8))
         party_frame.columnconfigure(0, weight=1)
         npsso_row = ttk.Frame(party_frame)
@@ -222,16 +238,24 @@ class PartyWindow:
             mic_row, text="Send 20 ms silence frame",
             command=self.party_send_silence, state="disabled")
         self.party_silence.pack(side="left", padx=4)
+        self.party_speaker_button = ttk.Button(
+            mic_row, text="Party speaker: off",
+            command=self.party_speaker_clicked, state="disabled")
+        self.party_speaker_button.pack(side="left", padx=4)
         self.party_status = tk.StringVar(value="Native bridge not loaded")
         ttk.Label(party_frame, textvariable=self.party_status,
                   wraplength=820).grid(row=3, column=0, sticky="w", padx=4, pady=(6, 0))
+        self.party_audio_status = tk.StringVar(value="capture off • speaker off")
+        ttk.Label(party_frame, textvariable=self.party_audio_status,
+                  wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(2, 0))
         ttk.Label(
             party_frame,
             text="Research build: paste an NPSSO from playstation.net (Sign-in Security "
                  "\u2192 Generate). It is held in memory only, never logged or saved. "
-                 "Not a Sony-sanctioned integration; microphone capture and speaker "
-                 "playback are not wired in this build.",
-            wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(2, 0))
+                 "Not a Sony-sanctioned integration. Microphone capture runs only "
+                 "after Enable mic and stops on Mute/Leave; party audio plays only "
+                 "while the speaker is on.",
+            wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(2, 0))
         self.party_bridge = None
         self.party_busy = False
         self.party_note = ""
@@ -488,17 +512,26 @@ class PartyWindow:
     # The section is fail-closed: without the native library every control
     # stays disabled and nothing simulates a bridge. Blocking bridge calls
     # run on a worker thread; native status callbacks arrive through a
-    # queue drained by the Tk timer. Audio capture/playback is not wired.
+    # queue drained by the Tk timer. Voice sessions (party_audio.py) are
+    # explicit, stop synchronously on mute/leave/exit, and are always torn
+    # down before the bridge closes so no frame is ever in flight.
 
     def _load_party_bridge(self):
         self.party_bridge, reason = squadbridge.load(
-            on_status=lambda text: self.party_events.put(("status", text)))
+            on_status=lambda text: self.party_events.put(("status", text)),
+            on_playback=self._party_playback)
         if self.party_bridge is None:
             self.party_status.set(f"Native bridge unavailable — {reason}")
             return
         self.party_status.set("Native bridge loaded. Sign in with an NPSSO to start.")
 
-    def _party_call(self, action):
+    def _party_playback(self, data: bytes) -> None:
+        """Native playback thread -> speaker sink; never touches the bridge."""
+        sink = self.party_speaker
+        if sink is not None:
+            sink.push(data)
+
+    def _party_call(self, action, on_ok=None):
         if self.party_busy or self.party_bridge is None or self.exiting:
             return
         self.party_busy = True
@@ -511,6 +544,15 @@ class PartyWindow:
                 code = squadbridge.SB_OK if result is None else result
             except Exception as exc:  # a bridge fault must not kill the app
                 self.party_events.put(("error", f"{type(exc).__name__}: {exc}"))
+                self.party_events.put(("code", code))
+                return
+            if code == squadbridge.SB_OK and on_ok is not None:
+                try:
+                    on_ok()  # local follow-up (e.g. start a voice session)
+                except Exception as exc:
+                    self.party_events.put(
+                        ("error", f"follow-up failed — {type(exc).__name__}: {exc}"))
+                    return
             self.party_events.put(("code", code))
 
         threading.Thread(target=worker, daemon=True).start()
@@ -536,6 +578,9 @@ class PartyWindow:
                     self.party_note = f"bridge error — {value}"
         except queue.Empty:
             pass
+        cap = self.party_capture
+        if cap is not None and not cap.running and cap.error and not self.party_note:
+            self.party_note = f"capture stopped — {cap.error}"
         if self.party_busy or self.party_bridge is None:
             if not self.party_busy:
                 self.party_status.set(self.party_note or "Native bridge not loaded")
@@ -548,6 +593,7 @@ class PartyWindow:
                 self.party_status.set(self.party_note)
             else:
                 self.party_status.set(squadbridge.format_status(self.party_last_status))
+        self.party_audio_status.set(self._audio_state_text())
         self._refresh_party_buttons()
         if not self.exiting:
             self.party_timer = self.root.after(300, self._poll_party)
@@ -573,6 +619,10 @@ class PartyWindow:
             state="normal" if live and mic_on and not busy else "disabled")
         self.party_silence.configure(
             state="normal" if mic_on and not busy else "disabled")
+        speaker_on = self.party_speaker is not None
+        self.party_speaker_button.configure(
+            text="Party speaker: on" if speaker_on else "Party speaker: off",
+            state="normal" if (live or speaker_on) and not busy else "disabled")
 
     def party_sign_in(self):
         npsso = self.party_npsso.get().strip()
@@ -587,6 +637,8 @@ class PartyWindow:
 
     def party_sign_out(self):
         self.party_last_status = None
+        self._stop_party_capture()
+        self._stop_party_speaker()
         bridge = self.party_bridge
         self._party_call(bridge.sign_out)
 
@@ -600,22 +652,99 @@ class PartyWindow:
         self._party_call(lambda: bridge.join(party_id, bridge_only=bridge_only))
 
     def party_leave_clicked(self):
+        self._stop_party_capture()
+        self._stop_party_speaker()
         self._party_call(self.party_bridge.leave)
 
     def party_enable_mic(self):
-        self._party_call(self.party_bridge.enable_microphone)
+        self._party_call(self.party_bridge.enable_microphone,
+                         on_ok=self._start_party_capture)
 
     def party_mute_clicked(self):
+        self._stop_party_capture()  # Silence now; the bridge call follows.
         self._party_call(self.party_bridge.mute)
 
     def party_send_silence(self):
         bridge = self.party_bridge
         self._party_call(lambda: bridge.send_microphone_frame(squadbridge.silence_frame()))
 
+    # --- Party voice sessions (party_audio.py) --------------------------
+
+    def _start_party_capture(self):
+        factory = self.party_capture_factory
+        if factory is None:
+            raise PartyAudioUnavailable(
+                "microphone capture is not available on this platform")
+        self._stop_party_capture()
+        bridge = self.party_bridge
+        pump = CapturePump(factory(), bridge.send_microphone_frame)
+        pump.start()
+        self.party_capture = pump
+
+    def _stop_party_capture(self):
+        pump, self.party_capture = self.party_capture, None
+        if pump is None:
+            return
+        try:
+            pump.close()
+        except PartyAudioUnavailable as exc:
+            self.party_note = f"capture stop failed — {exc}"
+
+    def party_speaker_clicked(self):
+        if self.party_speaker is not None:
+            self._stop_party_speaker()
+            return
+        factory = self.party_speaker_factory
+        if factory is None:
+            self.party_note = "speaker output is not available on this platform"
+            return
+        sink = SpeakerSink(factory())
+        try:
+            sink.start()
+        except PartyAudioUnavailable as exc:
+            sink.close()
+            self.party_note = f"party speaker failed — {exc}"
+            return
+        self.party_speaker = sink
+
+    def _stop_party_speaker(self):
+        sink, self.party_speaker = self.party_speaker, None
+        if sink is None:
+            return
+        try:
+            sink.close()
+        except PartyAudioUnavailable as exc:
+            self.party_note = f"speaker stop failed — {exc}"
+
+    def _audio_state_text(self) -> str:
+        cap = self.party_capture
+        if cap is None:
+            capture = "capture off"
+        elif cap.running:
+            capture = "capture LIVE — mic feeds the party"
+        elif cap.error:
+            capture = f"capture stopped ({cap.error})"
+        else:
+            capture = "capture stopped"
+        sink = self.party_speaker
+        if sink is None:
+            speaker = "speaker off"
+        else:
+            speaker = f"speaker on — {sink.written_frames} frames played"
+            if sink.dropped_frames:
+                speaker += f", {sink.dropped_frames} dropped"
+            if sink.error:
+                speaker += f" ({sink.error})"
+        return f"{capture} • {speaker}"
+
     def _close_party(self):
         if self.party_timer is not None:
             self.root.after_cancel(self.party_timer)
             self.party_timer = None
+        # Voice sessions stop (and their threads join) before the bridge
+        # closes: close() requires that no other call is in flight.
+        self._stop_party_capture()
+        self._stop_party_speaker()
         bridge, self.party_bridge = self.party_bridge, None
         if bridge is not None and not self.party_busy:
             # A busy bridge call must not be closed underneath; the process
