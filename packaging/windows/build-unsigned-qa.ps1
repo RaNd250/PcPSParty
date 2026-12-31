@@ -17,7 +17,9 @@ $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Choose a new output directory; no overwrite.' }
 $bridgeSrc = [IO.Path]::GetFullPath($BridgeBundle)
 if (-not (Test-Path -LiteralPath $bridgeSrc -PathType Container)) { throw 'Bridge bundle directory missing.' }
-if (-not (Test-Path -LiteralPath (Join-Path $bridgeSrc 'squaddock_party_bridge_shared.dll') -PathType Leaf)) {
+# MinGW prefixes the shared library with "lib"; accept either spelling.
+$bridgeNames = @('squaddock_party_bridge_shared.dll', 'libsquaddock_party_bridge_shared.dll')
+if (-not ($bridgeNames | Where-Object { Test-Path -LiteralPath (Join-Path $bridgeSrc $_) -PathType Leaf })) {
     throw 'Bridge bundle lacks squaddock_party_bridge_shared.dll.'
 }
 if (-not (Test-Path -LiteralPath (Join-Path $bridgeSrc 'libjuice.dll') -PathType Leaf)) {
@@ -115,7 +117,7 @@ try {
             throw "Unexpected private-file type: $($entry.Name)"
         }
     }
-    if (-not (Test-Path -LiteralPath (Join-Path $bridgeDir 'squaddock_party_bridge_shared.dll') -PathType Leaf)) {
+    if (-not ($bridgeNames | Where-Object { Test-Path -LiteralPath (Join-Path $bridgeDir $_) -PathType Leaf })) {
         throw 'Bundled party bridge DLL missing after copy.'
     }
     if (-not (Test-Path -LiteralPath (Join-Path $bridgeDir 'libjuice.dll') -PathType Leaf)) {

@@ -289,10 +289,18 @@ jobs:
         run: |
           # The artifact layout is resolved by locating the bridge DLL, so
           # the packaging step works whether or not the archive preserved
-          # the bundle/ folder name.
-          $bridgeDll = Get-ChildItem -LiteralPath (Join-Path $env:RUNNER_TEMP 'bridge-bundle') -Recurse -Filter 'squaddock_party_bridge_shared.dll' -File |
+          # the bundle/ folder name. MinGW prefixes the shared library with
+          # "lib", so accept either spelling.
+          $root = Join-Path $env:RUNNER_TEMP 'bridge-bundle'
+          $bridgeDll = Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^(lib)?squaddock_party_bridge_shared\.dll$' } |
             Select-Object -First 1
-          if (-not $bridgeDll) { throw 'Downloaded bridge bundle lacks squaddock_party_bridge_shared.dll.' }
+          if (-not $bridgeDll) {
+            Write-Host "Bridge DLL not found under $root; contents:"
+            Get-ChildItem -LiteralPath $root -Recurse -File -ErrorAction SilentlyContinue |
+              Select-Object -First 40 -ExpandProperty FullName | Write-Host
+            throw 'Downloaded bridge bundle lacks squaddock_party_bridge_shared.dll.'
+          }
           ./packaging/windows/build-unsigned-qa.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-unsigned-qa') -BridgeBundle $bridgeDll.Directory.FullName
       - name: Retain unsigned test package for one day (not a release)
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
