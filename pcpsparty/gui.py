@@ -1,8 +1,13 @@
-"""Tk desktop demo. No audio or live network services; explicit loopback rehearsal only."""
+"""Tk desktop demo. No audio or live network services; explicit loopback
+rehearsal plus the research-only chiaki-ng-parity PSN sign-in (pcpsparty.psn).
+"""
 
 import tkinter as tk
 from pathlib import Path
 import sys
+import threading
+import time
+import webbrowser
 from tkinter import ttk, simpledialog
 from . import APP_NAME, OFFLINE_NOTICE
 from .model import Party
@@ -11,6 +16,7 @@ from .overlay import DesktopOverlay
 from .auth import DISCONNECTED, open_official_signin
 from .oauth import OAuthRejected
 from .oauth_demo import CANCELLED, LocalBrowserOAuthDemo
+from .psn import PsnLogin, PsnLoginError, build_login_url
 from .tray import WindowsTray
 
 
@@ -45,6 +51,7 @@ class PartyWindow:
         self.tray = None
         self.browser_demo = None
         self.demo_timer = None
+        self.psn = PsnLogin()
         self.exiting = False
         self.icon_path = icons / "squaddock.ico"
 
@@ -153,6 +160,21 @@ class PartyWindow:
         self.demo_status = tk.StringVar(value="Local demo only: a real PSN integration still needs provider registration.")
         ttk.Label(account, textvariable=self.demo_status, wraplength=820).grid(
             row=3, column=0, sticky="w", padx=4)
+        psn_controls = ttk.Frame(account)
+        psn_controls.grid(row=4, column=0, sticky="w", pady=(8, 0))
+        self.psn_signin_button = ttk.Button(psn_controls, text="PSN sign-in (research)",
+                                            command=self.psn_signin)
+        self.psn_signin_button.pack(side="left", padx=4)
+        self.psn_paste_button = ttk.Button(psn_controls, text="Paste PSN redirect URL",
+                                           command=self.paste_psn_redirect, state="disabled")
+        self.psn_paste_button.pack(side="left", padx=4)
+        self.psn_signout_button = ttk.Button(psn_controls, text="PSN sign out",
+                                             command=self.psn_signout, state="disabled")
+        self.psn_signout_button.pack(side="left", padx=4)
+        self.psn_status = tk.StringVar(
+            value="Research sign-in mirrors chiaki-ng's Remote Play OAuth flow: Remote Play scopes only, no party access, not Sony-approved.")
+        ttk.Label(account, textvariable=self.psn_status, wraplength=820).grid(
+            row=5, column=0, sticky="w", padx=4)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -355,6 +377,84 @@ class PartyWindow:
     def cancel_browser_demo(self):
         self._stop_browser_demo()
         self.demo_status.set(CANCELLED)
+
+    # --- PSN research sign-in (chiaki-ng parity; see pcpsparty/psn.py) ---
+
+    def psn_signin(self, opener=None):
+        if not simpledialog.askyesno(
+                "PSN research sign-in",
+                "This opens Sony's live PlayStation sign-in page using the public\n"
+                "Remote Play client identity from chiaki-ng. It is not a Sony-approved\n"
+                "integration, may violate Sony's terms, and grants Remote Play scopes\n"
+                "only — no party access. Tokens stay in memory and are never logged.\n\n"
+                "Continue?", parent=self.root):
+            return
+        url = build_login_url()
+        try:
+            opened = bool((opener or webbrowser.open)(url, new=2))
+        except (OSError, webbrowser.Error):
+            opened = False
+        if opened:
+            self.psn_status.set(
+                "Sign in with PlayStation. When the browser ends on "
+                "remoteplay.dl.playstation.net/remoteplay/redirect?code=..., copy that "
+                "URL from the address bar and click 'Paste PSN redirect URL'.")
+        else:
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(url)
+                self.psn_status.set("Browser unavailable — sign-in URL copied to the "
+                                    "clipboard. Open it manually, then paste the redirect URL.")
+            except tk.TclError:
+                self.psn_status.set("Could not open a browser for PSN sign-in.")
+                return
+        self.psn_paste_button.configure(state="normal")
+
+    def paste_psn_redirect(self):
+        value = simpledialog.askstring(
+            "PSN redirect URL",
+            "Paste the URL the browser ended on:\n"
+            "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=...",
+            parent=self.root)
+        if value is None:
+            return
+        self.psn_signin_button.configure(state="disabled")
+        self.psn_paste_button.configure(state="disabled")
+        self.psn_status.set("Exchanging the authorization code with PlayStation…")
+        threading.Thread(target=self._psn_worker, args=(value,), daemon=True).start()
+
+    def _psn_worker(self, pasted_url):
+        try:
+            account_id = self.psn.complete_login(pasted_url)
+            outcome = (True, account_id)
+        except PsnLoginError as exc:
+            outcome = (False, str(exc))
+        except OSError:
+            outcome = (False, "network error during PSN sign-in.")
+        self.root.after(0, lambda: self._psn_done(*outcome))
+
+    def _psn_done(self, ok, detail):
+        self.psn_signin_button.configure(state="normal")
+        if ok:
+            expiry = time.strftime("%H:%M:%S", time.localtime(self.psn.expires_at))
+            self.psn_status.set(
+                f"Research sign-in complete — account {detail}; access token expires "
+                f"{expiry} (Remote Play scopes only; no party access).")
+            self.psn_signout_button.configure(state="normal")
+        else:
+            self.psn_status.set("PSN sign-in failed: " + detail)
+            if self.psn.signed_in:
+                self.psn_signout_button.configure(state="normal")
+            else:
+                self.psn_paste_button.configure(state="normal")
+
+    def psn_signout(self):
+        self.psn.sign_out()
+        self.psn_signout_button.configure(state="disabled")
+        self.psn_paste_button.configure(state="disabled")
+        self.psn_signin_button.configure(state="normal")
+        self.psn_status.set("Signed out of the PSN research session; token material "
+                            "cleared from memory.")
 
     def toggle_overlay(self):
         if self.overlay.visible:

@@ -3,6 +3,10 @@
 Status: local browser rehearsal implemented; live integration design only, updated 30 December 2026. SquadDock is an independent,
 unofficial Windows prototype. Its current login and party backend are simulated;
 nothing here is a supported Sony integration or permission to access PSN.
+Update 31 December 2026: the `feature/psn-login-chiaki-parity` branch adds a research
+implementation of chiaki-ng's public Remote Play OAuth flow (see
+[psn-login-chiaki-parity.md](psn-login-chiaki-parity.md)). It stays behind the release gate
+below: research scopes only, no party access, not Sony-approved, not for shipped builds.
 
 ## What is verified
 
