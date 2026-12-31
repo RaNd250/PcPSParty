@@ -53,6 +53,8 @@ jobs:
           update: true
           install: >-
             git
+            patch
+            curl
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-cmake
             mingw-w64-x86_64-ninja
@@ -60,6 +62,61 @@ jobs:
             mingw-w64-x86_64-opus
             mingw-w64-x86_64-curl
             mingw-w64-x86_64-openssl
+            mingw-w64-x86_64-libsrtp
+            mingw-w64-x86_64-usrsctp
+      # Party voice needs the core's peer_connection provider, which its
+      # cmake/providers/webrtc.cmake probe only enables when a PATCHED
+      # libdatachannel (+ libjuice, libsrtp2, usrsctp, plog) is present;
+      # without it the bridge builds fine but PartyVoice::available() is
+      # false and the bundle cannot carry party audio. Versions and patch
+      # sources mirror the verified Linux recipe (native/chiaki-party/README).
+      # libjuice stays SHARED: its juice.h uses plain dllimport for
+      # consumers, which only resolves against the import library.
+      # libdatachannel is STATIC (BUILD_SHARED_LIBS=OFF exports RTC_STATIC
+      # publicly), matching the core's RTC_STATIC consumer defines.
+      - name: Build the libdatachannel peer stack
+        run: |
+          set -euo pipefail
+          PEER=/opt/peer
+          PLOG_SHA=46e9ba52706bd4dae3273111f62e7e2511b7ecdb
+          SWIFT_SHA=5e2da1ecf7b7ba6e85366364bbda7f8db9b37c60
+          mkdir -p "$PEER" /tmp/peer-src
+          curl -sL "https://github.com/SergiusTheBest/plog/archive/$PLOG_SHA.tar.gz" \
+            | tar xz -C /tmp/peer-src
+          curl -sL https://github.com/paullouisageneau/libjuice/archive/refs/tags/v1.7.4.tar.gz \
+            | tar xz -C /tmp/peer-src
+          curl -sL "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libjuice-goog-network-info.patch" \
+            -o /tmp/peer-src/juice.patch
+          cd /tmp/peer-src/libjuice-1.7.4
+          patch -p1 < /tmp/peer-src/juice.patch
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DNO_TESTS=ON -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          curl -sL https://github.com/paullouisageneau/libdatachannel/archive/refs/tags/v0.24.6.tar.gz \
+            | tar xz -C /tmp/peer-src
+          curl -sL "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libdatachannel-sha1-dtls-signatures.patch" \
+            -o /tmp/peer-src/datachannel.patch
+          cd /tmp/peer-src/libdatachannel-0.24.6
+          patch -p1 < /tmp/peer-src/datachannel.patch
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DNO_WEBSOCKET=ON -DNO_EXAMPLES=ON -DNO_TESTS=ON \
+            -DUSE_SYSTEM_PLOG=ON \
+            -Dplog_INCLUDE_DIR="/tmp/peer-src/plog-$PLOG_SHA/include" \
+            -DUSE_SYSTEM_USRSCTP=ON \
+            -DUsrsctp_INCLUDE_DIR=/mingw64/include \
+            -DUsrsctp_LIBRARY=/mingw64/lib/libusrsctp.dll.a \
+            -DUSE_SYSTEM_SRTP=ON \
+            -DSRTP2_INCLUDE_DIRS=/mingw64/include \
+            -DSRTP_LIBRARIES=/mingw64/lib/libsrtp2.dll.a \
+            -DUSE_SYSTEM_JUICE=ON \
+            -DJUICE_INCLUDE_DIR="$PEER/include" \
+            -DJUICE_LIBRARY="$PEER/lib/libjuice.dll.a" \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          ls -la "$PEER/lib" "$PEER/include"
       - name: Show pinned core checkout state
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
@@ -68,11 +125,24 @@ jobs:
           git -C "$WS/core" config --list --show-origin 2>/dev/null | grep -iE "crlf|eol" || true
       - name: Configure bridge and pinned core (MinGW-w64)
         run: |
+          set -o pipefail
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
           cmake -S "$WS/squaddock/native/chiaki-party" -B "$WS/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCHIAKI_CORE_SRC="$WS/core" \
-            -DSQUADDOCK_BUILD_BRIDGE=ON
+            -DSQUADDOCK_BUILD_BRIDGE=ON \
+            -DLIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR=/opt/peer/include \
+            -DLIBCHIAKING_LIBDATACHANNEL_LIBRARY=/opt/peer/lib/libdatachannel.a \
+            -DLIBCHIAKING_LIBJUICE_LIBRARY=/opt/peer/lib/libjuice.dll.a \
+            -DLIBCHIAKING_LIBSRTP_LIBRARY=/mingw64/lib/libsrtp2.dll.a \
+            -DLIBCHIAKING_USRSCTP_LIBRARY=/mingw64/lib/libusrsctp.dll.a \
+            2>&1 | tee "$WS/configure.log"
+          # Fail loudly instead of shipping a bundle whose PartyVoice is
+          # silently unavailable (the probe falls back to unavailable.cpp).
+          grep -q "libdatachannel peer connections: 1" "$WS/configure.log" || {
+            echo "::error::peer-connection provider NOT enabled; bundle would lack party voice"
+            exit 1
+          }
       - name: Build static, shared and test targets
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
