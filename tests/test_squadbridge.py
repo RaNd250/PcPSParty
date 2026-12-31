@@ -101,9 +101,9 @@ class DllDirectoryTests(unittest.TestCase):
                 patch("pcpsparty.squadbridge.os.add_dll_directory",
                       lambda path: calls.append(path) or len(calls),
                       create=True):
-            inst._register_dll_dir(
-                Path("/tmp/bundle/squaddock_party_bridge_shared.dll"))
-        self.assertEqual(calls, ["/tmp/bundle"])
+            path = Path("/tmp/bundle/squaddock_party_bridge_shared.dll")
+            inst._register_dll_dir(path)
+        self.assertEqual(calls, [str(path.parent)])
         self.assertEqual(inst._dll_dirs, [1])
 
 
@@ -162,29 +162,29 @@ class WindowsPartyGuiTests(unittest.TestCase):
         from pcpsparty.gui import PartyWindow
 
         root = tk.Tk()
+        app = None
         try:
             root.withdraw()
-            app = PartyWindow(root)
+            # Deterministic offline failure; never discover an installed DLL.
+            with patch.object(squadbridge, "load",
+                              return_value=(None, "synthetic unavailable")):
+                app = PartyWindow(root)
             root.update_idletasks()
-            try:
-                bridge = app.party_bridge
-                buttons = (app.party_signin, app.party_signout, app.party_join,
-                           app.party_leave, app.party_mic, app.party_mute,
-                           app.party_silence)
-                if bridge is None:
-                    for button in buttons:
-                        self.assertIn(str(button["state"]), ("disabled",))
-                    self.assertIn("Native bridge", app.party_status.get())
-                # With or without a bridge, an empty sign-in never crashes and
-                # never touches the native library.
-                app.party_sign_in()
-                self.assertIn("NPSSO", app.party_status.get() + app.party_note)
-            finally:
-                app.exiting = True
-                app._close_party()
-                root.destroy()
+            self.assertIsNone(app.party_bridge)
+            buttons = (app.party_signin, app.party_signout, app.party_join,
+                       app.party_leave, app.party_mic, app.party_mute,
+                       app.party_silence)
+            for button in buttons:
+                self.assertEqual(str(button["state"]), "disabled")
+            self.assertIn("Native bridge", app.party_status.get())
+            app.party_sign_in()
+            self.assertIn("NPSSO", app.party_status.get() + app.party_note)
         finally:
-            if root.winfo_exists():
+            try:
+                if app is not None:
+                    app.exiting = True
+                    app._close_party()
+            finally:
                 root.destroy()
 
 
