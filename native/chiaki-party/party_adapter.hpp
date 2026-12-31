@@ -31,7 +31,10 @@ class PartyAdapter final {
   PartyAdapter(const PartyAdapter&) = delete;
   PartyAdapter& operator=(const PartyAdapter&) = delete;
 
-  [[nodiscard]] JoinResult join(std::string_view party_id) {
+  // bridge_only = true restricts the visit to PlayStation's bridge relays
+  // and skips direct peer links; false allows both.
+  [[nodiscard]] JoinResult join(std::string_view party_id,
+                                bool bridge_only = true) {
     if (visit_) return std::unexpected(Refusal::internal);
     if (!user_ || user_->sign_in_state() != users::SignInState::signed_in)
       return std::unexpected(Refusal::signed_out);
@@ -39,13 +42,18 @@ class PartyAdapter final {
     if (party_id.empty()) return std::unexpected(Refusal::invalid_party);
     mic_enabled_ = false;
     auto result = service_.join(*user_, party_id, listener_,
-                                party::VoiceChatOptions{.bridge_only = true});
+                                party::VoiceChatOptions{.bridge_only = bridge_only});
     if (!result) return std::unexpected(result.error());
     if (!*result) return std::unexpected(Refusal::internal);
     visit_ = std::move(*result);
     visit_->set_microphone_muted(true);
     return {};
   }
+
+  [[nodiscard]] bool in_party() const noexcept {
+    return static_cast<bool>(visit_);
+  }
+  [[nodiscard]] bool mic_enabled() const noexcept { return mic_enabled_; }
 
   [[nodiscard]] bool enable_microphone() {
     if (!visit_ || !user_ ||

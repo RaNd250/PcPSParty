@@ -11,3 +11,7 @@ static_assert(std::is_same_v<PartyAdapter::JoinResult,
                             libchiaking::Expected<void, libchiaking::party::VoiceJoinRefusal>>);
 // Check actual native method signatures, but never invoke them at runtime.
 static_assert(std::is_same_v<decltype(&PartyAdapter::enable_microphone), bool (PartyAdapter::*)()>);
+static_assert(std::is_same_v<decltype(&PartyAdapter::in_party), bool (PartyAdapter::*)() const noexcept>);
+static_assert(std::is_same_v<decltype(&PartyAdapter::mic_enabled), bool (PartyAdapter::*)() const noexcept>);
+static_assert(std::is_same_v<decltype(&PartyAdapter::join),
+                            PartyAdapter::JoinResult (PartyAdapter::*)(std::string_view, bool)>);

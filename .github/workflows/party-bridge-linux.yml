@@ -1,0 +1,53 @@
+name: SquadDock party bridge Linux link and offline test
+on:
+  push:
+    branches:
+      - feature/party-bridge-lib
+      - qa/party-bridge
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout exact SquadDock commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: squaddock
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Checkout pinned public chiaki core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: d15662dce2b301b822911422d3f6dec84da98232
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang ninja-build pkg-config libopus-dev
+      - name: Configure bridge and pinned core
+        # The curl WebSocket backend is off: Ubuntu 24.04's curl (8.5)
+        # predates curl's WebSocket support, so the library links without a
+        # stock HTTP platform and sb_open reports the missing provider.
+        # Live party QA (a later phase) needs a curl >= 8.13 build or the
+        # Windows/vcpkg stack.
+        run: >
+          cmake -S squaddock/native/chiaki-party -B build
+          -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang
+          -DCMAKE_CXX_COMPILER=clang++
+          -DCHIAKI_CORE_SRC=core
+          -DSQUADDOCK_BUILD_BRIDGE=ON
+          -DLIBCHIAKING_CURL=OFF
+      - name: Build the bridge and offline tests
+        run: cmake --build build --target squaddock_party_bridge squaddock_bridge_test -j"$(nproc)"
+      - name: Run offline tests (no network, no credentials, no audio)
+        run: ctest --test-dir build --output-on-failure
