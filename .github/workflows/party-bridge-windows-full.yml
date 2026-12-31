@@ -62,61 +62,106 @@ jobs:
             mingw-w64-x86_64-opus
             mingw-w64-x86_64-curl
             mingw-w64-x86_64-openssl
-            mingw-w64-x86_64-libsrtp
-            mingw-w64-x86_64-usrsctp
       # Party voice needs the core's peer_connection provider, which its
       # cmake/providers/webrtc.cmake probe only enables when a PATCHED
       # libdatachannel (+ libjuice, libsrtp2, usrsctp, plog) is present;
       # without it the bridge builds fine but PartyVoice::available() is
-      # false and the bundle cannot carry party audio. Versions and patch
-      # sources mirror the verified Linux recipe (native/chiaki-party/README).
+      # false and the bundle cannot carry party audio.
+      # MSYS2 no longer ships libsrtp/usrsctp in its sync database (the
+      # repo-directory .pkg.tar.zst files are orphans; pacman says "target
+      # not found"), so the whole stack builds from pinned sources. Versions,
+      # URLs, SHA-256 digests and CMake options mirror chiaki-ng-swift's
+      # Tools/Dependencies/sources.py + build.py at SHA
+      # 5e2da1ecf7b7ba6e85366364bbda7f8db9b37c60 (their macOS/iOS recipe);
+      # the two behaviour patches come from that repo's lib/patches/ and were
+      # verified to apply cleanly to the pinned tarballs.
       # libjuice stays SHARED: its juice.h uses plain dllimport for
       # consumers, which only resolves against the import library.
       # libdatachannel is STATIC (BUILD_SHARED_LIBS=OFF exports RTC_STATIC
-      # publicly), matching the core's RTC_STATIC consumer defines.
+      # publicly), matching the core's RTC_STATIC consumer defines; libsrtp2
+      # and usrsctp are static and get absorbed into the bridge DLL. The only
+      # shared peer-stack artifact is libjuice.dll (MinGW installs it under
+      # bin/, so the bundle step copies it explicitly).
       - name: Build the libdatachannel peer stack
         run: |
           set -euo pipefail
           PEER=/opt/peer
-          PLOG_SHA=46e9ba52706bd4dae3273111f62e7e2511b7ecdb
+          SRC=/tmp/peer-src
           SWIFT_SHA=5e2da1ecf7b7ba6e85366364bbda7f8db9b37c60
-          mkdir -p "$PEER" /tmp/peer-src
-          curl -sL "https://github.com/SergiusTheBest/plog/archive/$PLOG_SHA.tar.gz" \
-            | tar xz -C /tmp/peer-src
-          curl -sL https://github.com/paullouisageneau/libjuice/archive/refs/tags/v1.7.4.tar.gz \
-            | tar xz -C /tmp/peer-src
-          curl -sL "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libjuice-goog-network-info.patch" \
-            -o /tmp/peer-src/juice.patch
-          cd /tmp/peer-src/libjuice-1.7.4
-          patch -p1 < /tmp/peer-src/juice.patch
+          mkdir -p "$PEER" "$SRC"
+          # fetch <name> <url> <sha256>: download, verify against the digest
+          # pinned by chiaki-ng-swift, then extract
+          fetch() {
+            curl -sL --fail "$2" -o "$SRC/$1.tar.gz"
+            echo "$3  $SRC/$1.tar.gz" | sha256sum -c -
+            tar xzf "$SRC/$1.tar.gz" -C "$SRC"
+          }
+          fetch plog https://github.com/SergiusTheBest/plog/archive/refs/tags/1.1.11.tar.gz \
+            d60b8b35f56c7c852b7f00f58cbe9c1c2e9e59566c5b200512d0cdbb6309a7c2
+          fetch libjuice https://github.com/paullouisageneau/libjuice/archive/refs/tags/v1.7.4.tar.gz \
+            95c088862aa1b88b73d62aa99577135010eb768fcafb252d13aa85a8515ef798
+          fetch libsrtp https://github.com/cisco/libsrtp/archive/refs/tags/v2.8.1.tar.gz \
+            ef5569220749529d778013aae1178391d972570a2b4f7288dda22effa875b07c
+          fetch usrsctp https://github.com/paullouisageneau/usrsctp/archive/fec583d54493f879d2ae44a743423bf8a04371ab.tar.gz \
+            e5c114afe73c9a0ec419fab5f5b3f63f3ce57b09b90d06ea85e63dca8aed3e7c
+          fetch libdatachannel https://github.com/paullouisageneau/libdatachannel/archive/refs/tags/v0.24.6.tar.gz \
+            22a66aebebd8dae561d8e5181da96f2fcc203e067c5b2186c07b39af913464c0
+          curl -sL --fail "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libjuice-goog-network-info.patch" \
+            -o "$SRC/juice.patch"
+          echo "1e6d554c4215dbf28ff087b397c52ca20f6602f47b47a3a43e56203b93c033fd  $SRC/juice.patch" | sha256sum -c -
+          curl -sL --fail "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libdatachannel-sha1-dtls-signatures.patch" \
+            -o "$SRC/datachannel.patch"
+          echo "a88ad410ab7404b69499a4d6861f29927db10ba228db4d2851230515a05593a1  $SRC/datachannel.patch" | sha256sum -c -
+          # plog is header-only; its own CMake declares a pre-3.5 minimum
+          # that CMake 4 rejects, so consume the extracted include/ tree.
+          # libjuice (SHARED): the bridge DLL will import libjuice.dll.
+          cd "$SRC/libjuice-1.7.4"
+          patch -p1 < "$SRC/juice.patch"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DNO_TESTS=ON -DCMAKE_INSTALL_PREFIX="$PEER"
+            -DBUILD_SHARED_LIBS=ON -DNO_TESTS=ON -DNO_SERVER=ON -DUSE_NETTLE=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
           cmake --build build
           cmake --install build
-          curl -sL https://github.com/paullouisageneau/libdatachannel/archive/refs/tags/v0.24.6.tar.gz \
-            | tar xz -C /tmp/peer-src
-          curl -sL "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libdatachannel-sha1-dtls-signatures.patch" \
-            -o /tmp/peer-src/datachannel.patch
-          cd /tmp/peer-src/libdatachannel-0.24.6
-          patch -p1 < /tmp/peer-src/datachannel.patch
+          # libsrtp2 (STATIC, OpenSSL crypto engine)
+          cd "$SRC/libsrtp-2.8.1"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DENABLE_OPENSSL=ON -DLIBSRTP_TEST_APPS=OFF \
+            -DENABLE_WARNINGS_AS_ERRORS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          # usrsctp (STATIC; the paullouisageneau fork provides the CMake
+          # build). inet/inet6 glue stays off: libdatachannel only uses the
+          # AF_CONN domain over libjuice's ICE sockets.
+          cd "$SRC/usrsctp-fec583d54493f879d2ae44a743423bf8a04371ab"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -Dsctp_build_programs=OFF -Dsctp_build_shared_lib=OFF \
+            -Dsctp_inet=OFF -Dsctp_inet6=OFF -Dsctp_werror=OFF -Dsctp_debug=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          # libdatachannel (STATIC): the core compiles its provider against
+          # RTC_STATIC, so every dependency must match that linkage.
+          cd "$SRC/libdatachannel-0.24.6"
+          patch -p1 < "$SRC/datachannel.patch"
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_SHARED_LIBS=OFF \
             -DNO_WEBSOCKET=ON -DNO_EXAMPLES=ON -DNO_TESTS=ON \
             -DUSE_SYSTEM_PLOG=ON \
-            -Dplog_INCLUDE_DIR="/tmp/peer-src/plog-$PLOG_SHA/include" \
+            -Dplog_INCLUDE_DIR="$SRC/plog-1.1.11/include" \
             -DUSE_SYSTEM_USRSCTP=ON \
-            -DUsrsctp_INCLUDE_DIR=/mingw64/include \
-            -DUsrsctp_LIBRARY=/mingw64/lib/libusrsctp.dll.a \
+            -DUsrsctp_INCLUDE_DIR="$PEER/include" \
+            -DUsrsctp_LIBRARY="$PEER/lib/libusrsctp.a" \
             -DUSE_SYSTEM_SRTP=ON \
-            -DSRTP2_INCLUDE_DIRS=/mingw64/include \
-            -DSRTP_LIBRARIES=/mingw64/lib/libsrtp2.dll.a \
+            -DSRTP2_INCLUDE_DIRS="$PEER/include" \
+            -DSRTP_LIBRARIES="$PEER/lib/libsrtp2.a" \
             -DUSE_SYSTEM_JUICE=ON \
             -DJUICE_INCLUDE_DIR="$PEER/include" \
             -DJUICE_LIBRARY="$PEER/lib/libjuice.dll.a" \
             -DCMAKE_INSTALL_PREFIX="$PEER"
           cmake --build build
           cmake --install build
-          ls -la "$PEER/lib" "$PEER/include"
+          ls -la "$PEER/lib" "$PEER/bin" "$PEER/include"
       - name: Show pinned core checkout state
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
@@ -134,8 +179,8 @@ jobs:
             -DLIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR=/opt/peer/include \
             -DLIBCHIAKING_LIBDATACHANNEL_LIBRARY=/opt/peer/lib/libdatachannel.a \
             -DLIBCHIAKING_LIBJUICE_LIBRARY=/opt/peer/lib/libjuice.dll.a \
-            -DLIBCHIAKING_LIBSRTP_LIBRARY=/mingw64/lib/libsrtp2.dll.a \
-            -DLIBCHIAKING_USRSCTP_LIBRARY=/mingw64/lib/libusrsctp.dll.a \
+            -DLIBCHIAKING_LIBSRTP_LIBRARY=/opt/peer/lib/libsrtp2.a \
+            -DLIBCHIAKING_USRSCTP_LIBRARY=/opt/peer/lib/libusrsctp.a \
             2>&1 | tee "$WS/configure.log"
           # Fail loudly instead of shipping a bundle whose PartyVoice is
           # silently unavailable (the probe falls back to unavailable.cpp).
@@ -153,10 +198,12 @@ jobs:
           ctest --test-dir "$WS/build" --output-on-failure
       # The Windows GUI phase starts from a ready bundle: the bridge DLL plus
       # its whole MSYS2 runtime closure (curl, OpenSSL, Opus, zlib, mingw
-      # runtime). Windows system DLLs resolve on the target machine and are
-      # not bundled. Everything must stay in one folder: pcpsparty registers
-      # the DLL's folder with add_dll_directory before loading (see
-      # pcpsparty/squadbridge.py), so siblings resolve without PATH edits.
+      # runtime) and libjuice.dll, the peer stack's only shared library.
+      # Windows system DLLs (ws2_32, iphlpapi, bcrypt, kernel32, ...) resolve
+      # on the target machine and are not bundled. Everything must stay in one
+      # folder: pcpsparty registers the DLL's folder with add_dll_directory
+      # before loading (see pcpsparty/squadbridge.py), so siblings resolve
+      # without PATH edits.
       - name: Package the Windows runtime bundle
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
@@ -167,6 +214,11 @@ jobs:
           ldd "$BUNDLE/libsquaddock_party_bridge_shared.dll" 2>/dev/null \
             | grep -oE '/(mingw64|usr)/[A-Za-z0-9_./+-]+\.dll' | sort -u \
             | while read -r dll; do cp "$dll" "$BUNDLE/"; done
+          # libjuice.dll is the peer stack's only shared library; MinGW
+          # installs it under bin/, outside ldd's default search, so copy it
+          # explicitly. Its own imports (bcrypt, kernel32, msvcrt, ws2_32)
+          # are Windows system DLLs.
+          cp /opt/peer/bin/libjuice.dll "$BUNDLE/"
           {
             echo "SquadDock party bridge - Windows runtime bundle"
             echo "SquadDock commit: $GITHUB_SHA"
@@ -180,6 +232,10 @@ jobs:
             echo "     pcpsparty/squadbridge.py can find it; see its README)."
             echo "  3. Run the app with 64-bit Python 3.10+:"
             echo "     python -m pcpsparty"
+            echo ""
+            echo "Party voice: libjuice.dll (ICE) is bundled; the rest of the"
+            echo "peer stack (libdatachannel, libsrtp2, usrsctp) is linked"
+            echo "statically into the bridge DLL."
             echo ""
             echo "Research build; not a Sony-sanctioned integration."
           } > "$BUNDLE/README.txt"
