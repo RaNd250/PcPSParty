@@ -5,6 +5,7 @@ on:
     branches:
       - qa/pc-test-build
       - qa/party-bridge
+      - qa/windows-client-rc
 
 permissions:
   contents: read
@@ -33,6 +34,8 @@ jobs:
           python -m pcpsparty --self-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python -m pcpsparty --self-test-mic
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -m pcpsparty --self-test-party-audio
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           ./scripts/test-signature-gate.ps1
       - name: Install hash-pinned packaging tools in isolated runner environment

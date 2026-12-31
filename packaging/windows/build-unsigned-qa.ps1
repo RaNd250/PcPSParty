@@ -48,6 +48,7 @@ try {
         '-m', 'PyInstaller', '--noconfirm', '--clean', '--noupx', '--onedir', '--windowed',
         '--name', 'SquadDock', '--paths', $repo,
         '--distpath', $dist, '--workpath', $work, '--specpath', $spec,
+        '--exclude-module', 'pcpsparty.party_qa',
         '--icon', (Join-Path $icons 'squaddock.ico'),
         '--version-file', (Join-Path $PSScriptRoot 'version-info.txt'),
         '--add-data', "${icons}:assets/icons",
@@ -78,7 +79,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $bundle 'UNSIGNED-QA-README.md')
     # Never bundle separate native audio experiment, SDL2, private credentials, or APK.
     foreach ($entry in Get-ChildItem -LiteralPath $bundle -Recurse -File) {
-        if ($entry.Name -match '(?i)^(SDL2|squaddock_chiaki_audio|opus|libopus).*\.dll$' -or
+        if ($entry.Name -match '(?i)^(SDL2|squaddock_chiaki_audio|squaddock_party_bridge|libsquaddock_party_bridge|libjuice|opus|libopus).*\.dll$' -or
             $entry.Extension -match '(?i)^\.(apk|apks|har|pcap|pfx|p12|pem|key|keystore)$') {
             throw "Unexpected package dependency or private-file type: $($entry.Name)"
         }
@@ -89,7 +90,7 @@ try {
 
     # Run actual frozen executable outside source checkout. All flags use
     # no account, browser, microphone or network.
-    foreach ($flag in @('--self-test','--self-test-window','--self-test-mic')) {
+    foreach ($flag in @('--self-test','--self-test-window','--self-test-mic','--self-test-party-audio')) {
         $proc = Start-Process -FilePath $exe -ArgumentList $flag -WorkingDirectory $out -PassThru
         if (-not $proc.WaitForExit(30000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

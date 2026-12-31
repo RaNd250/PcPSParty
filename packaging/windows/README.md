@@ -30,3 +30,5 @@ CI. The local microphone diagnostic uses only the Windows system WinMM library a
 Before any approved binary release, verify complete redistributable runtime
 licenses (including Microsoft runtime DLLs), corresponding source availability,
 supported clean Windows hosts, signature authority and the proper release gate.
+
+Combined QA candidate: frozen executables reject research native bridge discovery/loading and hide account-token controls. The additional --self-test-party-audio uses only synthetic frame/cancellation checks; no device or network. A signed production client and an authorized live Party provider are still required.

@@ -12,7 +12,12 @@ def main():
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
     parser.add_argument("--self-test-window", action="store_true", help="Open and close the offline Tk window without any network or audio")
     parser.add_argument("--self-test-mic", action="store_true", help="Run the visible local microphone diagnostic using synthetic levels only")
+    parser.add_argument("--self-test-party-audio", action="store_true", help="Run synthetic capture/speaker cancellation checks offline")
     args = parser.parse_args()
+    if args.self_test_party_audio:
+        from .party_audio_smoke import run_party_audio_smoke
+        run_party_audio_smoke()
+        return
     if args.self_test:
         assert not live_capabilities()
         party = Party()
@@ -50,6 +55,10 @@ def main():
             assert app.browser_demo is None
             assert app.tray is None
             assert app.mic_diagnostic is None
+            import sys
+            if getattr(sys, "frozen", False):
+                assert app.party_bridge is None and app.party_timer is None
+                assert not app.party_npsso.winfo_ismapped()
             assert not live_capabilities()
         finally:
             app.exit_app()

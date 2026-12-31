@@ -133,7 +133,9 @@ def _candidate_paths() -> list[Path]:
 
 
 def find_library(library_path: str | os.PathLike | None = None) -> Path | None:
-    """Locate the shared bridge library; None when it was never built."""
+    """Frozen QA packages cannot discover or load research transport."""
+    if getattr(sys, "frozen", False):
+        return None
     if library_path is not None:
         path = Path(library_path)
         return path if path.is_file() else None
