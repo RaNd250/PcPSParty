@@ -87,9 +87,9 @@ try {
         throw 'Bundled project icon missing.'
     }
 
-    # Run actual frozen executable outside source checkout. Both flags use
+    # Run actual frozen executable outside source checkout. All flags use
     # no account, browser, microphone or network.
-    foreach ($flag in @('--self-test','--self-test-window')) {
+    foreach ($flag in @('--self-test','--self-test-window','--self-test-mic')) {
         $proc = Start-Process -FilePath $exe -ArgumentList $flag -WorkingDirectory $out -PassThru
         if (-not $proc.WaitForExit(30000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue

@@ -11,6 +11,7 @@ def main():
     parser.add_argument("--self-test", action="store_true", help="Run the local model smoke check without Tk/display")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
     parser.add_argument("--self-test-window", action="store_true", help="Open and close the offline Tk window without any network or audio")
+    parser.add_argument("--self-test-mic", action="store_true", help="Run the visible local microphone diagnostic using synthetic levels only")
     args = parser.parse_args()
     if args.self_test:
         assert not live_capabilities()
@@ -36,6 +37,10 @@ def main():
         root = tk.Tk()
     except tk.TclError:
         parser.exit(1, "A desktop display is required. Run on a desktop or use --self-test.\n")
+    if args.self_test_mic:
+        from .mic_smoke import run_mic_smoke
+        run_mic_smoke(root, PartyWindow)
+        return
     app = PartyWindow(root)
     if args.self_test_window:
         try:
