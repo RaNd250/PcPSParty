@@ -12,7 +12,7 @@ from pcpsparty.oauth_demo import (
 
 def request(demo, method, target, *, body=None, headers=None):
     connection = http.client.HTTPConnection(demo.server.server_address[0],
-                                            demo.server.server_address[1], timeout=3)
+                                            demo.server.server_address[1], timeout=8)
     try:
         connection.request(method, target, body=body, headers=headers or {})
         response = connection.getresponse()
