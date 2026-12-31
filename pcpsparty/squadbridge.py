@@ -21,6 +21,7 @@ import ctypes
 import json
 import os
 import struct
+import sys
 from pathlib import Path
 
 # Result codes; mirror native/chiaki-party/squadbridge.h (a test checks the
@@ -152,6 +153,8 @@ class SquadBridge:
             raise BridgeUnavailable(
                 "native squadbridge library not found; build it per "
                 "native/chiaki-party/README.md")
+        self._dll_dirs: list = []
+        self._register_dll_dir(path)
         try:
             self._lib = ctypes.CDLL(str(path))
         except OSError as exc:
@@ -183,6 +186,26 @@ class SquadBridge:
             raise BridgeUnavailable(message)
         self._handle = handle
         self._closed = False
+
+    def _register_dll_dir(self, path: Path) -> None:
+        """Make the bridge DLL's own folder resolvable for its dependencies.
+
+        Windows does not search a loaded DLL's folder for that DLL's own
+        dependencies by default, so a runtime bundle (bridge DLL + curl,
+        OpenSSL, Opus, mingw runtime siblings) would not load unless its
+        folder is registered. The returned handles keep the registration
+        for the process lifetime; closing one would silently remove the
+        search path, so they are never released here.
+        """
+        if sys.platform != "win32":
+            return
+        add = getattr(os, "add_dll_directory", None)
+        if add is None:  # Python < 3.8: fall back to whatever PATH offers.
+            return
+        try:
+            self._dll_dirs.append(add(str(path.parent)))
+        except OSError:
+            pass
 
     @classmethod
     def try_open(cls, library_path=None, **kwargs):

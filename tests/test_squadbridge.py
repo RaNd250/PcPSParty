@@ -10,6 +10,7 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from pcpsparty import squadbridge
 
@@ -81,6 +82,29 @@ class PureHelperTests(unittest.TestCase):
 
     def test_error_text_unknown(self):
         self.assertIn("999", squadbridge.error_text(999))
+
+
+class DllDirectoryTests(unittest.TestCase):
+    """The Windows runtime bundle keeps dependencies next to the bridge DLL."""
+
+    def test_noop_off_windows(self):
+        inst = squadbridge.SquadBridge.__new__(squadbridge.SquadBridge)
+        inst._dll_dirs = []
+        inst._register_dll_dir(Path("/tmp/bundle/squaddock_party_bridge_shared.dll"))
+        self.assertEqual(inst._dll_dirs, [])
+
+    def test_windows_registers_and_keeps_the_folder(self):
+        inst = squadbridge.SquadBridge.__new__(squadbridge.SquadBridge)
+        inst._dll_dirs = []
+        calls = []
+        with patch("pcpsparty.squadbridge.sys.platform", "win32"), \
+                patch("pcpsparty.squadbridge.os.add_dll_directory",
+                      lambda path: calls.append(path) or len(calls),
+                      create=True):
+            inst._register_dll_dir(
+                Path("/tmp/bundle/squaddock_party_bridge_shared.dll"))
+        self.assertEqual(calls, ["/tmp/bundle"])
+        self.assertEqual(inst._dll_dirs, [1])
 
 
 class LibraryDegradationTests(unittest.TestCase):
