@@ -200,6 +200,31 @@ class SpeakerSinkTests(unittest.TestCase):
         self.assertIn("device gone", sink.error)
         sink.close()
 
+    def test_close_does_not_close_driver_while_writer_is_blocked(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockedSpeaker(FakeSpeaker):
+            def write(self, data):
+                entered.set()
+                release.wait(5)
+                super().write(data)
+
+        backend = BlockedSpeaker()
+        sink = SpeakerSink(backend)
+        sink.start()
+        sink.push(b"\x00" * FRAME_BYTES)
+        self.assertTrue(entered.wait(2))
+        try:
+            with self.assertRaisesRegex(PartyAudioUnavailable, "speaker thread"):
+                sink.close()
+            self.assertFalse(backend.closed)
+            self.assertTrue(sink.stopping)
+        finally:
+            release.set()
+            sink.close()
+        self.assertTrue(backend.closed)
+
     def test_double_start_is_refused(self):
         sink = SpeakerSink(FakeSpeaker())
         sink.start()

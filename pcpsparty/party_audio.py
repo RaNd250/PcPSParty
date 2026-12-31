@@ -168,6 +168,10 @@ class SpeakerSink:
         self.dropped_frames = 0
         self.error: str | None = None
 
+    @property
+    def stopping(self) -> bool:
+        return self._stop.is_set()
+
     def start(self) -> None:
         if self._thread is not None:
             raise PartyAudioUnavailable("speaker session already running")
@@ -209,6 +213,11 @@ class SpeakerSink:
         thread = self._thread
         if thread is not None and thread.is_alive():
             thread.join(timeout=1.0)
+            if thread.is_alive():
+                # Driver write may still own the device buffers. Do not
+                # close/unprepare them concurrently; retain for retry.
+                raise PartyAudioUnavailable(
+                    "speaker thread did not stop; retry or restart the app")
         self._thread = None
         with self._lock:
             self._queue.clear()
