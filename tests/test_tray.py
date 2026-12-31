@@ -1,6 +1,5 @@
 import unittest
 from unittest.mock import Mock, patch
-from pcpsparty.demo_session import DemoSession
 try:
     from pcpsparty.gui import PartyWindow
 except ModuleNotFoundError as e:
@@ -16,17 +15,16 @@ class TrayLifecycleTests(unittest.TestCase):
         app.root = Mock()
         app.icon_path = "icon.ico"
         app.tray = None
-        app.browser_demo = None
-        app.demo_timer = None
-        app.demo_session = DemoSession()
-        app.demo_session_timer = None
-        app.demo_session_status = Mock()
-        app.demo_confirm = Mock()
-        app.demo_signout = Mock()
-        app.demo_copy = Mock()
-        app.demo_paste = Mock()
-        app.demo_cancel = Mock()
+        app.psn = Mock()
+        app.psn_timer = None
         app.exiting = False
+        # exit_app() -> _close_party() touches these; the fixture predates
+        # them being set in __init__ (CI runners without Tk skip this file).
+        app.party_timer = None
+        app.party_capture = None
+        app.party_speaker = None
+        app.party_bridge = None
+        app.party_busy = False
         app.mic_diagnostic = None
         app.party_timer = None
         app.party_capture = None
@@ -56,12 +54,9 @@ class TrayLifecycleTests(unittest.TestCase):
         app.restore_window()
         app.root.deiconify.assert_called_once()
         app.root.lift.assert_called_once()
-        app.demo_session.authorize()
-        app.demo_session.confirm()
         app.exit_app()
         app.exit_app()
-        self.assertEqual(app.demo_session.state, "signed-out")
-        self.assertIsNone(app.demo_session_timer)
+        app.psn.sign_out.assert_called_once()  # exit clears PSN token material
         tray_cls.return_value.close.assert_called_once()
         app.root.destroy.assert_called_once()
         app.disable_controller.assert_called_once()

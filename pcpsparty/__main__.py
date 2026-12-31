@@ -52,7 +52,7 @@ def main():
             root.update_idletasks()
             root.update()
             assert APP_NAME in root.title()
-            assert app.browser_demo is None
+            assert not app.psn.signed_in
             assert app.tray is None
             assert app.mic_diagnostic is None
             import sys

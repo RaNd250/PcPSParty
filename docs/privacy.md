@@ -19,11 +19,18 @@ live service. No PlayStation account is needed for the current prototype.
   This diagnostic is not connected to a simulated room, audio codec, or Sony.
 - The optional controller reads local, user-selected controller input. The
   separate desktop overlay does not inject code into games or capture video.
-- The PlayStation sign-in button opens the official account page in your
-  browser only after you click it. Sign-in data is handled by that website;
-  the app does not receive cookies, passwords or account tokens. See
+- The PSN sign-in (research) opens Sony's live PlayStation sign-in page in
+  your browser only after an explicit confirmation. You sign in with Sony on
+  Sony's own page; the app never sees passwords or browser cookies. When you
+  paste the redirect URL back, the app talks directly to Sony's token
+  endpoint over HTTPS (pinned to `auth.api.sonyentertainmentnetwork.com`)
+  and keeps the access token, refresh token and account ID in memory only —
+  never written to disk, logs, exported diagnostics or fixtures. Sign out or
+  exit clears them. This flow mirrors chiaki-ng's Remote Play OAuth login,
+  is research-only (Remote Play scopes, no party access), is not a
+  Sony-sanctioned integration and is excluded from shipped builds; see
+  [psn-login-chiaki-parity.md](psn-login-chiaki-parity.md). See also the
   [PlayStation privacy policy](https://www.playstation.com/legal/privacy-policy/).
-- The optional local browser OAuth demo listens on a random 127.0.0.1 port only when explicitly started, uses synthetic credentials in memory, and closes on completion, cancellation or expiry. It never accepts a real Sony callback or gives live permissions. The browser sign-in page does not connect the app.
 - The source installer copies project files locally and creates a Start menu
   shortcut. It can be removed with the documented uninstaller.
 

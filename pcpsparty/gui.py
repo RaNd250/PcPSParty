@@ -2,19 +2,18 @@
 
 import queue
 import threading
+import time
 import tkinter as tk
 from pathlib import Path
 import sys
-from tkinter import ttk, simpledialog
+import webbrowser
+from tkinter import ttk, simpledialog, messagebox
 from . import APP_NAME, OFFLINE_NOTICE
 from . import squadbridge
 from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
-from .auth import DISCONNECTED, open_official_signin
-from .oauth import OAuthRejected
-from .oauth_demo import CANCELLED, COMPLETE, LocalBrowserOAuthDemo
-from .demo_session import DemoSession
+from .psn import PsnLogin, PsnLoginError, build_login_url
 from .speaker_test import play_test_tone
 from .tray import WindowsTray
 from .mic_dialog import MicDiagnosticWindow
@@ -28,7 +27,7 @@ from .party_audio import (
 class PartyWindow:
     def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None,
                  speaker_player=None, party_capture_factory=None,
-                 party_speaker_factory=None) -> None:
+                 party_speaker_factory=None, psn=None) -> None:
         self.root, self.party = root, party or Party()
         root.title(f"{APP_NAME} | Offline prototype")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
@@ -56,10 +55,14 @@ class PartyWindow:
         self.controller_timer = None
         self.overlay = DesktopOverlay(root, self.party)
         self.tray = None
-        self.browser_demo = None
-        self.demo_timer = None
-        self.demo_session = DemoSession()
-        self.demo_session_timer = None
+        # PSN sign-in mirrors chiaki-ng's Remote Play OAuth flow (research
+        # only); the session is injectable so offline tests never hit Sony.
+        # The exchange runs on a worker thread; results are queued and
+        # applied by a Tk timer (the worker never touches Tk itself).
+        self.psn = psn if psn is not None else PsnLogin()
+        self.psn_events: "queue.Queue[tuple]" = queue.Queue()
+        self.psn_timer = None
+        self.psn_in_flight = False
         self.speaker_player = speaker_player
         self.exiting = False
         self.mic_diagnostic = None
@@ -167,35 +170,34 @@ class PartyWindow:
         self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
         ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
 
-        account = ttk.LabelFrame(root, text="PlayStation account — not connected", padding=8)
+        account = ttk.LabelFrame(root, text="PlayStation account — research sign-in", padding=8)
         account.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 8))
         account.columnconfigure(0, weight=1)
-        ttk.Button(account, text="Open official account page (not connect)", command=self.browser_signin).grid(
-            row=0, column=0, padx=4, sticky="w")
-        self.account_status = tk.StringVar(value=DISCONNECTED)
-        ttk.Label(account, textvariable=self.account_status, wraplength=820).grid(
-            row=1, column=0, sticky="w", padx=4)
-        mock_controls = ttk.Frame(account)
-        mock_controls.grid(row=2, column=0, sticky="w", pady=(5, 0))
-        ttk.Button(mock_controls, text="Start local OAuth demo", command=self.start_browser_demo).pack(side="left", padx=4)
-        self.demo_copy = ttk.Button(mock_controls, text="Copy demo URL", command=self.copy_demo_url, state="disabled")
-        self.demo_copy.pack(side="left", padx=4)
-        self.demo_paste = ttk.Button(mock_controls, text="Paste demo callback", command=self.paste_demo_callback, state="disabled")
-        self.demo_paste.pack(side="left", padx=4)
-        self.demo_cancel = ttk.Button(mock_controls, text="Cancel demo", command=self.cancel_browser_demo, state="disabled")
-        self.demo_cancel.pack(side="left", padx=4)
-        self.demo_status = tk.StringVar(value="Local demo only: a real PSN integration still needs provider registration.")
-        ttk.Label(account, textvariable=self.demo_status, wraplength=820).grid(
-            row=3, column=0, sticky="w", padx=4)
-
-        demo_session_row = ttk.Frame(account)
-        demo_session_row.grid(row=4, column=0, sticky="w")
-        self.demo_session_status = tk.StringVar(value="Local demo session: signed out")
-        ttk.Label(demo_session_row, textvariable=self.demo_session_status).pack(side="left", padx=4)
-        self.demo_confirm = ttk.Button(demo_session_row, text="Confirm demo account", command=self.confirm_demo_account, state="disabled")
-        self.demo_confirm.pack(side="left", padx=4)
-        self.demo_signout = ttk.Button(demo_session_row, text="Sign out demo", command=self.sign_out_demo, state="disabled")
-        self.demo_signout.pack(side="left", padx=4)
+        psn_controls = ttk.Frame(account)
+        psn_controls.grid(row=0, column=0, sticky="w")
+        self.psn_signin_button = ttk.Button(psn_controls, text="PSN sign-in (research)",
+                                            command=self.psn_signin)
+        self.psn_signin_button.pack(side="left", padx=4)
+        self.psn_paste_button = ttk.Button(psn_controls, text="Paste PSN redirect URL",
+                                           command=self.paste_psn_redirect, state="disabled")
+        self.psn_paste_button.pack(side="left", padx=4)
+        self.psn_signout_button = ttk.Button(psn_controls, text="PSN sign out",
+                                             command=self.psn_signout, state="disabled")
+        self.psn_signout_button.pack(side="left", padx=4)
+        self.psn_status = tk.StringVar(
+            value="Not signed in. Sign-in mirrors chiaki-ng: Sony's authorize page with "
+                  "the public Remote Play client identity; Remote Play scopes only, no "
+                  "party access, not Sony-approved.")
+        ttk.Label(account, textvariable=self.psn_status, wraplength=820).grid(
+            row=1, column=0, sticky="w", padx=4, pady=(5, 0))
+        ttk.Label(
+            account,
+            text="Research build: sign in with PlayStation in your browser, then paste "
+                 "the redirect URL (remoteplay.dl.playstation.net/remoteplay/redirect?"
+                 "code=...) back here. Tokens stay in memory only — never logged, saved "
+                 "or exported — and clear on sign out or exit. Not a Sony-sanctioned "
+                 "integration.",
+            wraplength=820).grid(row=2, column=0, sticky="w", padx=4, pady=(2, 0))
 
         party_frame = ttk.LabelFrame(
             root, text="Party — research (native bridge; voice on Windows)", padding=8)
@@ -407,113 +409,97 @@ class PartyWindow:
         self.controller_ptt_check.configure(state="disabled")
         self.controller_status.set("Controller input disabled")
 
-    def browser_signin(self, opener=None):
+    # --- PSN research sign-in (chiaki-ng parity; see pcpsparty/psn.py) ---
+
+    def psn_signin(self, opener=None):
+        if not messagebox.askyesno(
+                "PSN research sign-in",
+                "This opens Sony's live PlayStation sign-in page using the public\n"
+                "Remote Play client identity from chiaki-ng. It is not a Sony-approved\n"
+                "integration, may violate Sony's terms, and grants Remote Play scopes\n"
+                "only — no party access. Tokens stay in memory and are never logged.\n\n"
+                "Continue?", parent=self.root):
+            return
+        url = build_login_url()
         try:
-            opened = open_official_signin(opener)
-        except (OSError, RuntimeError):
+            opened = bool((opener or webbrowser.open)(url, new=2))
+        except (OSError, webbrowser.Error):
             opened = False
-        prefix = "Official account page opened. " if opened else "Could not open browser. "
-        self.account_status.set(prefix + DISCONNECTED)
-
-    def _demo_buttons(self, enabled):
-        for button in (self.demo_copy, self.demo_paste, self.demo_cancel):
-            button.configure(state="normal" if enabled else "disabled")
-
-    def start_browser_demo(self, opener=None):
-        self.sign_out_demo()
-        try:
-            self.browser_demo = LocalBrowserOAuthDemo(approved_mock=True)
-        except (OSError, OAuthRejected):
-            self.demo_status.set("Local demo unavailable — no PSN session")
-            self._demo_buttons(False)
-            return
-        self._demo_buttons(True)
-        if self.browser_demo.open(opener):
-            self.demo_status.set(self.browser_demo.status)
+        if opened:
+            self.psn_status.set(
+                "Sign in with PlayStation. When the browser ends on "
+                "remoteplay.dl.playstation.net/remoteplay/redirect?code=..., copy that "
+                "URL from the address bar and click 'Paste PSN redirect URL'.")
         else:
-            self.demo_status.set("Browser unavailable. Use Copy demo URL; local demo only.")
-        self.demo_timer = self.root.after(150, self._poll_browser_demo)
+            try:
+                self.root.clipboard_clear()
+                self.root.clipboard_append(url)
+                self.psn_status.set("Browser unavailable — sign-in URL copied to the "
+                                    "clipboard. Open it manually, then paste the redirect URL.")
+            except tk.TclError:
+                self.psn_status.set("Could not open a browser for PSN sign-in.")
+                return
+        self.psn_paste_button.configure(state="normal")
 
-    def copy_demo_url(self):
-        flow = self.browser_demo
-        if flow is None or not flow.pending:
-            return
-        try:
-            self.root.clipboard_clear()
-            self.root.clipboard_append(flow.browser_url)
-            self.demo_status.set("Local demo URL copied. Open it in your browser.")
-        except tk.TclError:
-            self.demo_status.set("Could not copy local demo URL.")
-
-    def paste_demo_callback(self):
-        flow = self.browser_demo
-        if flow is None or not flow.pending:
-            return
+    def paste_psn_redirect(self):
         value = simpledialog.askstring(
-            "Local mock callback only",
-            "Paste this local demo's exact loopback callback URL, not a PlayStation or other login URL.",
-            parent=self.root,
-        )
-        if value is None or flow is not self.browser_demo:
+            "PSN redirect URL",
+            "Paste the URL the browser ended on:\n"
+            "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=...",
+            parent=self.root)
+        if value is None:
             return
+        self.psn_signin_button.configure(state="disabled")
+        self.psn_paste_button.configure(state="disabled")
+        self.psn_status.set("Exchanging the authorization code with PlayStation…")
+        self.psn_in_flight = True
+        threading.Thread(target=self._psn_worker, args=(value,), daemon=True).start()
+        if self.psn_timer is None:
+            self.psn_timer = self.root.after(150, self._poll_psn)
+
+    def _psn_worker(self, pasted_url):
         try:
-            self.demo_status.set(flow.complete_manual(value))
-        except OAuthRejected:
-            self.demo_status.set("Only the current local demo callback is accepted.")
+            account_id = self.psn.complete_login(pasted_url)
+            self.psn_events.put((True, account_id))
+        except PsnLoginError as exc:
+            self.psn_events.put((False, str(exc)))
+        except OSError:
+            self.psn_events.put((False, "network error during PSN sign-in."))
 
-    def _poll_browser_demo(self):
-        self.demo_timer = None
-        flow = self.browser_demo
-        if flow is None:
-            return
-        if flow.pending:
-            self.demo_timer = self.root.after(150, self._poll_browser_demo)
-            return
-        status = flow.status
-        self.demo_status.set(status)
-        self._stop_browser_demo()
-        if status == COMPLETE:
-            self.demo_session.authorize()
-            self._refresh_demo_session()
+    def _poll_psn(self):
+        self.psn_timer = None
+        while True:
+            try:
+                ok, detail = self.psn_events.get_nowait()
+            except queue.Empty:
+                break
+            self._psn_done(ok, detail)
+        if self.psn_in_flight:
+            self.psn_timer = self.root.after(150, self._poll_psn)
 
-    def _stop_browser_demo(self):
-        if self.demo_timer is not None:
-            self.root.after_cancel(self.demo_timer)
-            self.demo_timer = None
-        flow, self.browser_demo = self.browser_demo, None
-        if flow is not None:
-            flow.close()
-        self._demo_buttons(False)
+    def _psn_done(self, ok, detail):
+        self.psn_in_flight = False
+        self.psn_signin_button.configure(state="normal")
+        if ok:
+            expiry = time.strftime("%H:%M:%S", time.localtime(self.psn.expires_at))
+            self.psn_status.set(
+                f"Research sign-in complete — account {detail}; access token expires "
+                f"{expiry} (Remote Play scopes only; no party access).")
+            self.psn_signout_button.configure(state="normal")
+        else:
+            self.psn_status.set("PSN sign-in failed: " + detail)
+            if self.psn.signed_in:
+                self.psn_signout_button.configure(state="normal")
+            else:
+                self.psn_paste_button.configure(state="normal")
 
-    def cancel_browser_demo(self):
-        self.sign_out_demo()
-        self.demo_status.set(CANCELLED)
-
-    def _refresh_demo_session(self):
-        if self.demo_session_timer is not None:
-            self.root.after_cancel(self.demo_session_timer)
-            self.demo_session_timer = None
-        state = self.demo_session.state
-        labels = {
-            "confirm": "Local demo: confirm synthetic account only",
-            "signed-in": "Local demo account confirmed (no PSN session)",
-            "expired": "Local demo session expired",
-            "signed-out": "Local demo session: signed out",
-        }
-        self.demo_session_status.set(labels[state])
-        self.demo_confirm.configure(state="normal" if state == "confirm" else "disabled")
-        self.demo_signout.configure(state="normal" if state in ("confirm", "signed-in") else "disabled")
-        if state in ("confirm", "signed-in"):
-            self.demo_session_timer = self.root.after(500, self._refresh_demo_session)
-
-    def confirm_demo_account(self):
-        self.demo_session.confirm()
-        self._refresh_demo_session()
-
-    def sign_out_demo(self):
-        self._stop_browser_demo()
-        self.demo_session.sign_out()
-        self._refresh_demo_session()
+    def psn_signout(self):
+        self.psn.sign_out()
+        self.psn_signout_button.configure(state="disabled")
+        self.psn_paste_button.configure(state="disabled")
+        self.psn_signin_button.configure(state="normal")
+        self.psn_status.set("Signed out of the PSN research session; token material "
+                            "cleared from memory.")
 
     # --- Party (research): native squadbridge section -------------------
     # The section is fail-closed: without the native library every control
@@ -843,7 +829,10 @@ class PartyWindow:
             return
         self.exiting = True
         self._close_mic()
-        self.sign_out_demo()
+        self.psn.sign_out()
+        if self.psn_timer is not None:
+            self.root.after_cancel(self.psn_timer)
+            self.psn_timer = None
         self._close_party()
         if self.tray is not None:
             self.tray.close()
