@@ -132,9 +132,39 @@ def _candidate_paths() -> list[Path]:
     return [c for c in candidates if isinstance(c, Path)]
 
 
+def _bundled_bridge_candidates() -> list[Path]:
+    """Frozen packages load only the bridge bundle shipped beside the exe.
+
+    The packaging step places the research bridge plus its whole runtime
+    closure in a ``bridge`` folder next to ``SquadDock.exe`` (PyInstaller
+    also exposes that folder as ``sys._MEIPASS``). Nothing else on the
+    machine — no environment override, no argument, no cwd — is ever
+    searched when frozen, so a packaged client cannot pick up an external
+    or tampered transport library.
+    """
+    roots = [Path(sys.executable).resolve().parent]
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        roots.append(Path(meipass).resolve())
+    candidates: list[Path] = []
+    for root in roots:
+        folder = root / "bridge"
+        if not folder.is_dir():
+            continue
+        for name in _SHARED_NAMES:
+            candidates.append(folder / name)
+        for pattern in ("squaddock_party_bridge_shared.*",
+                        "libsquaddock_party_bridge_shared.*"):
+            candidates.extend(sorted(folder.glob(pattern))[:2])
+    return candidates
+
+
 def find_library(library_path: str | os.PathLike | None = None) -> Path | None:
-    """Frozen QA packages cannot discover or load research transport."""
+    """Locate the shared bridge; frozen packages search only the bundled copy."""
     if getattr(sys, "frozen", False):
+        for candidate in _bundled_bridge_candidates():
+            if candidate.is_file():
+                return candidate
         return None
     if library_path is not None:
         path = Path(library_path)

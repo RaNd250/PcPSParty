@@ -264,15 +264,13 @@ class PartyWindow:
         self.party_last_status = None
         self.party_events: "queue.Queue[tuple]" = queue.Queue()
         self.party_timer = None
-        if getattr(sys, "frozen", False):
-            # Packaged QA client must never solicit account tokens or load the
-            # research native transport, even if an external library exists.
-            party_frame.grid_remove()
-            ttk.Label(root, text="Windows QA: live Party is unavailable.",
-                      padding=(12, 4)).grid(row=8, column=0, sticky="w")
-        else:
-            self._load_party_bridge()
-            self.party_timer = self.root.after(300, self._poll_party)
+        # The party section is identical frozen and unfrozen: a packaged
+        # client discovers only the research bridge bundle shipped in its
+        # own bridge/ folder (squadbridge.find_library), source runs search
+        # the usual build locations. Either way a missing bridge degrades
+        # to a status reason, never a crash.
+        self._load_party_bridge()
+        self.party_timer = self.root.after(300, self._poll_party)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")

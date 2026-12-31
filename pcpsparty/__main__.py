@@ -13,7 +13,16 @@ def main():
     parser.add_argument("--self-test-window", action="store_true", help="Open and close the offline Tk window without any network or audio")
     parser.add_argument("--self-test-mic", action="store_true", help="Run the visible local microphone diagnostic using synthetic levels only")
     parser.add_argument("--self-test-party-audio", action="store_true", help="Run synthetic capture/speaker cancellation checks offline")
+    parser.add_argument("--self-test-bridge", action="store_true", help="Load the native party bridge (frozen: only the bundled bridge/ folder) without Tk; exit non-zero when unavailable")
     args = parser.parse_args()
+    if args.self_test_bridge:
+        from . import squadbridge
+        bridge, reason = squadbridge.load()
+        if bridge is None:
+            parser.exit(1, f"Native party bridge unavailable: {reason}\n")
+        print(f"Native party bridge loaded from {bridge.library_path}.")
+        bridge.close()
+        return
     if args.self_test_party_audio:
         from .party_audio_smoke import run_party_audio_smoke
         run_party_audio_smoke()
@@ -57,8 +66,11 @@ def main():
             assert app.mic_diagnostic is None
             import sys
             if getattr(sys, "frozen", False):
-                assert app.party_bridge is None and app.party_timer is None
-                assert not app.party_npsso.winfo_ismapped()
+                # A packaged client must have loaded the research bridge
+                # bundled beside the executable; the party section is live
+                # in the package (research build; NPSSO stays in memory).
+                assert app.party_bridge is not None, "bundled party bridge did not load"
+                assert app.party_timer is not None
             assert not live_capabilities()
         finally:
             app.exit_app()

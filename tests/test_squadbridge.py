@@ -8,6 +8,7 @@ repository's win32-only pattern.
 """
 import re
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -105,6 +106,43 @@ class DllDirectoryTests(unittest.TestCase):
             inst._register_dll_dir(path)
         self.assertEqual(calls, [str(path.parent)])
         self.assertEqual(inst._dll_dirs, [1])
+
+
+class FrozenBridgeDiscoveryTests(unittest.TestCase):
+    """Frozen packages load only the bridge/ folder shipped beside the exe."""
+
+    @staticmethod
+    def frozen_at(root):
+        return (patch("pcpsparty.squadbridge.sys.frozen", True, create=True),
+                patch("pcpsparty.squadbridge.sys.executable",
+                      str(root / "SquadDock.exe")))
+
+    def test_bundled_bridge_folder_is_used(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "bridge"
+            folder.mkdir()
+            bundled = folder / "squaddock_party_bridge_shared.dll"
+            bundled.write_bytes(b"MZ")
+            # A stray copy beside the exe must be ignored in favour of the
+            # bundle; an explicit path argument is also ignored when frozen,
+            # so no external or tampered transport library can be selected.
+            (root / "squaddock_party_bridge_shared.dll").write_bytes(b"MZ")
+            frozen_attr, frozen_exe = self.frozen_at(root)
+            with frozen_attr, frozen_exe:
+                self.assertEqual(squadbridge.find_library(), bundled)
+                self.assertEqual(squadbridge.find_library("/nonexistent/x.dll"),
+                                 bundled)
+
+    def test_missing_bundle_degrades_to_none(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            frozen_attr, frozen_exe = self.frozen_at(root)
+            with frozen_attr, frozen_exe:
+                self.assertIsNone(squadbridge.find_library())
+                bridge, reason = squadbridge.load()
+                self.assertIsNone(bridge)
+                self.assertTrue(reason)
 
 
 class LibraryDegradationTests(unittest.TestCase):

@@ -4,12 +4,25 @@ signing, external browser, PSN, microphone, or release operation.
 Requires isolated CPython 3.14.11 with hash-pinned build tools.
 #>
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputDirectory)
+param(
+    [Parameter(Mandatory)][string]$OutputDirectory,
+    # Prebuilt research party bridge bundle (bridge DLL + its full runtime
+    # closure incl. libjuice.dll), produced by the MSYS2 CI job from pinned
+    # sources. Copied verbatim into bridge/ beside the executable.
+    [Parameter(Mandatory)][string]$BridgeBundle)
 $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Windows x64 is required.' }
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $out = [IO.Path]::GetFullPath($OutputDirectory)
 if (Test-Path -LiteralPath $out) { throw 'Choose a new output directory; no overwrite.' }
+$bridgeSrc = [IO.Path]::GetFullPath($BridgeBundle)
+if (-not (Test-Path -LiteralPath $bridgeSrc -PathType Container)) { throw 'Bridge bundle directory missing.' }
+if (-not (Test-Path -LiteralPath (Join-Path $bridgeSrc 'squaddock_party_bridge_shared.dll') -PathType Leaf)) {
+    throw 'Bridge bundle lacks squaddock_party_bridge_shared.dll.'
+}
+if (-not (Test-Path -LiteralPath (Join-Path $bridgeSrc 'libjuice.dll') -PathType Leaf)) {
+    throw 'Bridge bundle lacks libjuice.dll (party voice ICE).'
+}
 New-Item -ItemType Directory -Path $out | Out-Null
 $runtimeCode = @'
 import json, pathlib, platform, sys, tkinter, PyInstaller
@@ -77,12 +90,36 @@ try {
     }
     Copy-Item -LiteralPath $runtime.pythonLicense -Destination (Join-Path $targetLicenses 'Python-3.14.11.txt')
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'README.md') -Destination (Join-Path $bundle 'UNSIGNED-QA-README.md')
-    # Never bundle separate native audio experiment, SDL2, private credentials, or APK.
+    # Research party bridge: the native DLL and its whole runtime closure
+    # (peer stack, curl, OpenSSL, Opus, zlib, MinGW runtime) live in one
+    # bridge/ folder beside the exe. pcpsparty/squadbridge.py registers that
+    # folder with add_dll_directory before loading and, when frozen, searches
+    # nothing else on the machine. Research build; not a Sony-sanctioned
+    # integration. See THIRD_PARTY_NOTICES.md for the bundled licenses.
+    $bridgeDir = Join-Path $bundle 'bridge'
+    Copy-Item -LiteralPath $bridgeSrc -Destination $bridgeDir -Recurse
+    # Never bundle the separate native audio experiment, SDL2, private
+    # credentials, or APKs. Bridge/peer-stack DLLs are allowed only inside
+    # the bridge/ folder above; the frozen client refuses any other copy.
+    $bridgePrefix = $bridgeDir + [IO.Path]::DirectorySeparatorChar
     foreach ($entry in Get-ChildItem -LiteralPath $bundle -Recurse -File) {
-        if ($entry.Name -match '(?i)^(SDL2|squaddock_chiaki_audio|squaddock_party_bridge|libsquaddock_party_bridge|libjuice|opus|libopus).*\.dll$' -or
-            $entry.Extension -match '(?i)^\.(apk|apks|har|pcap|pfx|p12|pem|key|keystore)$') {
-            throw "Unexpected package dependency or private-file type: $($entry.Name)"
+        $inBridge = $entry.FullName.StartsWith($bridgePrefix, [StringComparison]::OrdinalIgnoreCase)
+        if ($entry.Name -match '(?i)^(SDL2|squaddock_chiaki_audio).*\.dll$') {
+            throw "Unexpected package dependency: $($entry.Name)"
         }
+        if ($entry.Name -match '(?i)^(squaddock_party_bridge|libsquaddock_party_bridge|libjuice|opus|libopus).*\.dll$' -and
+            -not $inBridge) {
+            throw "Bridge/peer-stack DLL outside bridge/ folder: $($entry.Name)"
+        }
+        if ($entry.Extension -match '(?i)^\.(apk|apks|har|pcap|pfx|p12|pem|key|keystore)$') {
+            throw "Unexpected private-file type: $($entry.Name)"
+        }
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $bridgeDir 'squaddock_party_bridge_shared.dll') -PathType Leaf)) {
+        throw 'Bundled party bridge DLL missing after copy.'
+    }
+    if (-not (Test-Path -LiteralPath (Join-Path $bridgeDir 'libjuice.dll') -PathType Leaf)) {
+        throw 'Bundled libjuice.dll missing after copy.'
     }
     if (-not (Test-Path -LiteralPath (Join-Path $bundle '_internal/assets/icons/squaddock.ico') -PathType Leaf)) {
         throw 'Bundled project icon missing.'
@@ -90,7 +127,7 @@ try {
 
     # Run actual frozen executable outside source checkout. All flags use
     # no account, browser, microphone or network.
-    foreach ($flag in @('--self-test','--self-test-window','--self-test-mic','--self-test-party-audio')) {
+    foreach ($flag in @('--self-test','--self-test-bridge','--self-test-window','--self-test-mic','--self-test-party-audio')) {
         $proc = Start-Process -FilePath $exe -ArgumentList $flag -WorkingDirectory $out -PassThru
         if (-not $proc.WaitForExit(30000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
@@ -116,6 +153,7 @@ try {
         sourceRevision = $revision; source = "https://github.com/RaNd250/SquadDock/tree/$revision"
         signature = [string]$sig.Status; python = $runtime.python; tcl = $runtime.tcl; tk = $runtime.tk
         pyinstaller = $runtime.pyinstaller; packaging = 'onedir Windows x64 unsigned QA only'
+        partyBridge = 'bundled research build in bridge/ (chiaki-ng-core + peer stack; see THIRD_PARTY_NOTICES.md)'
     }
     $metadata | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $bundle 'QA-BUILD.json') -Encoding utf8
     $bundlePrefix = $bundle.TrimEnd([IO.Path]::DirectorySeparatorChar) + [IO.Path]::DirectorySeparatorChar
