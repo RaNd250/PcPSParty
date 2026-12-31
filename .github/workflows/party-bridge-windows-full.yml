@@ -195,6 +195,11 @@ jobs:
       - name: Run offline tests (no network, no credentials, no audio)
         run: |
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          # The peer stack makes the bridge import libjuice.dll; Windows
+          # resolves it from the executable's directory, so stage it next to
+          # the test binaries before ctest (it lives in /opt/peer/bin, off
+          # the default search path).
+          cp /opt/peer/bin/libjuice.dll "$WS/build/"
           ctest --test-dir "$WS/build" --output-on-failure
       # The Windows GUI phase starts from a ready bundle: the bridge DLL plus
       # its whole MSYS2 runtime closure (curl, OpenSSL, Opus, zlib, mingw
