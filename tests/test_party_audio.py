@@ -128,6 +128,75 @@ class CapturePumpTests(unittest.TestCase):
         self.assertIn("bridge send failed", pump.error)
         pump.close()
 
+    def _request_stop_while_blocked(self, pump, entered, release):
+        self.assertTrue(entered.wait(2))
+        errors = []
+        def stop():
+            try:
+                pump.stop()
+            except Exception as exc:
+                errors.append(exc)
+        stopper = threading.Thread(target=stop)
+        stopper.start()
+        try:
+            self.assertTrue(wait_for(pump._stop.is_set, timeout=0.5))
+        finally:
+            release.set()
+            stopper.join(2)
+        self.assertFalse(stopper.is_alive())
+        self.assertEqual(errors, [])
+
+    def test_stop_during_poll_discards_returned_frames(self):
+        entered, release = threading.Event(), threading.Event()
+        class Blocked(FakeCapture):
+            def poll(self):
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test release timed out")
+                return b"\x01" * FRAME_BYTES
+        backend = Blocked()
+        got = []
+        pump = CapturePump(backend, got.append, poll_interval=0.005)
+        pump.start()
+        try:
+            self._request_stop_while_blocked(pump, entered, release)
+            self.assertEqual(got, [])
+        finally:
+            release.set()
+            pump.close()
+
+    def test_stop_between_frames_discards_remaining_frames(self):
+        entered, release = threading.Event(), threading.Event()
+        frame = b"\x02" * FRAME_BYTES
+        got = []
+        def send(data):
+            got.append(data)
+            if len(got) == 1:
+                entered.set()
+                if not release.wait(2):
+                    raise RuntimeError("test release timed out")
+        pump = CapturePump(FakeCapture([frame * 3]), send, poll_interval=0.005)
+        pump.start()
+        try:
+            self._request_stop_while_blocked(pump, entered, release)
+            self.assertEqual(got, [frame])
+        finally:
+            release.set()
+            pump.close()
+
+    def test_poll_failure_stops_backend_without_explicit_close(self):
+        class Broken(FakeCapture):
+            def poll(self):
+                raise RuntimeError("driver gone")
+        backend = Broken()
+        pump = CapturePump(backend, lambda _f: None, poll_interval=0.005)
+        pump.start()
+        try:
+            self.assertTrue(wait_for(lambda: backend.stopped, timeout=0.5))
+            self.assertIn("driver gone", pump.error)
+        finally:
+            pump.close()
+
     def test_double_start_and_reuse_are_refused(self):
         pump = CapturePump(FakeCapture(), lambda _f: None, poll_interval=0.005)
         pump.start()
@@ -199,6 +268,31 @@ class SpeakerSinkTests(unittest.TestCase):
         self.assertTrue(wait_for(lambda: sink.error is not None))
         self.assertIn("device gone", sink.error)
         sink.close()
+
+    def test_close_does_not_close_driver_while_writer_is_blocked(self):
+        entered = threading.Event()
+        release = threading.Event()
+
+        class BlockedSpeaker(FakeSpeaker):
+            def write(self, data):
+                entered.set()
+                release.wait(5)
+                super().write(data)
+
+        backend = BlockedSpeaker()
+        sink = SpeakerSink(backend)
+        sink.start()
+        sink.push(b"\x00" * FRAME_BYTES)
+        self.assertTrue(entered.wait(2))
+        try:
+            with self.assertRaisesRegex(PartyAudioUnavailable, "speaker thread"):
+                sink.close()
+            self.assertFalse(backend.closed)
+            self.assertTrue(sink.stopping)
+        finally:
+            release.set()
+            sink.close()
+        self.assertTrue(backend.closed)
 
     def test_double_start_is_refused(self):
         sink = SpeakerSink(FakeSpeaker())

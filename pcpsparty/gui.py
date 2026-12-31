@@ -620,8 +620,10 @@ class PartyWindow:
         self.party_silence.configure(
             state="normal" if mic_on and not busy else "disabled")
         speaker_on = self.party_speaker is not None
+        speaker_stopping = speaker_on and self.party_speaker.stopping
         self.party_speaker_button.configure(
-            text="Party speaker: on" if speaker_on else "Party speaker: off",
+            text=("Retry speaker stop" if speaker_stopping else
+                  "Party speaker: on" if speaker_on else "Party speaker: off"),
             state="normal" if (live or speaker_on) and not busy else "disabled")
 
     def party_sign_in(self):
@@ -708,13 +710,17 @@ class PartyWindow:
         self.party_speaker = sink
 
     def _stop_party_speaker(self):
-        sink, self.party_speaker = self.party_speaker, None
+        sink = self.party_speaker
         if sink is None:
             return
         try:
             sink.close()
         except PartyAudioUnavailable as exc:
+            # Keep the stopped sink/driver alive so a blocked write cannot
+            # race with teardown or a newly opened speaker. push() is gated.
             self.party_note = f"speaker stop failed — {exc}"
+        else:
+            self.party_speaker = None
 
     def _audio_state_text(self) -> str:
         cap = self.party_capture
@@ -729,6 +735,8 @@ class PartyWindow:
         sink = self.party_speaker
         if sink is None:
             speaker = "speaker off"
+        elif sink.stopping:
+            speaker = "speaker stop pending — retry or restart"
         else:
             speaker = f"speaker on — {sink.written_frames} frames played"
             if sink.dropped_frames:
