@@ -9,10 +9,18 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# MSYS2 mingw64 mirrors chiaki-ng's own supported Windows toolchain (their
+# build-msys2-*.yml CI). MSVC was tried first and the pinned chiaki-ng-core
+# does not compile under it (lambda capture C3493 in authorised_request.cpp,
+# `error.kind` C3867 in diagnostics/trace.hpp); upstream never builds with
+# MSVC, so those are out-of-path bugs, not regressions.
 jobs:
   build-and-test:
     runs-on: windows-2022
     timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
     steps:
       - name: Checkout exact SquadDock commit
         uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
@@ -29,27 +37,32 @@ jobs:
           path: core
           persist-credentials: false
           fetch-depth: 1
-      - name: Install Opus and pkg-config via vcpkg
-        shell: pwsh
+      - name: Setup MSYS2 mingw64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: mingw64
+          update: true
+          install: >-
+            git
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-opus
+            mingw-w64-x86_64-curl
+            mingw-w64-x86_64-openssl
+      - name: Configure bridge and pinned core (MinGW-w64)
         run: |
-          vcpkg install opus
-          vcpkg install pkgconf
-          $pkgconf = Get-ChildItem -Path C:\vcpkg\installed\x64-windows\tools -Recurse -Filter pkgconf.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $pkgconf) { throw "pkgconf.exe not found under vcpkg tools" }
-          echo "$($pkgconf.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          echo "PKG_CONFIG_PATH=C:\vcpkg\installed\x64-windows\lib\pkgconfig" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
-      - name: Configure bridge and pinned core (MSVC)
-        shell: pwsh
-        run: |
-          cmake -S squaddock/native/chiaki-party -B build -A x64 "-DCHIAKI_CORE_SRC=$env:GITHUB_WORKSPACE\core" -DSQUADDOCK_BUILD_BRIDGE=ON
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cmake -S "$WS/squaddock/native/chiaki-party" -B "$WS/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHIAKI_CORE_SRC="$WS/core" \
+            -DSQUADDOCK_BUILD_BRIDGE=ON
       - name: Build static, shared and test targets
-        shell: pwsh
         run: |
-          cmake --build build --config Release --target squaddock_party_bridge squaddock_party_bridge_shared squaddock_bridge_test
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cmake --build "$WS/build" --target squaddock_party_bridge squaddock_party_bridge_shared squaddock_bridge_test
       - name: Run offline tests (no network, no credentials, no audio)
-        shell: pwsh
         run: |
-          ctest --test-dir build -C Release --output-on-failure
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          ctest --test-dir "$WS/build" --output-on-failure
