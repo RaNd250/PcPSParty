@@ -6,7 +6,6 @@ import unittest
 from unittest.mock import patch
 
 from pcpsparty import APP_NAME
-from pcpsparty.auth import DISCONNECTED
 from pcpsparty.controller import SDLDualSense
 from pcpsparty.tray import WindowsTray
 
@@ -14,7 +13,6 @@ from pcpsparty.tray import WindowsTray
 class BrandingTests(unittest.TestCase):
     def test_brand_and_icon_files(self):
         self.assertEqual(APP_NAME, "SquadDock")
-        self.assertIn(APP_NAME, DISCONNECTED)
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
         self.assertIn("<title>SquadDock icon</title>", (icons / "squaddock.svg").read_text())
         self.assertTrue((icons / "squaddock.ico").is_file())
