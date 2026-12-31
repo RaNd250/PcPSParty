@@ -215,9 +215,29 @@ jobs:
           rm -rf "$BUNDLE"
           mkdir -p "$BUNDLE"
           cp "$WS/build/libsquaddock_party_bridge_shared.dll" "$BUNDLE/"
-          ldd "$BUNDLE/libsquaddock_party_bridge_shared.dll" 2>/dev/null \
-            | grep -oE '/(mingw64|usr)/[A-Za-z0-9_./+-]+\.dll' | sort -u \
-            | while read -r dll; do cp "$dll" "$BUNDLE/"; done
+          # Transitive closure: the MSYS2 libcurl-4.dll itself imports
+          # libpsl/libidn2/nghttp2/nghttp3/ngtcp2/ssh2/zstd/zlib/brotli
+          # DLLs, and a flat ldd pass misses them (the frozen --self-test-
+          # bridge run died with WinError 126 without them). Walk imports
+          # with objdump; anything not found under /mingw64 or /usr is a
+          # Windows system DLL and resolves on the target machine.
+          queue=("$BUNDLE/libsquaddock_party_bridge_shared.dll")
+          seen=" "
+          while [ ${#queue[@]} -gt 0 ]; do
+            cur="${queue[0]}"; queue=("${queue[@]:1}")
+            base=$(basename "$cur" | tr 'A-Z' 'a-z')
+            case "$seen" in *" $base "*) continue ;; esac
+            seen="$seen$base "
+            for imp in $(objdump -p "$cur" 2>/dev/null | awk '/DLL Name:/{print $3}' | sort -u); do
+              found=""
+              for d in /mingw64/bin /usr/bin; do
+                if [ -f "$d/$imp" ]; then found="$d/$imp"; break; fi
+              done
+              [ -z "$found" ] && continue
+              cp -n "$found" "$BUNDLE/" || true
+              queue+=("$BUNDLE/$imp")
+            done
+          done
           # libjuice.dll is the peer stack's only shared library; MinGW
           # installs it under bin/, outside ldd's default search, so copy it
           # explicitly. Its own imports (bcrypt, kernel32, msvcrt, ws2_32)

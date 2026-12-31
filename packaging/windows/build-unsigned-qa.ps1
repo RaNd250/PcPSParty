@@ -130,12 +130,20 @@ try {
     # Run actual frozen executable outside source checkout. All flags use
     # no account, browser, microphone or network.
     foreach ($flag in @('--self-test','--self-test-bridge','--self-test-window','--self-test-mic','--self-test-party-audio')) {
-        $proc = Start-Process -FilePath $exe -ArgumentList $flag -WorkingDirectory $out -PassThru
+        $logFile = Join-Path $out ("frozen" + ($flag -replace '-', '') + ".log")
+        $proc = Start-Process -FilePath $exe -ArgumentList $flag -WorkingDirectory $out `
+            -RedirectStandardOutput $logFile -RedirectStandardError "$logFile.err" -PassThru
         if (-not $proc.WaitForExit(30000)) {
             Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
             throw "Frozen executable timed out: $flag"
         }
-        if ($proc.ExitCode -ne 0) { throw "Frozen executable failed: $flag, exit $($proc.ExitCode)" }
+        if ($proc.ExitCode -ne 0) {
+            # Surface the reason (e.g. the bridge's load failure message)
+            # instead of only the exit code.
+            $output = (Get-Content -LiteralPath $logFile -ErrorAction SilentlyContinue) -join "`n"
+            $errText = (Get-Content -LiteralPath "$logFile.err" -ErrorAction SilentlyContinue) -join "`n"
+            throw "Frozen executable failed: $flag, exit $($proc.ExitCode)`nstdout: $output`nstderr: $errText"
+        }
         Write-Host "Frozen SquadDock $flag passed."
     }
 
