@@ -1,7 +1,7 @@
 # SquadDock native party bridge
 
 AGPL-3.0-or-later. Targeted integration against chiaki-ng-core pin
-`d15662dce2b301b822911422d3f6dec84da98232`. This is research code, not a
+`cfbb8b2f98717cd20aa5af44c2c8930889b4021c`. This is research code, not a
 Sony-sanctioned integration and not a shipped feature. The GUI does not use
 it yet; do not enable it from the GUI until the project's release gate is
 satisfied.
@@ -38,7 +38,7 @@ checkout of the pinned core.
 
 ```sh
 git clone https://github.com/chiaki-ng/chiaki-ng-core core
-git -C core checkout d15662dce2b301b822911422d3f6dec84da98232
+git -C core checkout cfbb8b2f98717cd20aa5af44c2c8930889b4021c
 cmake -S native/chiaki-party -B build -DCHIAKI_CORE_SRC=core \
   -DSQUADDOCK_BUILD_BRIDGE=ON
 cmake --build build --target squaddock_party_bridge squaddock_bridge_test
