@@ -18,6 +18,19 @@
 
 #include <stddef.h>
 
+/* Symbol visibility: empty for the static library; dllexport/dllimport for
+   the shared build on Windows. Define SQUADBRIDGE_SHARED and SQUADBRIDGE_BUILD
+   (the CMake shared target does) when compiling or linking the DLL. */
+#if defined(SQUADBRIDGE_SHARED) && (defined(_WIN32) || defined(__CYGWIN__))
+#  ifdef SQUADBRIDGE_BUILD
+#    define SQUADBRIDGE_API __declspec(dllexport)
+#  else
+#    define SQUADBRIDGE_API __declspec(dllimport)
+#  endif
+#else
+#  define SQUADBRIDGE_API
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -51,39 +64,39 @@ typedef void (*SbPlaybackFn)(const short* samples, size_t count, void* user);
 /* Opens a bridge. Either callback may be NULL. On failure returns NULL and,
    when err_out is not NULL, sets it to a static message explaining why
    (for example a build without an HTTP provider). */
-SbBridge* sb_open(SbStatusFn on_status, SbPlaybackFn on_playback, void* user,
+SbBridge* SQUADBRIDGE_API sb_open(SbStatusFn on_status, SbPlaybackFn on_playback, void* user,
                   const char** err_out);
-void sb_close(SbBridge* bridge);
+void SQUADBRIDGE_API sb_close(SbBridge* bridge);
 
 /* Signs in with an NPSSO cookie value. Replaces any current sign-in. The
    value is held in memory only and is never logged. */
-int sb_sign_in_npsso(SbBridge* bridge, const char* npsso);
-void sb_sign_out(SbBridge* bridge);
+int SQUADBRIDGE_API sb_sign_in_npsso(SbBridge* bridge, const char* npsso);
+void SQUADBRIDGE_API sb_sign_out(SbBridge* bridge);
 /* 1 when a PSN account is signed in, else 0. */
-int sb_is_signed_in(SbBridge* bridge);
+int SQUADBRIDGE_API sb_is_signed_in(SbBridge* bridge);
 /* 1 when party voice can be used with this build and platform, else 0. */
-int sb_party_available(SbBridge* bridge);
+int SQUADBRIDGE_API sb_party_available(SbBridge* bridge);
 
 /* party_id is the numeric party id string from the party invite.
    bridge_only != 0 restricts the visit to PlayStation's bridge relays and
    skips direct peer links. Joining starts the visit on a bridge thread;
    watch sb_status for stage changes. */
-int sb_join(SbBridge* bridge, const char* party_id, int bridge_only);
-int sb_leave(SbBridge* bridge);
+int SQUADBRIDGE_API sb_join(SbBridge* bridge, const char* party_id, int bridge_only);
+int SQUADBRIDGE_API sb_leave(SbBridge* bridge);
 /* Unmutes the microphone for the live visit. The bridge never captures
    audio itself: the host feeds it PCM with sb_send_microphone. */
-int sb_enable_microphone(SbBridge* bridge);
-int sb_mute(SbBridge* bridge);
+int SQUADBRIDGE_API sb_enable_microphone(SbBridge* bridge);
+int SQUADBRIDGE_API sb_mute(SbBridge* bridge);
 /* count must be exactly 960 samples (20 ms at 48 kHz). Fails with
    SB_ERR_MIC_DISABLED while the visit is not live or the microphone is
    muted. */
-int sb_send_microphone(SbBridge* bridge, const short* samples, size_t count);
+int SQUADBRIDGE_API sb_send_microphone(SbBridge* bridge, const short* samples, size_t count);
 
 /* JSON snapshot of the bridge state, stable keys, e.g.
    {"signed_in":false,"party":null,...}. Heap-allocated; free with
    sb_free_string. NULL on failure. */
-char* sb_status_json(SbBridge* bridge);
-void sb_free_string(char* text);
+char* SQUADBRIDGE_API sb_status_json(SbBridge* bridge);
+void SQUADBRIDGE_API sb_free_string(char* text);
 
 #ifdef __cplusplus
 }

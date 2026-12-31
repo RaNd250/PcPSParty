@@ -1,0 +1,164 @@
+"""Offline tests for the native squadbridge binding and the party GUI section.
+
+No network, no credentials and no native library required: when the shared
+library happens to be built, the integration test exercises only the
+fail-closed signed-out paths; when it is absent, loading must degrade to a
+reason instead of raising. The Windows Tk lifecycle test follows the
+repository's win32-only pattern.
+"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+from pcpsparty import squadbridge
+
+HEADER = Path(__file__).resolve().parent.parent / "native" / "chiaki-party" / "squadbridge.h"
+
+MODULE_CODES = {
+    name: value
+    for name, value in vars(squadbridge).items()
+    if name.startswith("SB_") and isinstance(value, int)
+}
+
+
+def header_codes():
+    text = HEADER.read_text(encoding="utf-8")
+    body = text[text.index("enum {"):text.index("};", text.index("enum {"))]
+    return {name: int(value) for name, value in re.findall(r"(SB_[A-Z_]+)\s*=\s*(-?\d+)", body)}
+
+
+class HeaderParityTests(unittest.TestCase):
+    def test_every_code_matches_the_header(self):
+        header = header_codes()
+        self.assertTrue(header, "no SB_* codes found in squadbridge.h")
+        for name, value in header.items():
+            self.assertIn(name, MODULE_CODES, f"{name} missing from the binding")
+            self.assertEqual(MODULE_CODES[name], value, f"{name} value drifted")
+
+    def test_binding_has_no_extra_codes(self):
+        self.assertEqual(set(MODULE_CODES), set(header_codes()))
+
+    def test_every_code_has_a_human_message(self):
+        for code in MODULE_CODES.values():
+            self.assertIsInstance(squadbridge.error_text(code), str)
+
+
+class PureHelperTests(unittest.TestCase):
+    def test_parse_status(self):
+        self.assertEqual(squadbridge.parse_status('{"signed_in":false}'),
+                         {"signed_in": False})
+        self.assertIsNone(squadbridge.parse_status(None))
+        self.assertIsNone(squadbridge.parse_status(""))
+        self.assertIsNone(squadbridge.parse_status("not json"))
+        self.assertIsNone(squadbridge.parse_status("[1,2]"))
+
+    def test_format_status(self):
+        self.assertEqual(squadbridge.format_status(None), "no bridge")
+        self.assertEqual(squadbridge.format_status({"signed_in": False}),
+                         "signed out")
+        self.assertEqual(
+            squadbridge.format_status({"signed_in": True, "party": None}),
+            "signed in — not in a party")
+        live = {"signed_in": True, "party": {
+            "stage": "live", "party_id": "42", "microphone_muted": True,
+            "problem": None,
+            "members": [{"online_id": "Me", "you": True},
+                        {"online_id": 'Quote"Name', "you": False}]}}
+        text = squadbridge.format_status(live)
+        self.assertIn("party 42: live, mic muted", text)
+        self.assertIn("Me (you)", text)
+        self.assertIn("2:", text)
+        failed = {"signed_in": True, "party": {
+            "stage": "failed", "party_id": "7", "microphone_muted": True,
+            "problem": "timeout", "members": []}}
+        self.assertIn("timeout", squadbridge.format_status(failed))
+
+    def test_silence_frame_shape(self):
+        frame = squadbridge.silence_frame()
+        self.assertEqual(len(frame), squadbridge.SAMPLES_PER_FRAME * 2)
+        self.assertEqual(set(frame), {0})
+
+    def test_error_text_unknown(self):
+        self.assertIn("999", squadbridge.error_text(999))
+
+
+class LibraryDegradationTests(unittest.TestCase):
+    def test_explicit_missing_path(self):
+        self.assertIsNone(squadbridge.find_library("/nonexistent/squaddock.so"))
+        with self.assertRaises(squadbridge.BridgeUnavailable):
+            squadbridge.SquadBridge("/nonexistent/squaddock.so")
+
+    def test_try_open_never_raises(self):
+        bridge, reason = squadbridge.load("/nonexistent/squaddock.so")
+        self.assertIsNone(bridge)
+        self.assertIn("not found", reason)
+
+    def test_auto_load_is_fail_closed(self):
+        """With or without a built library, load() degrades to a reason.
+
+        When a library exists but the build lacks an HTTP provider (curl
+        with WebSocket support), sb_open fails and the reason says so; the
+        GUI must keep the section disabled in that case too.
+        """
+        bridge, reason = squadbridge.load()
+        if bridge is None:
+            self.assertIsInstance(reason, str)
+            self.assertTrue(reason)
+            return
+        # A real, openable bridge: only signed-out, network-free paths here.
+        try:
+            self.assertFalse(bridge.is_signed_in())
+            self.assertFalse(bridge.party_available())
+            self.assertEqual(bridge.join("1"), squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.leave(), squadbridge.SB_ERR_NOT_IN_PARTY)
+            self.assertEqual(bridge.enable_microphone(), squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.mute(), squadbridge.SB_OK)
+            self.assertEqual(bridge.send_microphone_frame(b"short"),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            status = bridge.status()
+            self.assertIsInstance(status, dict)
+            self.assertFalse(status.get("signed_in"))
+        finally:
+            bridge.close()
+        self.assertTrue(bridge.closed)
+        # Calls after close are inert, not crashes.
+        self.assertEqual(bridge.join("1"), squadbridge.SB_ERR_NOT_OPEN)
+        self.assertIsNone(bridge.status())
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows Tk lifecycle only")
+class WindowsPartyGuiTests(unittest.TestCase):
+    def test_party_section_fail_closed_without_usable_bridge(self):
+        import tkinter as tk
+        from pcpsparty.gui import PartyWindow
+
+        root = tk.Tk()
+        try:
+            root.withdraw()
+            app = PartyWindow(root)
+            root.update_idletasks()
+            try:
+                bridge = app.party_bridge
+                buttons = (app.party_signin, app.party_signout, app.party_join,
+                           app.party_leave, app.party_mic, app.party_mute,
+                           app.party_silence)
+                if bridge is None:
+                    for button in buttons:
+                        self.assertIn(str(button["state"]), ("disabled",))
+                    self.assertIn("Native bridge", app.party_status.get())
+                # With or without a bridge, an empty sign-in never crashes and
+                # never touches the native library.
+                app.party_sign_in()
+                self.assertIn("NPSSO", app.party_status.get() + app.party_note)
+            finally:
+                app.exiting = True
+                app._close_party()
+                root.destroy()
+        finally:
+            if root.winfo_exists():
+                root.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()

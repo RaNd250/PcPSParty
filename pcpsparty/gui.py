@@ -1,10 +1,13 @@
 """Tk desktop demo with optional local microphone level test; no live voice services."""
 
+import queue
+import threading
 import tkinter as tk
 from pathlib import Path
 import sys
 from tkinter import ttk, simpledialog
 from . import APP_NAME, OFFLINE_NOTICE
+from . import squadbridge
 from .model import Party
 from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
@@ -177,6 +180,66 @@ class PartyWindow:
         self.demo_confirm.pack(side="left", padx=4)
         self.demo_signout = ttk.Button(demo_session_row, text="Sign out demo", command=self.sign_out_demo, state="disabled")
         self.demo_signout.pack(side="left", padx=4)
+
+        party_frame = ttk.LabelFrame(
+            root, text="Party — research (native bridge; no audio I/O yet)", padding=8)
+        party_frame.grid(row=8, column=0, sticky="ew", padx=12, pady=(0, 8))
+        party_frame.columnconfigure(0, weight=1)
+        npsso_row = ttk.Frame(party_frame)
+        npsso_row.grid(row=0, column=0, sticky="ew")
+        ttk.Label(npsso_row, text="NPSSO:").pack(side="left")
+        self.party_npsso = tk.Entry(npsso_row, show="\u2022", width=48)
+        self.party_npsso.pack(side="left", padx=4)
+        self.party_signin = ttk.Button(npsso_row, text="Sign in",
+                                       command=self.party_sign_in, state="disabled")
+        self.party_signin.pack(side="left", padx=4)
+        self.party_signout = ttk.Button(npsso_row, text="Sign out",
+                                        command=self.party_sign_out, state="disabled")
+        self.party_signout.pack(side="left", padx=4)
+        join_row = ttk.Frame(party_frame)
+        join_row.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        ttk.Label(join_row, text="Party ID:").pack(side="left")
+        self.party_id = ttk.Entry(join_row, width=16)
+        self.party_id.pack(side="left", padx=4)
+        self.party_bridge_only = tk.BooleanVar(value=True)
+        ttk.Checkbutton(join_row, text="bridge only (no direct peer links)",
+                        variable=self.party_bridge_only).pack(side="left", padx=4)
+        self.party_join = ttk.Button(join_row, text="Join party",
+                                     command=self.party_join_clicked, state="disabled")
+        self.party_join.pack(side="left", padx=4)
+        self.party_leave = ttk.Button(join_row, text="Leave",
+                                      command=self.party_leave_clicked, state="disabled")
+        self.party_leave.pack(side="left", padx=4)
+        mic_row = ttk.Frame(party_frame)
+        mic_row.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        self.party_mic = ttk.Button(mic_row, text="Enable mic",
+                                    command=self.party_enable_mic, state="disabled")
+        self.party_mic.pack(side="left", padx=4)
+        self.party_mute = ttk.Button(mic_row, text="Mute",
+                                     command=self.party_mute_clicked, state="disabled")
+        self.party_mute.pack(side="left", padx=4)
+        self.party_silence = ttk.Button(
+            mic_row, text="Send 20 ms silence frame",
+            command=self.party_send_silence, state="disabled")
+        self.party_silence.pack(side="left", padx=4)
+        self.party_status = tk.StringVar(value="Native bridge not loaded")
+        ttk.Label(party_frame, textvariable=self.party_status,
+                  wraplength=820).grid(row=3, column=0, sticky="w", padx=4, pady=(6, 0))
+        ttk.Label(
+            party_frame,
+            text="Research build: paste an NPSSO from playstation.net (Sign-in Security "
+                 "\u2192 Generate). It is held in memory only, never logged or saved. "
+                 "Not a Sony-sanctioned integration; microphone capture and speaker "
+                 "playback are not wired in this build.",
+            wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(2, 0))
+        self.party_bridge = None
+        self.party_busy = False
+        self.party_note = ""
+        self.party_last_status = None
+        self.party_events: "queue.Queue[tuple]" = queue.Queue()
+        self.party_timer = None
+        self._load_party_bridge()
+        self.party_timer = self.root.after(300, self._poll_party)
 
         root.bind_all("<ButtonRelease-1>", self.release, add="+")
         root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
@@ -421,6 +484,144 @@ class PartyWindow:
         self.demo_session.sign_out()
         self._refresh_demo_session()
 
+    # --- Party (research): native squadbridge section -------------------
+    # The section is fail-closed: without the native library every control
+    # stays disabled and nothing simulates a bridge. Blocking bridge calls
+    # run on a worker thread; native status callbacks arrive through a
+    # queue drained by the Tk timer. Audio capture/playback is not wired.
+
+    def _load_party_bridge(self):
+        self.party_bridge, reason = squadbridge.load(
+            on_status=lambda text: self.party_events.put(("status", text)))
+        if self.party_bridge is None:
+            self.party_status.set(f"Native bridge unavailable — {reason}")
+            return
+        self.party_status.set("Native bridge loaded. Sign in with an NPSSO to start.")
+
+    def _party_call(self, action):
+        if self.party_busy or self.party_bridge is None or self.exiting:
+            return
+        self.party_busy = True
+        self.party_note = ""
+
+        def worker():
+            code = squadbridge.SB_ERR_INTERNAL
+            try:
+                result = action()
+                code = squadbridge.SB_OK if result is None else result
+            except Exception as exc:  # a bridge fault must not kill the app
+                self.party_events.put(("error", f"{type(exc).__name__}: {exc}"))
+            self.party_events.put(("code", code))
+
+        threading.Thread(target=worker, daemon=True).start()
+        self._refresh_party_buttons()
+
+    def _poll_party(self):
+        self.party_timer = None
+        if self.exiting:
+            return
+        try:
+            while True:
+                kind, value = self.party_events.get_nowait()
+                if kind == "status":
+                    parsed = squadbridge.parse_status(value)
+                    self.party_last_status = parsed
+                    self.party_note = ""
+                elif kind == "code":
+                    self.party_busy = False
+                    if value != squadbridge.SB_OK:
+                        self.party_note = squadbridge.error_text(value)
+                elif kind == "error":
+                    self.party_busy = False
+                    self.party_note = f"bridge error — {value}"
+        except queue.Empty:
+            pass
+        if self.party_busy or self.party_bridge is None:
+            if not self.party_busy:
+                self.party_status.set(self.party_note or "Native bridge not loaded")
+        else:
+            try:
+                self.party_last_status = self.party_bridge.status()
+            except Exception:
+                self.party_last_status = None
+            if self.party_note:
+                self.party_status.set(self.party_note)
+            else:
+                self.party_status.set(squadbridge.format_status(self.party_last_status))
+        self._refresh_party_buttons()
+        if not self.exiting:
+            self.party_timer = self.root.after(300, self._poll_party)
+
+    def _refresh_party_buttons(self):
+        if self.party_bridge is None:
+            return
+        busy = self.party_busy
+        status = self.party_last_status or {}
+        signed_in = bool(status.get("signed_in"))
+        party = status.get("party") or {}
+        live = party.get("stage") == "live"
+        mic_on = live and not party.get("microphone_muted", True)
+        self.party_signout.configure(
+            state="normal" if signed_in and not busy else "disabled")
+        self.party_join.configure(
+            state="normal" if signed_in and not party and not busy else "disabled")
+        self.party_leave.configure(
+            state="normal" if party and not busy else "disabled")
+        self.party_mic.configure(
+            state="normal" if live and not mic_on and not busy else "disabled")
+        self.party_mute.configure(
+            state="normal" if live and mic_on and not busy else "disabled")
+        self.party_silence.configure(
+            state="normal" if mic_on and not busy else "disabled")
+
+    def party_sign_in(self):
+        npsso = self.party_npsso.get().strip()
+        self.party_npsso.delete(0, tk.END)  # in memory only; never persisted
+        if not npsso:
+            self.party_note = ("Paste an NPSSO first (playstation.net → Sign-in "
+                               "Security → Generate).")
+            return
+        self.party_last_status = None
+        bridge = self.party_bridge
+        self._party_call(lambda: bridge.sign_in_npsso(npsso))
+
+    def party_sign_out(self):
+        self.party_last_status = None
+        bridge = self.party_bridge
+        self._party_call(bridge.sign_out)
+
+    def party_join_clicked(self):
+        party_id = self.party_id.get().strip()
+        if not party_id:
+            self.party_note = "Enter the party ID from the invite first."
+            return
+        bridge = self.party_bridge
+        bridge_only = self.party_bridge_only.get()
+        self._party_call(lambda: bridge.join(party_id, bridge_only=bridge_only))
+
+    def party_leave_clicked(self):
+        self._party_call(self.party_bridge.leave)
+
+    def party_enable_mic(self):
+        self._party_call(self.party_bridge.enable_microphone)
+
+    def party_mute_clicked(self):
+        self._party_call(self.party_bridge.mute)
+
+    def party_send_silence(self):
+        bridge = self.party_bridge
+        self._party_call(lambda: bridge.send_microphone_frame(squadbridge.silence_frame()))
+
+    def _close_party(self):
+        if self.party_timer is not None:
+            self.root.after_cancel(self.party_timer)
+            self.party_timer = None
+        bridge, self.party_bridge = self.party_bridge, None
+        if bridge is not None and not self.party_busy:
+            # A busy bridge call must not be closed underneath; the process
+            # is exiting anyway and the native side tears down with it.
+            bridge.close()
+
     def test_speaker(self):
         self.error.set("")
         try:
@@ -499,6 +700,7 @@ class PartyWindow:
         self.exiting = True
         self._close_mic()
         self.sign_out_demo()
+        self._close_party()
         if self.tray is not None:
             self.tray.close()
             self.tray = None

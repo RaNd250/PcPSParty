@@ -27,6 +27,8 @@ option(SQUADDOCK_BUILD_BRIDGE
 if(SQUADDOCK_BUILD_BRIDGE)
   if(NOT TARGET libchiaking)
     set(BUILD_TESTING OFF CACHE BOOL "" FORCE)
+    # The shared variant links the static core libraries; they must be PIC.
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
     add_subdirectory("${CHIAKI_CORE_SRC}" chiaki-ng-core EXCLUDE_FROM_ALL)
   endif()
   if(NOT TARGET libchiaking_chiaki_ng)
@@ -39,6 +41,11 @@ if(SQUADDOCK_BUILD_BRIDGE)
   add_library(squaddock_party_bridge STATIC squadbridge.cpp)
   target_include_directories(squaddock_party_bridge PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
   target_link_libraries(squaddock_party_bridge PUBLIC libchiaking libchiaking_chiaki_ng libchiaking_media_opus)
+  # Shared variant for the Python ctypes binding (pcpsparty/squadbridge.py).
+  add_library(squaddock_party_bridge_shared SHARED squadbridge.cpp)
+  target_compile_definitions(squaddock_party_bridge_shared PRIVATE SQUADBRIDGE_SHARED SQUADBRIDGE_BUILD)
+  target_include_directories(squaddock_party_bridge_shared PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(squaddock_party_bridge_shared PUBLIC libchiaking libchiaking_chiaki_ng libchiaking_media_opus)
   target_compile_options(squaddock_party_bridge PRIVATE
     $<$<OR:$<CXX_COMPILER_ID:Clang>,$<CXX_COMPILER_ID:GNU>>:-Wall -Wextra>
     $<$<CXX_COMPILER_ID:MSVC>:/W4>)

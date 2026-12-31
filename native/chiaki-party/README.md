@@ -51,6 +51,11 @@ itself is always enforced.
 
 The library target `squaddock_party_bridge` links `libchiaking`,
 `libchiaking_chiaki_ng` and `libchiaking_media_opus` from the pinned core.
+`squaddock_party_bridge_shared` builds the same code as a shared library
+(`.so`/`.dylib`/`.dll`) for the Python `ctypes` binding in
+`pcpsparty/squadbridge.py`; the GUI party section loads it automatically
+from a build directory, from `$SQUADBRIDGE_LIBRARY`, or stays disabled.
+The shared build configures the core with position-independent code.
 
 ## Runtime status (P1: linkable, not live)
 
