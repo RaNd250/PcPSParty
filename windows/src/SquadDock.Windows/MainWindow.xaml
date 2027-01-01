@@ -71,6 +71,16 @@
                 <!-- Account & Login -->
                 <StackPanel x:Name="AccountPanel" Spacing="12" Padding="16" Visibility="Visible">
                     <TextBlock Text="Account &amp; Login" Style="{StaticResource TitleTextBlockStyle}" />
+                    <Border Style="{StaticResource PartyCardStyle}">
+                        <Grid ColumnSpacing="12">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <controls:AvatarView x:Name="AccountHeroAvatar" Width="56" Height="56" Visibility="Collapsed"/>
+                            <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                                <TextBlock x:Name="AccountHeroTitle" Text="Connect your PlayStation account" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="AccountHeroDetail" Text="Use the approval page to sign in securely." TextWrapping="Wrap" Opacity="0.8" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
                     <TextBlock x:Name="AccountStatusText" Text="checking…" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="SignOutButton" Content="Sign out" IsEnabled="False" Click="SignOutButton_Click" />
