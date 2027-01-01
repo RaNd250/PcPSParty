@@ -351,7 +351,17 @@ jobs:
         shell: pwsh
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup/SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup.exe'
-          & ./windows/installer/smoke-installer.ps1 -Installer $setup -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}'
+          # Windows PowerShell provides the managed UIA/MSAA Accessibility
+          # assemblies used to exercise the actual Inno wizard.
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/installer/smoke-installer.ps1 -Installer $setup -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-installer-ui')
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Upload actual installer completion screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SquadDock-${{ steps.publish.outputs.version }}-Installer-UI-screenshots
+          path: ${{ runner.temp }}/squaddock-installer-ui/
+          retention-days: 7
+          if-no-files-found: error
       - name: Upload unsigned beta installer and SHA256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

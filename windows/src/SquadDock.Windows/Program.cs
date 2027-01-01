@@ -30,11 +30,9 @@ public static class Program
         // Maintain a process-lifetime marker rather than force-closing active clients.
         // Installer and uninstaller establish their maintenance marker first.
         using var running = new Mutex(false, @"Local\SquadDock.Windows.Running");
-        if (Mutex.TryOpenExisting(@"Local\SquadDock.Windows.Maintenance", out var maintenance))
-        {
-            maintenance.Dispose();
+        if (MaintenanceActive(@"Global\SquadDock.Windows.Maintenance") ||
+            MaintenanceActive(@"Local\SquadDock.Windows.Maintenance"))
             return 2;
-        }
         ComWrappersSupport.InitializeComWrappers();
         Application.Start(initializationParams =>
         {
@@ -43,5 +41,22 @@ public static class Program
             _ = new App();
         });
         return 0;
+    }
+
+    private static bool MaintenanceActive(string name)
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(name, out var marker)) return false;
+            marker.Dispose();
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // Elevated machine setup can create a marker inaccessible to a
+            // different standard user. Treat access denial as maintenance,
+            // not permission to start while app files are being replaced.
+            return true;
+        }
     }
 }

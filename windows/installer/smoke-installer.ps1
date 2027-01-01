@@ -2,13 +2,14 @@
 param(
     [Parameter(Mandatory=$true)][string]$Installer,
     [Parameter(Mandatory=$true)][string]$PublishDirectory,
-    [Parameter(Mandatory=$true)][string]$Version
+    [Parameter(Mandatory=$true)][string]$Version,
+    [string]$ScreenshotDirectory
 )
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:LOCALAPPDATA 'Programs\SquadDock'
+$root = Join-Path $env:ProgramFiles 'SquadDock'
 if (Test-Path -LiteralPath $root) { throw 'Test requires a disposable runner without an existing install.' }
-$shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'SquadDock\SquadDock.lnk'
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'SquadDock\SquadDock (Windows).lnk'
+$uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Invoke-Checked([string]$File, [string[]]$Arguments, [bool]$ExpectSuccess = $true) {
     $proc = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
@@ -17,9 +18,188 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [bool]$ExpectSucces
     if (!$ExpectSuccess -and $proc.ExitCode -eq 0) { throw 'Running-client guard did not refuse maintenance.' }
 }
 $opts = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
+$exe = Join-Path $root 'SquadDock.Windows.exe'
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
+Add-Type -AssemblyName Accessibility
+Add-Type -ReferencedAssemblies ([Accessibility.IAccessible].Assembly.Location) -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using Accessibility;
+public static class InnoCheckboxAccess {
+  [DllImport("oleacc.dll")]
+  static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid,
+    [MarshalAs(UnmanagedType.Interface)] out IAccessible accessible);
+  static IAccessible Get(IntPtr hwnd) {
+    var iid=typeof(IAccessible).GUID; IAccessible a;
+    return AccessibleObjectFromWindow(hwnd,0xfffffffc,ref iid,out a)==0 ? a : null;
+  }
+  static int Find(IAccessible a,string name) {
+    try { if(String.Equals(a.get_accName(0),name,StringComparison.Ordinal)) return 0; } catch {}
+    for(int id=1; id<=a.accChildCount; id++) {
+      try { if(String.Equals(a.get_accName(id),name,StringComparison.Ordinal)) return id; } catch {}
+    }
+    return -1;
+  }
+  public static int State(IntPtr hwnd,string name) {
+    try { var a=Get(hwnd); if(a==null)return -1; int id=Find(a,name);
+      return id<0 ? -1 : ((Convert.ToInt32(a.get_accState(id)) & 0x10)!=0 ? 1:0);
+    } catch { return -1; }
+  }
+  public static bool Toggle(IntPtr hwnd,string name) {
+    try { var a=Get(hwnd); if(a==null)return false; int id=Find(a,name);
+      if(id<0)return false; a.accDoDefaultAction(id); return true;
+    } catch { return false; }
+  }
+}
+'@
+function Wait-Ui([scriptblock]$Predicate,[string]$Description,[int]$Seconds=45) {
+    $deadline=(Get-Date).AddSeconds($Seconds)
+    do {
+        $result=& $Predicate
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    throw "Timeout: $Description"
+}
+function Get-Wizard {
+    $desktop=[System.Windows.Automation.AutomationElement]::RootElement
+    foreach($w in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if (!$w.Current.IsOffscreen -and $w.Current.Name -match 'Setup.*SquadDock|SquadDock.*Setup') { return $w }
+        } catch { }
+    }
+    return $null
+}
+function Find-WizardControl($Wizard,[string]$Pattern) {
+    foreach($c in $Wizard.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if (!$c.Current.IsOffscreen -and $c.Current.IsEnabled -and ($c.Current.Name.Replace('&','') -match $Pattern)) { return $c }
+        } catch { }
+    }
+    return $null
+}
+function Invoke-WizardControl($Control) {
+    $pattern=$null
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)) { $pattern.Invoke(); return }
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern,[ref]$pattern)) { $pattern.Select(); return }
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle(); return }
+    throw "No accessible control action: $($Control.Current.Name)"
+}
+function Get-CheckboxState($Control) {
+    $pattern=$null
+    if ($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
+        return $pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
+    }
+    # Inno's owner-drawn TNewCheckListBox exposes MSAA checked state;
+    # if managed UIA doesn't proxy TogglePattern, read that same real control.
+    for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
+        $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
+        if($hwnd -eq [IntPtr]::Zero) { continue }
+        $state=[InnoCheckboxAccess]::State($hwnd,'Launch SquadDock')
+        if($state -ge 0) { return $state -eq 1 }
+    }
+    throw 'Launch checkbox did not expose a verifiable state.'
+}
+function Toggle-LaunchCheckbox($Control) {
+    $pattern=$null
+    if($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle(); return }
+    for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
+        $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
+        if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::Toggle($hwnd,'Launch SquadDock')) { return }
+    }
+    throw 'Launch checkbox did not expose a toggle action.'
+}
+function Save-WizardScreenshot($Wizard,[string]$Name) {
+    if (!$ScreenshotDirectory) { return }
+    New-Item -ItemType Directory -Force -Path $ScreenshotDirectory | Out-Null
+    $rect=$Wizard.Current.BoundingRectangle
+    if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'Invalid installer window bounds' }
+    $bmp=[System.Drawing.Bitmap]::new([int]$rect.Width,[int]$rect.Height)
+    $graphics=[System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $graphics.CopyFromScreen([int]$rect.X,[int]$rect.Y,0,0,$bmp.Size)
+        $bmp.Save((Join-Path $ScreenshotDirectory ($Name+'.png')),[System.Drawing.Imaging.ImageFormat]::Png)
+    } finally { $graphics.Dispose(); $bmp.Dispose() }
+}
+function Find-LaunchCheckbox($Wizard) {
+    $control=Find-WizardControl $Wizard '^Launch SquadDock$'
+    if($control) { return $control }
+    foreach($c in $Wizard.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
+        try {
+            if(!$c.Current.IsOffscreen -and $c.Current.IsEnabled -and $c.Current.ClassName -match 'CheckListBox|ListBox') {
+                $hwnd=[IntPtr]$c.Current.NativeWindowHandle
+                if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::State($hwnd,'Launch SquadDock') -ge 0) { return $c }
+            }
+        } catch { }
+    }
+    return $null
+}
+function Test-InteractiveFinish([bool]$Launch) {
+    if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) {
+        throw 'Interactive installer checkbox test requires an interactive desktop.'
+    }
+    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unexpected app already running.' }
+    $setupProcess=Start-Process -FilePath $Installer -ArgumentList @('/SP-','/NORESTART','/LANG=english') -PassThru
+    $wizard=Wait-Ui { Get-Wizard } 'interactive elevated setup wizard'
+    $accept=$null
+    for($i=0;$i -lt 4;$i++) {
+        $control=Wait-Ui { $radio=Find-WizardControl $wizard '^I accept the agreement$'; if($radio){return $radio}; Find-WizardControl $wizard '^Next( >)?$' } 'license page or Next'
+        if($control.Current.Name.Replace('&','') -eq 'I accept the agreement') { $accept=$control; break }
+        Invoke-WizardControl $control; Start-Sleep -Milliseconds 500
+    }
+    if(!$accept) { throw 'Installer license acceptance page not found.' }
+    Invoke-WizardControl $accept
+    $install=$null
+    for ($i=0;$i -lt 6;$i++) {
+        $action=Wait-Ui { $btn=Find-WizardControl $wizard '^Install$'; if ($btn) { return $btn }; Find-WizardControl $wizard '^Next( >)?$' } 'next/install button'
+        if ($action.Current.Name.Replace('&','') -eq 'Install') { $install=$action; break }
+        Invoke-WizardControl $action
+        Start-Sleep -Milliseconds 500
+    }
+    if (!$install) { throw 'Installer did not reach ready-to-install page.' }
+    Invoke-WizardControl $install
+    $launchBox=Wait-Ui { Find-LaunchCheckbox $wizard } 'completion page Launch SquadDock checkbox' 150
+    if (!(Get-CheckboxState $launchBox)) { throw 'Expected Launch SquadDock checked by default.' }
+    if (!$Launch) {
+        Toggle-LaunchCheckbox $launchBox
+        $null=Wait-Ui { if (!(Get-CheckboxState $launchBox)) { return $true } } 'checkbox unchecked'
+    }
+    Save-WizardScreenshot $wizard $(if($Launch){'installer-launch-checked'}else{'installer-launch-unchecked'})
+    $finish=Wait-Ui { Find-WizardControl $wizard '^Finish$' } 'completion Finish button'
+    Invoke-WizardControl $finish
+    $null=Wait-Ui { if (!(Get-Wizard)) { return $true } } 'setup wizard closed' 60
+    if ($Launch) {
+        $started=Wait-Ui {
+            foreach($p in @(Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue)) {
+                if ($p.Path -ieq $exe -and $p.MainWindowHandle -ne [IntPtr]::Zero) { return $p }
+            }
+        } 'post-install exact Program Files WinUI startup' 40
+        try {
+            $app=[System.Windows.Automation.AutomationElement]::FromHandle($started.MainWindowHandle)
+            if (!$app.Current.Name.Contains($Version)) { throw 'Post-install launched wrong app version.' }
+            $null=Wait-Ui { Find-WizardControl $app '^Sign in \(code\)$' } 'signed-out app approval control'
+            Write-Host "PASS: checked finish launched exact Program Files $Version with visible sign-in; PID $($started.Id)."
+        } finally {
+            # Dedicated test process only; no PSN or capture was initiated.
+            Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
+            $started.WaitForExit(10000) | Out-Null
+        }
+    } else {
+        Start-Sleep -Seconds 4
+        if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unchecked installer unexpectedly launched app.' }
+        Write-Host 'PASS: unchecked finish did not launch app.'
+    }
+    if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Interactive install did not write expected Program Files executable.' }
+    $u=@(Get-ChildItem -LiteralPath $root -File -Filter 'unins*.exe')
+    if ($u.Count -ne 1) { throw 'Expected one interactive-install uninstaller.' }
+    Invoke-Checked $u[0].FullName $opts
+    $null=Wait-Ui { if (!(Test-Path -LiteralPath $exe)) { return $true } } 'interactive uninstall completed' 30
+}
+
 # Preserve separate config, diagnostics and recording data through setup/uninstall.
 $mark = [guid]::NewGuid().ToString('N')
 $paths = @(
+    (Join-Path $env:LOCALAPPDATA "Programs\SquadDock\qa-legacy-$mark"),
     (Join-Path $env:LOCALAPPDATA "SquadDock\qa-config-$mark"),
     (Join-Path $env:LOCALAPPDATA "SquadDock\Diagnostics\qa-log-$mark"),
     (Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Sound recordings\qa-recording-$mark.wav")
@@ -29,12 +209,18 @@ try {
     $mutex = [System.Threading.Mutex]::new($false,'Local\SquadDock.Windows.Running')
     try { Invoke-Checked $Installer $opts $false } finally { $mutex.Dispose() }
     if (Test-Path -LiteralPath $root) { throw 'Blocked install unexpectedly created application directory.' }
+    $globalMutex=[System.Threading.Mutex]::new($false,'Global\SquadDock.Windows.Maintenance')
+    try { Invoke-Checked $Installer $opts $false } finally { $globalMutex.Dispose() }
+    if (Test-Path -LiteralPath $root) { throw 'Global maintenance blocker unexpectedly installed files.' }
     Invoke-Checked $Installer $opts
-    if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Per-user Start Menu shortcut missing.' }
-    if (!(Test-Path $uninstallKey)) { throw 'Per-user uninstall entry missing.' }
-    if (Test-Path ('HKLM:' + $uninstallKey.Substring(5))) { throw 'Machine-wide uninstall entry unexpectedly created.' }
+    if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Common Start Menu shortcut missing.' }
+    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    if ($link.TargetPath -ine (Join-Path $root 'SquadDock.Windows.exe') -or $link.WorkingDirectory -ine $root) { throw 'Common Start Menu target does not point to exact installed WinUI executable.' }
+    if (!(Test-Path $uninstallKey)) { throw 'Machine-wide uninstall entry missing.' }
+    if (Test-Path ('HKCU:' + $uninstallKey.Substring(5))) { throw 'Per-user uninstall entry unexpectedly created.' }
     if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected startup registration.' }
-    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Installer unexpectedly launched application.' }
+    if ((Get-ItemProperty -Path ('HKLM:'+$runKey.Substring(5)) -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected machine startup registration.' }
+    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent installer unexpectedly launched application.' }
     $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path.TrimEnd('\')
     foreach ($file in Get-ChildItem -LiteralPath $publish -File -Recurse) {
         $relative = $file.FullName.Substring($publish.Length + 1)
@@ -59,8 +245,12 @@ try {
     if (Test-Path -LiteralPath $exe) { throw 'Uninstall left installed executable.' }
     if (Test-Path -LiteralPath $shortcut) { throw 'Uninstall left shortcut.' }
     if (Test-Path $uninstallKey) { throw 'Uninstall left registration.' }
+    Test-InteractiveFinish $true
+    Test-InteractiveFinish $false
+    if (Test-Path -LiteralPath $shortcut) { throw 'Interactive uninstall left shortcut.' }
+    if (Test-Path $uninstallKey) { throw 'Interactive uninstall left registration.' }
     foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path) -or (Get-Content -LiteralPath $path -Raw).Trim() -ne $mark) { throw 'Uninstall modified user data.' } }
-    Write-Host 'PASS: per-user setup, full exact installed closure, startup/self-tests, maintenance guards, uninstall and preserved user data.'
+    Write-Host 'PASS: machine-wide x64 Program Files setup, common shortcut, full exact installed closure, silent/checked/unchecked launch, startup/self-tests, maintenance guards, uninstall and preserved user data.'
 } finally {
     # Never remove real config/logs/recordings, only test-owned unique markers.
     foreach ($path in $paths) { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }

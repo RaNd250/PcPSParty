@@ -1,5 +1,9 @@
 # SquadDock changelog
 
+## 2027.1.8.0 — Windows QA (draft, unsigned)
+
+- Interactive x64 Program Files setup now offers **Launch SquadDock** on its completion page (selected by default; uncheck to finish without launch). Selected launch starts the installed app as the original user after file installation completes. Silent setup never launches the app. The installer now requests administrator elevation only for machine-wide installation; it creates a clearly named SquadDock (Windows) Start Menu shortcut and preserves user-local data and unrelated old installs. Current local and cross-session maintenance safeguards remain fail-closed.
+
 ## 2027.1.7.0 — Windows QA (draft, unsigned)
 
 - A separate per-user unsigned Windows beta setup is prepared alongside the portable ZIP, with a Start Menu entry, uninstall registration and running-client safety gate. Setup verification on the disposable Windows runner is required before distribution. Uninstall preserves settings, local logs and recordings.

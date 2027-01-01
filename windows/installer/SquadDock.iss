@@ -17,12 +17,12 @@ AppVersion={#AppVersion}
 AppPublisher=SquadDock contributors
 AppPublisherURL=https://squadock.cc/
 AppSupportURL=https://github.com/RaNd250/SquadDock/issues
-DefaultDirName={localappdata}\Programs\SquadDock
+DefaultDirName={autopf}\SquadDock
 DefaultGroupName=SquadDock
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UsePreviousAppDir=no
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.17763
@@ -52,28 +52,102 @@ Uninstallable=yes
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\SquadDock\SquadDock"; Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"
+Name: "{commonprograms}\SquadDock\SquadDock (Windows)"; Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"
+
+[Run]
+Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"; Description: "Launch SquadDock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
 
 [Code]
 const
   RunningMutex = 'Local\SquadDock.Windows.Running';
   MaintenanceMutex = 'Local\SquadDock.Windows.Maintenance';
+  GlobalMaintenanceMutex = 'Global\SquadDock.Windows.Maintenance';
+  ErrorAlreadyExists = 183;
+
+var
+  MaintenanceHandle: NativeUInt;
+  GlobalMaintenanceHandle: NativeUInt;
+
+function CreateMaintenanceHandle(MutexAttributes: NativeUInt; InitialOwner: Integer; Name: String): NativeUInt;
+  external 'CreateMutexW@kernel32.dll stdcall';
+function CloseMaintenanceHandle(Handle: NativeUInt): Integer;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+procedure ReleaseMaintenance;
+begin
+  if MaintenanceHandle <> 0 then
+  begin
+    if CloseMaintenanceHandle(MaintenanceHandle) = 0 then
+      RaiseException('Could not release SquadDock maintenance marker.');
+    MaintenanceHandle := 0;
+  end;
+  if GlobalMaintenanceHandle <> 0 then
+  begin
+    if CloseMaintenanceHandle(GlobalMaintenanceHandle) = 0 then
+      RaiseException('Could not release SquadDock machine maintenance marker.');
+    GlobalMaintenanceHandle := 0;
+  end;
+end;
+
+procedure ReleaseMaintenanceForLaunch;
+begin
+  { [Run] postinstall executes only after successful installation and
+    only if the finished-page checkbox is selected. The original process
+    must not find the maintenance marker and reject startup. }
+  ReleaseMaintenance;
+  Log('Maintenance completed; selected post-install launch permitted.');
+end;
+
+function CreateMarker(Name: String; var Handle: NativeUInt): Boolean;
+var
+  CreateError: LongInt;
+begin
+  Handle := CreateMaintenanceHandle(0, 0, Name);
+  CreateError := DLLGetLastError;
+  Result := (Handle <> 0) and (CreateError <> ErrorAlreadyExists);
+end;
+
+function ClientRunningInAnySession(): Boolean;
+var
+  Locator, Services, Processes: Variant;
+begin
+  { The machine-wide install must also respect clients started in another
+    Windows session. Read local process names only; failure is fail-closed. }
+  Result := True;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    Services := Locator.ConnectServer('.', 'root\cimv2');
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''SquadDock.Windows.exe''');
+    Result := Processes.Count > 0;
+  except
+    Log('Could not verify local SquadDock processes; maintenance refused.');
+  end;
+end;
 
 function PermitMaintenance(IsSilent: Boolean): Boolean;
 begin
-  { Create the maintenance marker first, then test running clients. The
-    app checks the same marker after creating its running mutex. }
-  if CheckForMutexes(MaintenanceMutex) then
+  { Acquire the cross-session marker first, then the legacy local marker.
+    The app checks both after creating the running marker. }
+  Result := False;
+  if not CreateMarker(GlobalMaintenanceMutex, GlobalMaintenanceHandle) then
   begin
-    Result := False;
-    Log('Another SquadDock maintenance operation is active.');
-    if not IsSilent then MsgBox('Another SquadDock setup or uninstall is running.', mbInformation, MB_OK);
+    ReleaseMaintenance;
+    Log('Another SquadDock machine maintenance operation is active or marker unavailable.');
+    if not IsSilent then MsgBox('Another SquadDock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
     Exit;
   end;
-  CreateMutex(MaintenanceMutex);
+  if not CreateMarker(MaintenanceMutex, MaintenanceHandle) then
+  begin
+    ReleaseMaintenance;
+    Log('Another SquadDock local maintenance operation is active or marker unavailable.');
+    if not IsSilent then MsgBox('Another SquadDock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
+    Exit;
+  end;
   Result := not CheckForMutexes(RunningMutex);
+  if Result then Result := not ClientRunningInAnySession();
   if not Result then
   begin
+    ReleaseMaintenance;
     Log('A SquadDock client is running; maintenance refused.');
     if not IsSilent then
       MsgBox('Exit SquadDock from its tray menu before installing or uninstalling. Setup will not disconnect your party or close the client.', mbInformation, MB_OK);
@@ -88,4 +162,14 @@ end;
 function InitializeUninstall(): Boolean;
 begin
   Result := PermitMaintenance(UninstallSilent);
+end;
+
+procedure DeinitializeSetup();
+begin
+  ReleaseMaintenance;
+end;
+
+procedure DeinitializeUninstall();
+begin
+  ReleaseMaintenance;
 end;
