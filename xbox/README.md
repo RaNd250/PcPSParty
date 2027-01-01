@@ -1,17 +1,19 @@
 # SquadDock for Xbox consoles: offline prototype (milestone 2)
 
-A first, **unbuilt** source skeleton for running SquadDock *on* an Xbox console as an installed UWP app. It is an offline, controller-first, ten-foot interface over fictional sample data.
+A first, **Windows-CI-built, console-unverified** source prototype for running SquadDock *on* an Xbox console as an installed UWP app. It is an offline, controller-first, ten-foot interface over fictional sample data.
 
 ## Status (read this first)
 
 | Claim | State |
 | --- | --- |
-| Pure UI state model and its tests | Written. The Python reference is the testable part. **Tests were written, not executed, in the authoring session (no shell).** |
-| C# port of that state, plus C# conformance runner | Written, **never compiled or run** (no .NET SDK or Windows SDK available). |
-| UWP project, manifest, XAML page | Written, **never opened in Visual Studio, never built, never deployed**. |
+| Pure UI state model and its tests | Verified: 25 Python state and guard tests passed on Linux and Windows. |
+| C# port of that state, plus C# conformance runner | Verified: C# conformance runner compiled and passed 24 vectors, zero failures. |
+| UWP project, manifest, XAML page | Verified: Windows MSBuild compiled C#/XAML and created an unsigned x64 Debug APPX (0 errors, 0 build warnings). No deployment or runtime test. |
 | Runs on a console | **No.** Nothing has been run on Xbox hardware or in Developer Mode. |
 | Microsoft Store eligibility, certification | **Not established.** Developer Mode is not retail and proves nothing about live services. |
 | Xbox or PlayStation service integration | **None, by design.** |
+
+Build evidence: [Windows compile QA](https://github.com/RaNd250/SquadDock/actions/runs/53075378991), exact source head `2b50bfd6b753d4728f8685477e98d9381715e46e`. A separate QA artifact run retains only the unsigned Debug APPX.
 
 Unverified choices are marked "set to your installed SDK" or "confirm on hardware" in the files themselves.
 
@@ -72,7 +74,7 @@ This runs the state-model vectors and invariants, fixture sanity, manifest/capab
 
 Not required and not used: the GDK or Xbox Extensions (GDKx). Those need Microsoft program eligibility that nobody has assumed here, and nothing in this prototype touches them.
 
-## Manual smoke steps (Windows, nothing automated, no CI)
+## Manual smoke steps (Windows)
 
 ```powershell
 .\xbox\tools\Smoke-Package.ps1              # assets, Python tests, optional C# conformance, unsigned x64 MSBuild
@@ -83,7 +85,7 @@ The script never signs, deploys or uploads. The PNGs referenced by the manifest 
 
 ## Exact remaining prerequisites before any stronger claim
 
-1. Open `SquadDock.Xbox.sln` on Windows and fix whatever the first real compile reports (the C# and XAML were never compiled).
+1. Reproduce the verified Windows build locally with `tools/Smoke-Package.ps1`. The QA package is intentionally unsigned and is not an installable retail Store app.
 2. Run the C# conformance runner; both sides must pass the same `core/vectors.json`.
 3. Confirm the csproj/SDK/NuGet versions against the installed toolchain.
 4. Deploy to a Developer Mode console and verify: launch, D-pad/A/B/shoulder input, focus visibility at TV distance, visible bounds and margins, text sizes, Narrator, high contrast, suspend/resume.
