@@ -27,6 +27,16 @@
     <WindowsPackageType>None</WindowsPackageType>
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
 
+    <!-- Works around a Windows App SDK bug where `dotnet build` (unlike
+         Visual Studio's MSBuild) fails PRI generation with MSB4062 because
+         Microsoft.Build.Packaging.Pri.Tasks.ExpandPriContent cannot be
+         loaded from the .NET SDK's AppxPackage tools
+         (microsoft/WindowsAppSDK#4889). Setting this switches PRI/resource
+         generation to the newer MSBuild task pipeline that dotnet build can
+         load; it does not enable MSIX packaging, which stays off via
+         WindowsPackageType=None above. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+
     <!-- A custom Program.cs replaces the SDK-generated Main so the
          self-test flag (see Program.cs) can run its checks and exit before
          Application.Start ever touches a display/XAML island: the only way

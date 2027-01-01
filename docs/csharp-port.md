@@ -209,10 +209,18 @@ release channel.
 A later, separate milestone can add MSIX packaging behind an opt-in MSBuild
 property set (not the default unpackaged path), parameterized so CI does
 not need it: `<WindowsPackageType>MSIX</WindowsPackageType>`,
-`<GenerateAppInstallerFile>false</GenerateAppInstallerFile>`, a
+`<GenerateAppInstallerFile>false</GenerateAppInstallerFile>`, and a
 `Package.appxmanifest` with no `PackageCertificateKeyFile` committed to the
 repository (Visual Studio/CI would generate a local test certificate for
-unsigned MSIX validation only), and `<EnableMsixTooling>true</EnableMsixTooling>`.
+unsigned MSIX validation only).
+
+Note: `SquadDock.Windows.csproj` already sets
+`<EnableMsixTooling>true</EnableMsixTooling>` today, ahead of that later
+milestone. That's unrelated to packaging — it works around a Windows App
+SDK bug where `dotnet build` fails PRI generation with MSB4062
+(`Microsoft.Build.Packaging.Pri.Tasks.ExpandPriContent` cannot be loaded;
+microsoft/WindowsAppSDK#4889). `WindowsPackageType=None` still wins over
+`EnableMsixTooling`, so the build stays unpackaged and unsigned.
 Real signing follows `docs/signpath/README.md`'s checklist unchanged: a
 sample MSIX/EXE artifact generates the SignPath artifact configuration,
 signing only runs from the protected `release-signing` GitHub environment on
