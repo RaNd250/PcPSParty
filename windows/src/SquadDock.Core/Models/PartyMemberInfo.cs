@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+namespace SquadDock.Core.Models;
+
+/// <summary>
+/// One member of the active party visit, parsed from the bridge's
+/// sb_status_json "party.members[]" entries (see
+/// native/chiaki-party/squadbridge.h and pcpsparty/presentation.py's
+/// format_status, which renders these same fields).
+/// </summary>
+/// <param name="AccountId">Decimal PSN account id.</param>
+/// <param name="OnlineId">PSN online ID (display name).</param>
+/// <param name="IsYou">True for the signed-in account's own entry.</param>
+/// <param name="IsMuted">True when this member's microphone is muted.</param>
+public sealed record PartyMemberInfo(string AccountId, string OnlineId, bool IsYou, bool IsMuted);

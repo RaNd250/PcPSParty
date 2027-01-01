@@ -1,0 +1,89 @@
+name: SquadDock Windows C# (WinUI 3) CI
+
+on:
+  push:
+    paths:
+      - 'windows/**'
+      - 'docs/csharp-port.md'
+      - 'native/chiaki-party/squadbridge.h'
+      - '.github/workflows/windows-csharp-ci.yml'
+  pull_request:
+    paths:
+      - 'windows/**'
+      - 'docs/csharp-port.md'
+      - 'native/chiaki-party/squadbridge.h'
+      - '.github/workflows/windows-csharp-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-csharp-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test-package:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore
+        shell: pwsh
+        run: dotnet restore windows/SquadDock.sln
+
+      - name: Build (Release, x64)
+        shell: pwsh
+        run: dotnet build windows/SquadDock.sln -c Release -p:Platform=x64 --no-restore
+
+      - name: "Test SquadDock.Core (offline: no native DLL, no network, no credentials)"
+        shell: pwsh
+        run: dotnet test windows/tests/SquadDock.Core.Tests/SquadDock.Core.Tests.csproj -c Release --no-build --verbosity normal
+
+      - name: Publish unsigned portable QA build of SquadDock.Windows (never a release)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          dotnet publish windows/src/SquadDock.Windows/SquadDock.Windows.csproj `
+            -c Release -p:Platform=x64 -r win-x64 --self-contained true `
+            -p:WindowsPackageType=None -o $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          @"
+          SquadDock.Windows — UNSIGNED QA PROTOTYPE, NOT A RELEASE
+          Research build: not a Sony-sanctioned integration. PSN sign-in is
+          research-only; no sanctioned PSN party connection.
+          Commit: $env:GITHUB_SHA
+          Built by: $env:GITHUB_WORKFLOW ($env:GITHUB_RUN_ID)
+          No signing certificate is enrolled yet (see docs/signpath/README.md
+          and docs/code-signing-policy.md). Do not redistribute this build as
+          an official SquadDock release.
+          "@ | Out-File -FilePath (Join-Path $out 'BUILD-INFO.txt') -Encoding utf8
+
+      - name: Run the published executable's headless self-test
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
+          if (-not (Test-Path -LiteralPath $exe)) {
+            throw "Published executable not found at $exe"
+          }
+          & $exe --self-test
+          if ($LASTEXITCODE -ne 0) {
+            throw "SquadDock.Windows.exe --self-test exited with code $LASTEXITCODE"
+          }
+
+      - name: Upload unsigned QA build
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SquadDock-Windows-CSharp-x64-UNSIGNED-QA
+          path: ${{ runner.temp }}/squaddock-windows-qa/
+          retention-days: 7
+          if-no-files-found: error

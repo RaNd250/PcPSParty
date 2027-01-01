@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+namespace SquadDock.Core.Models;
+
+/// <summary>
+/// One PSN friend, parsed from sb_friends_json (native/chiaki-party/squadbridge.h):
+/// <c>[{"account_id":"...","online_id":"...","online":true,"playing":"..."}]</c>.
+/// Friend data is personal information: held in memory only, never logged or persisted.
+/// </summary>
+/// <param name="AccountId">Decimal PSN account id.</param>
+/// <param name="OnlineId">PSN online ID (display name).</param>
+/// <param name="Online">True when the friend is currently online.</param>
+/// <param name="Playing">Title currently being played, or empty.</param>
+public sealed record FriendInfo(string AccountId, string OnlineId, bool Online, string Playing);

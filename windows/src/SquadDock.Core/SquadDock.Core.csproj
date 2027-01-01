@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>SquadDock.Core</RootNamespace>
+    <AssemblyName>SquadDock.Core</AssemblyName>
+    <!-- Cross-platform: models, PSN sign-in and bridge interop abstractions must
+         build and test on Linux and Windows without any WinUI/Windows App SDK
+         reference. Only SquadDock.Windows adds Windows-only storage/audio. -->
+    <AllowUnsafeBlocks>false</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Lets the xUnit project inject ISquadBridgeNativeApi fakes and reach
+         other internal marshaling/parsing helpers without the real DLL. -->
+    <InternalsVisibleTo Include="SquadDock.Core.Tests" />
+  </ItemGroup>
+
+</Project>
