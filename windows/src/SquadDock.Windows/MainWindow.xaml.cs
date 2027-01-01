@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using SquadDock.Core.Models;
 using SquadDock.Core.Audio;
 using SquadDock.Core.Storage;
+using SquadDock.Core.Updates;
 using SquadDock.Core.ViewModels;
 using SquadDock.Windows.Audio;
 using SquadDock.Windows.Desktop;
@@ -43,6 +44,10 @@ public sealed partial class MainWindow : Window
     private readonly WindowsPartyAudio? _audio;
     private readonly PartyPlaybackPolicy _playbackPolicy = new();
     private readonly LocalActionHistory _history;
+    private readonly UpdatePreference _updatePreference;
+    private readonly CancellationTokenSource _updateLifetime = new();
+    private readonly string _runningVersion;
+    private bool _checkingUpdate, _windowClosed;
     private bool _loginTracked;
     private bool _speakerStartFailed;
     private bool _wasLive;
@@ -73,11 +78,19 @@ public sealed partial class MainWindow : Window
         _history = new LocalActionHistory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "action-history.json"));
 #endif
         RefreshHistoryUi();
+#if SQUADDOCK_QA_FIXTURE
+        _updatePreference = new UpdatePreference(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".update"));
+#else
+        _updatePreference = new UpdatePreference(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "startup-update-check"));
+#endif
+        StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
         SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
         MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
 
         string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(4) ?? "unknown";
+        _runningVersion = version;
+        UpdateVersionText.Text = $"Installed version: {version}";
         Title = $"SquadDock {version}";
         StatusHeaderTitle.Text = $"SquadDock {version}";
 #if SQUADDOCK_QA_FIXTURE
@@ -117,12 +130,60 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            _windowClosed = true;
+            _updateLifetime.Cancel();
             _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
             _tray?.Dispose(); _overlay?.Close(); _overlay = null;
 #if SQUADDOCK_QA_FIXTURE
             _history.Clear();
+            _updatePreference.TrySet(false);
 #endif
         };
+        if (_updatePreference.Enabled) DispatcherQueue.TryEnqueue(async () => await CheckUpdatesAsync());
+    }
+
+    private void StartupUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        bool enabled = StartupUpdatesCheck.IsChecked == true;
+        if (!_updatePreference.TrySet(enabled))
+        {
+            StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
+            UpdateStatusText.Text = "Could not save your startup preference. Try again.";
+        }
+        else UpdateStatusText.Text = enabled ? "Startup checks enabled. No updates will be downloaded." : "Startup checks disabled.";
+    }
+
+    private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckUpdatesAsync();
+
+    private async Task CheckUpdatesAsync()
+    {
+        if (_checkingUpdate || _windowClosed) return;
+        _checkingUpdate = true;
+        CheckUpdatesButton.IsEnabled = false;
+        UpdateStatusText.Text = "Checking stable releases…";
+        try
+        {
+#if SQUADDOCK_QA_FIXTURE
+            await Task.Yield();
+            var installed = GitHubUpdate.ParseVersion(_runningVersion);
+            var result = new UpdateCheck(UpdateStatus.NewReleaseWithoutInstaller, new Version(installed.Major, installed.Minor, installed.Build + 1, 0), null);
+#else
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(15));
+            using var updater = new GitHubUpdate();
+            var result = await updater.ProbeAsync(_runningVersion, timeout.Token);
+#endif
+            if (!_windowClosed) UpdateStatusText.Text = result.Message;
+        }
+        catch (Exception)
+        {
+            if (!_windowClosed) UpdateStatusText.Text = "Could not check for updates. Please try again later.";
+        }
+        finally
+        {
+            _checkingUpdate = false;
+            if (!_windowClosed) CheckUpdatesButton.IsEnabled = true;
+        }
     }
 
     public void InitializeTray()

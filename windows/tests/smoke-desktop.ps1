@@ -158,6 +158,22 @@ try {
         Select-Nav $root 'Settings'
         $null = Wait-Until { By-Name $root 'Logs & History' } 'local history section'
         Save-Screenshot $hwnd '10-synthetic-history'
+        # No network in the fixture: exercise the exact user-facing read-only flow.
+        $updateCheck = Wait-Until { By-Name $root 'Check for updates' } 'update check button'
+        $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update opt-in'
+        $toggle = @($startup)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Startup check must default OFF' }
+        $toggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Startup checks enabled. No updates will be downloaded.' } 'explicit startup check consent'
+        $toggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Startup checks disabled.' } 'startup check opt-out'
+        @($updateCheck)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $next = [version]$ExpectedVersion
+        $expectedNext = "$($next.Major).$($next.Minor).$($next.Build + 1).0"
+        $null = Wait-Until { By-Name $root "Version $expectedNext is available, but has no eligible update installer." } 'fixture release status'
+        $null = Wait-Until { By-Name $root 'Check only. Automatic installation is disabled until release signing and installer trust are configured.' } 'unsigned install is not enabled'
+        Write-Host 'PASS: update check mock status and explicit startup opt-in/opt-out'
+
         Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
         $summary.interactiveUi = 'passed-synthetic-fixture-only'
         $summary | ConvertTo-Json -Compress

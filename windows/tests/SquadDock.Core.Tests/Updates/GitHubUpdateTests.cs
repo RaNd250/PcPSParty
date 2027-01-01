@@ -57,6 +57,19 @@ public class GitHubUpdateTests
         Assert.Throws<InvalidDataException>(() => GitHubUpdate.ParseRelease(Release(size: GitHubUpdate.MaxInstallerBytes + 1), current));
     }
 
+    [Fact]
+    public void DiscoveryStatusDistinguishesStableAvailabilityWithoutDeclaringTrust()
+    {
+        var current = GitHubUpdate.ParseVersion(Running);
+        Assert.Equal(UpdateStatus.NoStableRelease, GitHubUpdate.ParseStatus(Release(draft: true), current).Status);
+        Assert.Equal(UpdateStatus.NoStableRelease, GitHubUpdate.ParseStatus(Release(prerelease: true), current).Status);
+        Assert.Equal(UpdateStatus.UpToDate, GitHubUpdate.ParseStatus(Release(), GitHubUpdate.ParseVersion(Next)).Status);
+        var unsigned = GitHubUpdate.ParseStatus(Release(includeInstaller: false), current);
+        Assert.Equal(UpdateStatus.NewReleaseWithoutInstaller, unsigned.Status);
+        Assert.Null(unsigned.Candidate);
+        Assert.Equal(UpdateStatus.NewReleaseWithInstaller, GitHubUpdate.ParseStatus(Release(), current).Status);
+    }
+
     private sealed class Handler(bool validSignature, RSA signer, byte[]? body = null, bool badRedirect = false, bool badInstaller = false)
         : HttpMessageHandler
     {

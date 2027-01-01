@@ -9,6 +9,9 @@ For stable tag v2027.1.6.0 (or canonical tag without v), publish exactly:
 
 Manifest fields: schema=1, repository="RaNd250/SquadDock", version="2027.1.6.0", asset exact installer filename, size exact byte count, sha256 lowercase hex. Sign the manifest after signing the final installer. Never store the private signing key in the repository. Keep manifest signing trust separate from the GitHub account and embed only the public key in the application via a reviewed build. Use official signing (SignPath/Azure when approved); pin the expected signer certificate or dedicated signer key and enforce release verification.
 
+## Check-only Windows 2027.1.7.0
+Settings shows the installed version, Check for updates, and explicit opt-in for read-only startup checks. The preference is a local marker file; malformed or missing data defaults off. No PSN IDs/tokens, telemetry, release asset downloads or automatic installs. Synthetic QA uses a deterministic mock response, never GitHub. All UI statuses describe what the client knows; matching asset filenames do not certify a signature.
+
 ## UI/integration gates
 - On settings/about, provide a manual Check for updates and optional periodic read-only checks with bounded retries; show version and explicit Download/Install at restart actions. No background download unless user chooses it.
 - With no trusted metadata key and independently implemented Windows Authenticode verifier, display "Automatic installation unavailable: signing not configured". Do not expose a bypass. No unsigned QA asset downloaded.

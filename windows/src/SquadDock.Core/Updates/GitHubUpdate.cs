@@ -9,6 +9,18 @@ namespace SquadDock.Core.Updates;
 
 public sealed record UpdateAsset(string Name, Uri Url, long Size);
 public sealed record UpdateCandidate(Version Version, UpdateAsset Manifest, UpdateAsset Signature, UpdateAsset Installer);
+public enum UpdateStatus { NoStableRelease, UpToDate, NewReleaseWithoutInstaller, NewReleaseWithInstaller }
+public sealed record UpdateCheck(UpdateStatus Status, Version? LatestVersion, UpdateCandidate? Candidate)
+{
+    public string Message => Status switch
+    {
+        UpdateStatus.NoStableRelease => "No stable release is published yet.",
+        UpdateStatus.UpToDate => $"You're up to date (latest stable: {LatestVersion}).",
+        UpdateStatus.NewReleaseWithoutInstaller => $"Version {LatestVersion} is available, but has no eligible update installer.",
+        UpdateStatus.NewReleaseWithInstaller => $"Version {LatestVersion} is available. Signing approval is required before installation.",
+        _ => "Update status unavailable."
+    };
+}
 public sealed record StagedUpdate(Version Version, string InstallerPath, string Sha256);
 
 /// <summary>Platform verification must establish Windows Authenticode trust, a pinned
@@ -61,28 +73,33 @@ public sealed class GitHubUpdate : IDisposable
 
     /// <summary>Read-only update discovery. Never downloads release assets, including unsigned QA ZIPs.</summary>
     public async Task<UpdateCandidate?> CheckAsync(string runningVersion, CancellationToken ct = default)
+        => (await ProbeAsync(runningVersion, ct)).Candidate;
+
+    public async Task<UpdateCheck> ProbeAsync(string runningVersion, CancellationToken ct = default)
     {
         var current = ParseVersion(runningVersion);
         using var request = new HttpRequestMessage(HttpMethod.Get, ReleasesEndpoint);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
+        if (response.StatusCode == HttpStatusCode.NotFound) return new(UpdateStatus.NoStableRelease, null, null);
         response.EnsureSuccessStatusCode();
         EnsureResponseOrigin(response, new Uri(ReleasesEndpoint));
         var json = await ReadBoundedAsync(response, MaxMetadataBytes, null, ct);
-        return ParseRelease(json, current);
+        return ParseStatus(json, current);
     }
 
-    internal static UpdateCandidate? ParseRelease(byte[] json, Version current)
+    internal static UpdateCandidate? ParseRelease(byte[] json, Version current) => ParseStatus(json, current).Candidate;
+
+    internal static UpdateCheck ParseStatus(byte[] json, Version current)
     {
         using var doc = JsonDocument.Parse(json);
         var release = doc.RootElement;
         RejectDuplicates(release);
-        if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) return null;
+        if (release.GetProperty("draft").GetBoolean() || release.GetProperty("prerelease").GetBoolean()) return new(UpdateStatus.NoStableRelease, null, null);
         var tag = release.GetProperty("tag_name").GetString() ?? throw new InvalidDataException("Missing release tag.");
         var version = ParseVersion(tag.StartsWith('v') ? tag[1..] : tag);
-        if (version <= current) return null;
+        if (version <= current) return new(UpdateStatus.UpToDate, version, null);
         var prefix = $"SquadDock-{version}-Windows-x64";
         var assets = release.GetProperty("assets").EnumerateArray().ToArray();
         UpdateAsset? Get(string name, long cap)
@@ -103,7 +120,9 @@ public sealed class GitHubUpdate : IDisposable
         var manifest = Get(prefix + ".update.json", MaxManifestBytes);
         var signature = Get(prefix + ".update.sig", MaxSignatureBytes);
         var installer = Get(prefix + "-Setup.exe", MaxInstallerBytes);
-        return manifest is null || signature is null || installer is null ? null : new(version, manifest, signature, installer);
+        return manifest is null || signature is null || installer is null
+            ? new(UpdateStatus.NewReleaseWithoutInstaller, version, null)
+            : new(UpdateStatus.NewReleaseWithInstaller, version, new(version, manifest, signature, installer));
     }
 
     /// <summary>Explicit opt-in stages only a verified release; does not launch or replace anything.</summary>
