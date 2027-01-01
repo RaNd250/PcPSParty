@@ -1,0 +1,32 @@
+# EXAMPLE ONLY. Not a runnable workflow. Adapt after approved enrollment.
+# Place in a protected GitHub-hosted release job after a reviewed build.
+# Job must use environment: release-signing and permissions: contents: read, actions: read.
+# Never use pull_request_target, arbitrary external artifacts or unpublished refs.
+steps:
+  - name: Upload the exact owned executable to SignPath
+    id: unsigned
+    uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+    with:
+      name: unsigned-squaddock-app
+      path: dist/SquadDock.Windows.exe
+      if-no-files-found: error
+  - name: Submit for manual approval
+    uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+    with:
+      api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+      project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+      signing-policy-slug: ${{ vars.SIGNPATH_RELEASE_POLICY_SLUG }}
+      artifact-configuration-slug: ${{ vars.SIGNPATH_APP_CONFIGURATION_SLUG }}
+      github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+      wait-for-completion: true
+      output-artifact-directory: signed-app
+  - name: Verify the returned executable
+    shell: pwsh
+    env:
+      EXPECTED_SIGNER: ${{ vars.SIGNPATH_CERT_THUMBPRINT }}
+      EXPECTED_VERSION: ${{ vars.SQUADDOCK_RELEASE_VERSION }}
+    run: |
+      ./scripts/verify-windows-signature.ps1 -Path signed-app/SquadDock.Windows.exe -ExpectedThumbprint "$env:EXPECTED_SIGNER" -ExpectedVersion "$env:EXPECTED_VERSION"
+# Separate packaging/signing stage signs the owned installer after assembly;
+# artifact selectors and nested signing depend on the chosen installer format.

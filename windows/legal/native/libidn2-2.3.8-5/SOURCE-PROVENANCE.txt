@@ -1,0 +1,16 @@
+GNU libidn2 2.3.8 / MSYS2 mingw-w64-x86_64-libidn2 2.3.8-5 (mingw64).
+Upstream licenses: GPL-2.0-or-later OR LGPL-3.0-or-later; this directory preserves the release's COPYING, COPYINGv2, COPYING.LESSERv3, COPYING.unicode, AUTHORS and README notices unmodified.
+
+Exact package documentation: https://packages.msys2.org/packages/mingw-w64-x86_64-libidn2?repo=mingw64
+Binary package: https://mirror.msys2.org/mingw/mingw64/mingw-w64-x86_64-libidn2-2.3.8-5-any.pkg.tar.zst
+Published and independently verified binary package SHA-256: 988a94544c71fd425edc9f6aea57dcd90f73057cf046a2d78c6cd5ac7d381af8
+Extracted mingw64/bin/libidn2-0.dll SHA-256: 84bbd5b6f2e03f39068f7cc37f590be830820287557f783fb47307d47fe3b37a — byte-identical digest to Windows CI native bundle artifact 18420326969.
+
+Complete corresponding MSYS2 source package (includes build recipe, .SRCINFO, original GNU source archive and detached upstream signature):
+https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst
+Downloaded source package SHA-256: 0d8c964fc0a203bd982070c736e0fad9ca53db409c95e215b907f8a384d2e3ec
+Direct upstream GNU release: https://ftp.gnu.org/gnu/libidn/libidn2-2.3.8.tar.gz
+SHA-256: f557911bf6171621e1f72ff35f5b1825bb35b52ed45325dcdee931e5d3c0787a
+The separately downloaded GNU source archive matches byte-for-byte the original archive embedded in the exact MSYS2 source package, and matches the SHA-256 recorded in the accompanying PKGBUILD. The upstream signature is included in the MSYS2 source package; this verification used the official HTTPS package sources and exact checksums, not a separate PGP signature verification.
+
+Source availability: distribute the exact source-only package (or provide equivalent access to it alongside the corresponding binaries) and the original source/build recipe. Retain the LGPL/GPL terms, copyright notices and replacement/relinking rights. Do not remove the original native CI provenance marker: it accurately records that the installed binary package omitted license texts; this companion supplies them from its verified corresponding source.
