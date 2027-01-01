@@ -2,6 +2,8 @@
 
 ## 2027.1.8.0 — Windows QA (draft, unsigned)
 
+- Retire the obsolete Python/Tk offline prototype and old package entrypoints from the active source tree and build workflows. C#/WinUI is the only supported Windows client; preserve historical attribution, repository history and all active native/C# tests/licenses.
+
 - Interactive x64 Program Files setup now offers **Launch SquadDock** on its completion page (selected by default; uncheck to finish without launch). Selected launch starts the installed app as the original user after file installation completes. Silent setup never launches the app. The installer now requests administrator elevation only for machine-wide installation; it creates a clearly named SquadDock (Windows) Start Menu shortcut and preserves user-local data and unrelated old installs. Current local and cross-session maintenance safeguards remain fail-closed.
 
 ## 2027.1.7.0 — Windows QA (draft, unsigned)

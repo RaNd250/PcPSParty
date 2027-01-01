@@ -1,8 +1,10 @@
 # PSN login plan (research gate)
 
+> Historical design notes. The former Python prototype is retired; use the active WinUI client and existing approval flow.
+
 **Historical design.** The current client uses native code approval.
 The browser and simulated flows described below were retired. See the
-[desktop guide](desktop-ui.md) and [privacy notes](privacy.md).
+[current Windows installer guide](windows-installer.md) and [privacy notes](privacy.md).
 The research and release restrictions still apply.
 
 ## What is verified

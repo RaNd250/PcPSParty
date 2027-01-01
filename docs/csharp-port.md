@@ -1,5 +1,8 @@
 # C# / WinUI 3 port — design and Milestone 1 scope
 
+> Historical migration design: the former Python/Tk client, its source installer, tests and packaging workflows have been retired from the active source tree. Historical references document provenance only. The supported Windows executable is SquadDock.Windows.exe; use the current README and Windows CI for actual builds.
+
+
 Research prototype, same posture as the rest of this repository: not a
 Sony-sanctioned integration, no live PSN calls from CI, no real credentials,
 NPSSO values, passwords or 2FA anywhere in source, fixtures or logs. This
@@ -423,3 +426,8 @@ Current-party and roster share one card. Voice moves beside it (then stacks when
 Overlay uses documented Windows App SDK [Desktop Acrylic backdrop](https://learn.microsoft.com/en-us/windows/apps/windows-app-sdk/system-backdrop-controller) with user-controlled tint and dimmed inactive rows, subject to OS transparency/high-contrast fallback. Local history stores only typed timestamp/action/result/optional selected invitation count, capped at 200, with clear and storage failure reporting. No sensitive identifiers, raw bridge messages, account/session material or audio. The code flow and native binary remain unchanged.
 
 Restart persistence and refresh are still unavailable from the active bridge contract: existing managed DPAPI and OAuth abstractions are not connected to the active native approval session, and no supported session renewal/import/export interface was established. Avoid a parallel login mechanism.
+
+
+## 2027.1.8.0 — single active Windows client
+
+The Windows source tree, setup and active build workflow are C#/WinUI only. The obsolete Python GUI and packaging entrypoints/workflows are removed from the active branch without rewriting history or removing historical license texts. Native bridge source and immutable validated artifact remain unchanged. The machine-wide installer targets native x64 Program Files, creates the unambiguous common Start Menu name SquadDock (Windows), and offers checked post-install launch after releasing maintenance markers; silent setup never launches. Existing per-user data and unrelated old shortcuts are untouched.

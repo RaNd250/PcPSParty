@@ -1,7 +1,6 @@
 # Code signing policy
 
-**Status: planned, not approved by SignPath.** No SquadDock binary or installer
-is currently signed or published. We intend to apply to the free open-source
+**Status: planned, not approved by SignPath.** No SquadDock binary or installer is currently signed. Public unsigned QA betas are kept distinct from signed releases. We intend to apply to the free open-source
 program operated by [SignPath.io](https://about.signpath.io/) and
 [SignPath Foundation](https://signpath.org/). A certificate from that program
 would identify SignPath Foundation as publisher, not Sony or the Chiaki team.
