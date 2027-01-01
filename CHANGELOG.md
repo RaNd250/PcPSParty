@@ -1,4 +1,11 @@
-# SquadDock changelog
+# Squadock changelog
+
+## 2027.1.10.0 — Next Windows beta (unreleased)
+
+- Use the **Squadock** spelling consistently for the visible app, installer, executable, Start Menu, artifact filenames and new release metadata. Previous release assets and compatibility identifiers remain unchanged.
+- Machine-wide setup migrates the previously registered `%ProgramFiles%\SquadDock` install to `%ProgramFiles%\Squadock`, using the verified prior uninstaller and refusing unexpected paths, running clients or unsafe registration. Unrelated files and user data survive. Local non-secret history, logs and startup-update preference migrate once on normal startup to `%LOCALAPPDATA%\Squadock`; conflicts preserve legacy data and are reported in Settings. Credentials are not moved.
+- More compact responsive account and party layout, avatar rendering from existing verified provider fields and initial fallback, improved approval/status visibility, numbered party/friends lists and scrollable voice controls.
+- Offline changed-file delta planning foundation only; automatic patch installation or unsigned updates remain unavailable. New stable signed assets must use the exact one-d name; earlier released beta bytes are not modified.
 
 ## 2027.1.9.0 — Windows QA (draft, unsigned)
 

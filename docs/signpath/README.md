@@ -13,7 +13,7 @@ after the steps below have been completed.
    releases, project reputation, maintenance and documentation. Do not claim
    acceptance; do not release just to satisfy this checklist without approval.
 3. Apply using [SignPath Foundation's form](https://signpath.org/apply).
-   Repository: https://github.com/RaNd250/squadock. Project: SquadDock.
+   Repository: https://github.com/RaNd250/squadock. Project: Squadock (formerly SquadDock; existing pending application may need provider-side name correction before approval).
    Provide truthful release, licensing and maintainer information.
 4. After admission, configure GitHub trusted origin for this repository,
    install the SignPath GitHub App only for this repository if required,
@@ -22,7 +22,7 @@ after the steps below have been completed.
 5. Upload a *sample* of our built artifact to generate an artifact
    configuration following [official documentation](https://docs.signpath.io/artifact-configuration/).
    Restrict the signing selectors to our own application and installer only;
-   require ProductName SquadDock and a common ProductVersion. Keep upstream
+   require ProductName Squadock and a common ProductVersion. Keep upstream
    binaries separate and their signatures intact. Record the approved
    configuration in the repo.
 6. Define GitHub environment `release-signing` on protected release refs.

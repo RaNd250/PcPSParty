@@ -1,10 +1,10 @@
-# SquadDock
+# Squadock
 
-An independent open-source Windows companion for PlayStation parties. SquadDock is not affiliated with or endorsed by Sony Interactive Entertainment.
+An independent open-source Windows companion for PlayStation parties. Squadock is not affiliated with or endorsed by Sony Interactive Entertainment.
 
 ## Windows beta
 
-**SquadDock.Windows.exe** is the single supported Windows application (C# / WinUI 3). The former Python/Tk prototype is retired and removed from the active source tree and build pipelines. Do not launch an old `SquadDock.exe` offline-prototype shortcut.
+**Squadock** is the single supported Windows client (C# / WinUI 3). The next build uses `Squadock.Windows.exe`, matching the project brand and folder spelling. Existing published Beta 3 retains its original two-d executable and setup names. The former Python/Tk prototype is retired and removed from the active source tree and build pipelines. Do not launch an old `SquadDock.exe` offline-prototype shortcut.
 
 **Current public download: 2027.1.9.0 Beta 3**, unsigned Windows x64 prerelease. Includes machine-wide Program Files installation and the **Launch SquadDock** checkbox on the final setup page.
 

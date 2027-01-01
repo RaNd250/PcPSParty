@@ -1,16 +1,16 @@
 # Code signing policy
 
-**Status: planned, not approved by SignPath.** No SquadDock binary or installer is currently signed. Public unsigned QA betas are kept distinct from signed releases. We intend to apply to the free open-source
+**Status: planned, not approved by SignPath.** No Squadock binary or installer is currently signed. Public unsigned QA betas are kept distinct from signed releases. We intend to apply to the free open-source
 program operated by [SignPath.io](https://about.signpath.io/) and
 [SignPath Foundation](https://signpath.org/). A certificate from that program
 would identify SignPath Foundation as publisher, not Sony or the Chiaki team.
 
 ## Release policy
 
-- Sign only original SquadDock release artifacts built from the reviewed
+- Sign only original Squadock release artifacts built from the reviewed
   public repository (RaNd250/squadock) by GitHub-hosted CI, with origin
   verification enabled. Never use another project's signing account/key.
-- The release executable and installer must identify SquadDock and the same
+- The release executable and installer must identify Squadock and the same
   release version. Respect the license and signing status of upstream files;
   do not sign third-party binaries as our own.
 - No signatures for forks, PR builds, arbitrary uploaded files or unreviewed
@@ -30,7 +30,7 @@ SignPath role configuration and MFA compliance must be confirmed at enrollment.
 
 ## Privacy and support
 
-See [Privacy](privacy.md). SquadDock is independent of PlayStation and Sony.
+See [Privacy](privacy.md). Squadock is independent of PlayStation and Sony.
 For project support use the [repository issues](https://github.com/RaNd250/squadock/issues)
 or hello@squadock.cc. Do not post passwords, access tokens or account logs.
 

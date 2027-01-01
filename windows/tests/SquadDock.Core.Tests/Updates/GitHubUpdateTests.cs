@@ -58,6 +58,15 @@ public class GitHubUpdateTests
     }
 
     [Fact]
+    public void OldTwoDAssetNamesAreNotEligibleForNewBrandUpdate()
+    {
+        var old = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(Release()).Replace("Squadock-", "SquadDock-", StringComparison.Ordinal));
+        var status = GitHubUpdate.ParseStatus(old, GitHubUpdate.ParseVersion(Running));
+        Assert.Equal(UpdateStatus.NewReleaseWithoutInstaller, status.Status);
+        Assert.Null(status.Candidate);
+    }
+
+    [Fact]
     public void DiscoveryStatusDistinguishesStableAvailabilityWithoutDeclaringTrust()
     {
         var current = GitHubUpdate.ParseVersion(Running);

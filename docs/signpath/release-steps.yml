@@ -8,7 +8,7 @@ steps:
     uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
     with:
       name: unsigned-squaddock-app
-      path: dist/SquadDock.Windows.exe
+      path: dist/Squadock.Windows.exe
       if-no-files-found: error
   - name: Submit for manual approval
     uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
@@ -27,6 +27,6 @@ steps:
       EXPECTED_SIGNER: ${{ vars.SIGNPATH_CERT_THUMBPRINT }}
       EXPECTED_VERSION: ${{ vars.SQUADDOCK_RELEASE_VERSION }}
     run: |
-      ./scripts/verify-windows-signature.ps1 -Path signed-app/SquadDock.Windows.exe -ExpectedThumbprint "$env:EXPECTED_SIGNER" -ExpectedVersion "$env:EXPECTED_VERSION"
+      ./scripts/verify-windows-signature.ps1 -Path signed-app/Squadock.Windows.exe -ExpectedThumbprint "$env:EXPECTED_SIGNER" -ExpectedVersion "$env:EXPECTED_VERSION"
 # Separate packaging/signing stage signs the owned installer after assembly;
 # artifact selectors and nested signing depend on the chosen installer format.
