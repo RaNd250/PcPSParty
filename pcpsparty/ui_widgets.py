@@ -63,7 +63,9 @@ class ScrollFrame(ttk.Frame):
         # Keep every action reachable even with large Windows system fonts.
         width = self.canvas.winfo_width()
         needed = self.body.winfo_reqwidth()
-        self.canvas.itemconfigure(self._win, width=max(width, needed))
+        # A zero width lets Tk track the body's natural size as fonts and
+        # child requests settle, even if the canvas itself never resizes.
+        self.canvas.itemconfigure(self._win, width=0 if needed >= width else width)
         if needed > width:
             self.horizontal.grid(row=1, column=0, sticky="ew")
         else:

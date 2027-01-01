@@ -37,11 +37,15 @@ class DesktopTests(unittest.TestCase):
         app = self.app
         app.party_last_status = {"signed_in": True, "party": {"members": [
             {"online_id": "Local", "you": True}, {"online_id": "Peer", "muted": True}]}}
+        # Windows can default to a maximum client width below 1100 on CI.
+        # Allow this test window to extend beyond the desktop.
+        self.root.maxsize(1600, 1200)
         for width, mode in ((630, "compact"), (820, "medium"), (1100, "wide"),
                             (819, "compact"), (1099, "medium")):
             self.root.geometry(f"{width}x420")
             app.tabs.select(0)
             self.root.update()
+            self.assertEqual(self.root.winfo_width(), width)
             self.assertEqual(app.layout.mode, mode)
             self.assertEqual(bool(app.side.winfo_ismapped()), width >= 820)
             parent = app.inline if width < 820 else app.side.body
