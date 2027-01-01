@@ -11,4 +11,8 @@ namespace SquadDock.Core.Models;
 /// <param name="OnlineId">PSN online ID (display name).</param>
 /// <param name="IsYou">True for the signed-in account's own entry.</param>
 /// <param name="IsMuted">True when this member's microphone is muted.</param>
-public sealed record PartyMemberInfo(string AccountId, string OnlineId, bool IsYou, bool IsMuted);
+public sealed record PartyMemberInfo(string AccountId, string OnlineId, bool IsYou, bool IsMuted)
+{
+    /// <summary>Single-property display text for a WinUI ListView's DisplayMemberPath.</summary>
+    public string Summary => $"{OnlineId}{(IsYou ? " (you)" : string.Empty)}{(IsMuted ? " — muted" : string.Empty)}";
+}

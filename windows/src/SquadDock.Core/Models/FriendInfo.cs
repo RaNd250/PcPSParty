@@ -10,4 +10,10 @@ namespace SquadDock.Core.Models;
 /// <param name="OnlineId">PSN online ID (display name).</param>
 /// <param name="Online">True when the friend is currently online.</param>
 /// <param name="Playing">Title currently being played, or empty.</param>
-public sealed record FriendInfo(string AccountId, string OnlineId, bool Online, string Playing);
+public sealed record FriendInfo(string AccountId, string OnlineId, bool Online, string Playing)
+{
+    /// <summary>Single-property display text for a WinUI ListView's DisplayMemberPath.</summary>
+    public string Summary =>
+        Online && !string.IsNullOrEmpty(Playing) ? $"{OnlineId} — playing {Playing}" :
+        Online ? $"{OnlineId} — online" : $"{OnlineId} — offline";
+}
