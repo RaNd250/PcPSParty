@@ -299,6 +299,7 @@ $paths = @(
     (Join-Path $env:LOCALAPPDATA "Programs\SquadDock\qa-legacy-$mark"),
     (Join-Path $env:LOCALAPPDATA "SquadDock\qa-config-$mark"),
     (Join-Path $env:LOCALAPPDATA "SquadDock\Diagnostics\qa-log-$mark"),
+    (Join-Path $env:LOCALAPPDATA "Squadock\Diagnostics\qa-log-$mark"),
     (Join-Path ([Environment]::GetFolderPath('MyDocuments')) "Sound recordings\qa-recording-$mark.wav")
 )
 try {

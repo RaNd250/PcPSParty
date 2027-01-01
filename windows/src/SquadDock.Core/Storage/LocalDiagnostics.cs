@@ -18,23 +18,24 @@ public sealed class LocalDiagnostics
 {
     public const long MaxActiveBytes = 10L * 1024 * 1024;
     public const int MaxArchives = 3;
-    private readonly string _directory;
+    private readonly string? _directory;
     private readonly long _limit;
     private readonly object _gate = new();
     private bool _enabled, _storageAvailable = true;
     private static readonly JsonSerializerOptions JsonOptions = new() { Converters = { new JsonStringEnumConverter() } };
 
-    public LocalDiagnostics(string directory) : this(directory, MaxActiveBytes) { }
-    internal LocalDiagnostics(string directory, long limit)
+    public LocalDiagnostics(string? directory) : this(directory, MaxActiveBytes) { }
+    internal LocalDiagnostics(string? directory, long limit)
     {
         if (limit < 256 || limit > MaxActiveBytes) throw new ArgumentOutOfRangeException(nameof(limit));
         _directory = directory;
+        _storageAvailable = directory is not null;
         _limit = limit;
     }
     public bool Enabled { get { lock (_gate) return _enabled; } }
     public bool StorageAvailable { get { lock (_gate) return _storageAvailable; } }
-    private string Active => Path.Combine(_directory, "diagnostics.jsonl");
-    private string LockPath => Path.Combine(_directory, "writer.lock");
+    private string Active => Path.Combine(_directory!, "diagnostics.jsonl");
+    private string LockPath => Path.Combine(_directory!, "writer.lock");
 
     public void SetEnabled(bool enabled)
     {
@@ -83,7 +84,7 @@ public sealed class LocalDiagnostics
     {
         lock (_gate)
         {
-            if (!_enabled || !Enum.IsDefined(operation) || !Enum.IsDefined(outcome) || !Enum.IsDefined(error) ||
+            if (_directory is null || !_enabled || !Enum.IsDefined(operation) || !Enum.IsDefined(outcome) || !Enum.IsDefined(error) ||
                 (action.HasValue && !Enum.IsDefined(action.Value)) || (actionResult.HasValue && !Enum.IsDefined(actionResult.Value)) ||
                 (bridgeCode.HasValue && !Enum.IsDefined(bridgeCode.Value))) return;
             try
@@ -94,7 +95,7 @@ public sealed class LocalDiagnostics
                 var entry = new Entry(DateTimeOffset.UtcNow, level, operation, outcome, error, action, actionResult, bridgeCode);
                 var bytes = JsonSerializer.SerializeToUtf8Bytes(entry, JsonOptions);
                 if (bytes.Length + 1 > _limit) { _storageAvailable = false; return; }
-                Directory.CreateDirectory(_directory);
+                Directory.CreateDirectory(_directory!);
                 // Across windows/processes, only one writer may own the directory lock.
                 using var fileLock = new FileStream(LockPath, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
                 CleanupTemps();
@@ -111,7 +112,7 @@ public sealed class LocalDiagnostics
         }
     }
 
-    private IEnumerable<FileInfo> Archives() => new DirectoryInfo(_directory).EnumerateFiles("diagnostics-*.zip")
+    private IEnumerable<FileInfo> Archives() => new DirectoryInfo(_directory!).EnumerateFiles("diagnostics-*.zip")
         .Where(f => Regex.IsMatch(f.Name, @"\Adiagnostics-[0-9]{21}-[0-9a-f]{32}\.zip\z"))
         .OrderBy(f => f.Name, StringComparer.Ordinal);
 
@@ -123,14 +124,14 @@ public sealed class LocalDiagnostics
 
     private void CleanupTemps()
     {
-        foreach (var temp in Directory.EnumerateFiles(_directory, "diagnostics-*.zip.tmp"))
+        foreach (var temp in Directory.EnumerateFiles(_directory!, "diagnostics-*.zip.tmp"))
             if (Regex.IsMatch(Path.GetFileName(temp), @"\Adiagnostics-[0-9]{21}-[0-9a-f]{32}\.zip\.tmp\z"))
                 File.Delete(temp);
     }
 
     private void Rotate()
     {
-        string final = Path.Combine(_directory, $"diagnostics-{DateTimeOffset.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}.zip");
+        string final = Path.Combine(_directory!, $"diagnostics-{DateTimeOffset.UtcNow:yyyyMMddHHmmssfffffff}-{Guid.NewGuid():N}.zip");
         string temp = final + ".tmp";
         // Complete and close compressed data first; retain original if ZIP creation failed.
         try
@@ -151,6 +152,7 @@ public sealed class LocalDiagnostics
     {
         lock (_gate)
         {
+            if (_directory is null) return false;
             try
             {
                 if (!Directory.Exists(_directory)) { _storageAvailable = true; return true; }

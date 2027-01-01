@@ -57,7 +57,7 @@ The native bridge can contact PSN. Offline tests need no account.
   does not automatically download or install any update.
 - **Debug diagnostics** is optional and off on each launch. Enabling it writes
   local timestamped operation results, coarse account/bridge/party state and
-  sanitized error categories under %LOCALAPPDATA%\SquadDock\Diagnostics.
+  sanitized error categories under %LOCALAPPDATA%\Squadock\Diagnostics.
   It does not record raw protocol payloads, tokens, cookies, headers, names/IDs,
   friend lists, messages, file paths or audio. The active log rotates before
   exceeding 10 MiB and retains at most three ZIP archives. Clear debug logs

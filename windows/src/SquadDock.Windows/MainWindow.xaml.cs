@@ -81,14 +81,22 @@ public sealed partial class MainWindow : Window
         _history = new LocalActionHistory(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".json"));
         _diagnostics = new LocalDiagnostics(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-diagnostics-" + Guid.NewGuid().ToString("N")));
 #else
-        _history = new LocalActionHistory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "action-history.json"));
-        _diagnostics = new LocalDiagnostics(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "Diagnostics"));
+        var localData = LocalDataPaths.Prepare(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        _history = new LocalActionHistory(localData.History);
+        _diagnostics = new LocalDiagnostics(localData.Diagnostics);
+        if (localData.ReviewLegacy)
+        {
+            LocalDataMigrationStatus.Text = localData.StorageDisabled
+                ? "Local storage is unavailable or unsafe. History is session-only, diagnostics and startup update preference are disabled. Existing data was preserved."
+                : "Some previous local data could not be moved safely. It remains in the previous SquadDock folder; nothing was overwritten.";
+            LocalDataMigrationStatus.Visibility = Visibility.Visible;
+        }
 #endif
         RefreshHistoryUi();
 #if SQUADDOCK_QA_FIXTURE
         _updatePreference = new UpdatePreference(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".update"));
 #else
-        _updatePreference = new UpdatePreference(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "startup-update-check"));
+        _updatePreference = new UpdatePreference(localData.UpdatePreference);
 #endif
         StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
