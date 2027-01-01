@@ -26,6 +26,24 @@ The native bridge can contact PSN. Offline tests need no account.
   on closing, minimizing/hiding, exit or device failure.
   If closing the native device fails, the app exits; driver-owned memory is
   retained only until process termination to avoid releasing it while in use.
+- In Windows 2027.1.7.0 QA, the Account screen may display the verified cached
+  profile name and avatar from the signed-in session. An avatar request uses the
+  existing HTTPS image-loading path; this profile display is not written to debug
+  logs.
+- **Updates** in Settings checks public stable release metadata for this project's
+  GitHub repository only when requested, or at startup if explicitly enabled
+  (off by default). The setting is stored locally. GitHub receives ordinary
+  HTTP connection metadata such as your IP address and app user-agent; no PSN
+  session, account identifier or credentials are sent. The current QA client
+  does not automatically download or install any update.
+- **Debug diagnostics** is optional and off on each launch. Enabling it writes
+  local timestamped operation results, coarse account/bridge/party state and
+  sanitized error categories under %LOCALAPPDATA%\SquadDock\Diagnostics.
+  It does not record raw protocol payloads, tokens, cookies, headers, names/IDs,
+  friend lists, messages, file paths or audio. The active log rotates before
+  exceeding 10 MiB and retains at most three ZIP archives. Clear debug logs
+  deletes these local records; there is no automatic upload. The separate
+  local action history has its own clear control.
 - The source installer copies project files locally and creates a Start menu
   shortcut. It can be removed with the documented uninstaller.
 
