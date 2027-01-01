@@ -288,13 +288,24 @@ that `PsnOAuthClient.BuildAuthorizeUrl()` produces a well-formed URL, and
 that `resources.pri` — the compiled XAML/PRI resource index an unpackaged
 (`WindowsPackageType=None`) publish always places next to the executable,
 with compiled page markup (`*.xbf`) embedded inside it rather than published
-as loose files — exists next to the executable and is non-empty (this
-deliberately does *not* use `Assembly.GetManifestResourceNames()`, which
-checks an unrelated managed-resource mechanism and would pass even with no
-WinUI resources published at all); it prints a one-line JSON summary and
-exits 0 or 1 accordingly. CI treats a non-zero exit as a build failure, and
-runs a second, negative self-test against a copy of the publish output with
-`resources.pri` deleted to confirm the check actually fails closed.
+as loose files — is present and matches the SHA-256 recorded in
+`resources.pri.sha256` (written by a `WriteResourcesPriHash` MSBuild target
+that runs `AfterTargets="Publish"` in `SquadDock.Windows.csproj`). A magic
+signature check and an ASCII/UTF-8 search for the `App.xbf`/`MainWindow.xbf`
+resource-map entry names run too, but only as preliminary diagnostics: a
+genuine published `resources.pri` truncated to its first 16 KiB (then
+zero-padded back to the original length) keeps a valid magic and both names
+while discarding ~98.8% of the real index, so only the SHA-256 match decides
+pass/fail (this deliberately does *not* use
+`Assembly.GetManifestResourceNames()`, which checks an unrelated
+managed-resource mechanism and would pass even with no WinUI resources
+published at all); it prints a one-line JSON summary and exits 0 or 1
+accordingly. CI treats a non-zero exit as a build failure, and runs five
+negative self-tests against copies of the publish output: `resources.pri`
+deleted, replaced with garbage, truncated to 64 bytes, truncated to a
+16 KiB prefix and zero-padded to the original length, and with
+`resources.pri.sha256` deleted — to confirm the check actually fails closed
+in each case.
 
 ## 8. Feature-parity checklist vs PR #22
 

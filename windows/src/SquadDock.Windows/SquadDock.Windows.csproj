@@ -52,4 +52,19 @@
     <ProjectReference Include="..\SquadDock.Core\SquadDock.Core.csproj" />
   </ItemGroup>
 
+  <!-- B5 fix: a byte-substring/size sniff of resources.pri cannot tell a
+       genuine index from one truncated to a prefix that happens to retain
+       the magic and the two resource names (see SelfTest.cs remarks on
+       CheckXamlResourcesPresent). Writing the published file's own SHA-256
+       next to it gives --self-test a deterministic, content-addressed check
+       that cannot be fooled by any prefix/padding trick: the hash only
+       matches the exact bytes that were actually published. -->
+  <Target Name="WriteResourcesPriHash" AfterTargets="Publish" Condition="Exists('$(PublishDir)resources.pri')">
+    <GetFileHash Files="$(PublishDir)resources.pri" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Items" ItemName="_ResourcesPriHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(PublishDir)resources.pri.sha256" Lines="@(_ResourcesPriHash->'%(FileHash)')"
+                       Overwrite="true" />
+  </Target>
+
 </Project>

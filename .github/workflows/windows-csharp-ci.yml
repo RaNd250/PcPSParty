@@ -152,8 +152,10 @@ jobs:
           # Keep the real published resources.pri's first 64 bytes (a valid
           # "mrm_priN" magic plus a little header) but drop everything after:
           # too small to hold a resource map or any compiled XAML resource
-          # name, so this exercises the minimum-size/content checks rather
-          # than the magic check the other negative tests already cover.
+          # name. The published resources.pri.sha256 manifest is left
+          # untouched (still the genuine file's hash), so this exercises the
+          # SHA-256 mismatch path rather than the magic check the other
+          # negative tests already cover.
           $original = [System.IO.File]::ReadAllBytes($priPath)
           $truncated = $original[0..63]
           [System.IO.File]::WriteAllBytes($priPath, $truncated)
@@ -176,6 +178,82 @@ jobs:
             }
           }
           Write-Host "Negative self-test (truncated resources.pri with valid magic) correctly failed with exit code 1, as expected."
+          exit 0
+
+      - name: "Negative self-test: confirm failure when resources.pri is a truncated index padded back to its original length"
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-truncated-index-pri'
+          Copy-Item -LiteralPath $src -Destination $neg -Recurse
+          $priPath = Join-Path $neg 'resources.pri'
+          # Regression fixture for a reviewer-confirmed false positive: the
+          # real published resources.pri's first 16 KiB still has a valid
+          # magic and both "App.xbf"/"MainWindow.xbf" resource-map entry
+          # names (they sit at byte offsets ~10,393/~10,520), but everything
+          # after 16 KiB -- ~98.8% of the real index and all of its resource
+          # data -- is gone. Zero-padding back out to the original length
+          # means even the file size matches. None of the cheap byte/size
+          # sniffs in SelfTest.cs can tell this apart from a genuine index;
+          # only a SHA-256 mismatch against the resources.pri.sha256
+          # manifest (left untouched, so it still names the genuine hash)
+          # can. if this step ever turns green, the self-test's pass/fail
+          # decision has regressed to relying on those sniffs again.
+          $original = [System.IO.File]::ReadAllBytes($priPath)
+          $prefixLength = 16384
+          if ($original.Length -le $prefixLength) {
+            throw "Published resources.pri is only $($original.Length) bytes, expected more than $prefixLength"
+          }
+          $truncated = New-Object byte[] $original.Length
+          [System.Array]::Copy($original, 0, $truncated, 0, $prefixLength)
+          [System.IO.File]::WriteAllBytes($priPath, $truncated)
+          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-truncated-index.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 1) {
+            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is a truncated, zero-padded index, but it exited $($proc.ExitCode). Output: $summary"
+          }
+          $json = $summary | ConvertFrom-Json
+          if ($json.checks.xamlResourcesPresent.passed -ne $false) {
+            throw "Expected the xamlResourcesPresent check to be the one that failed when resources.pri is a truncated, zero-padded index. Output: $summary"
+          }
+          foreach ($name in @('coreAssemblyLoaded', 'squadBridgeExports', 'psnAuthorizeUrl')) {
+            if ($json.checks.$name.passed -ne $true) {
+              throw "Expected the $name check to still pass when only resources.pri is a truncated, zero-padded index. Output: $summary"
+            }
+          }
+          Write-Host "Negative self-test (truncated index padded to original length) correctly failed with exit code 1, as expected."
+          exit 0
+
+      - name: "Negative self-test: confirm failure when the resources.pri.sha256 manifest is missing"
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-missing-manifest'
+          Copy-Item -LiteralPath $src -Destination $neg -Recurse
+          Remove-Item -LiteralPath (Join-Path $neg 'resources.pri.sha256') -Force
+          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-missing-manifest.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 1) {
+            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri.sha256 is missing, but it exited $($proc.ExitCode). Output: $summary"
+          }
+          $json = $summary | ConvertFrom-Json
+          if ($json.checks.xamlResourcesPresent.passed -ne $false) {
+            throw "Expected the xamlResourcesPresent check to be the one that failed when resources.pri.sha256 is missing. Output: $summary"
+          }
+          foreach ($name in @('coreAssemblyLoaded', 'squadBridgeExports', 'psnAuthorizeUrl')) {
+            if ($json.checks.$name.passed -ne $true) {
+              throw "Expected the $name check to still pass when only resources.pri.sha256 is missing. Output: $summary"
+            }
+          }
+          Write-Host "Negative self-test (missing resources.pri.sha256 manifest) correctly failed with exit code 1, as expected."
           exit 0
 
       - name: Upload unsigned QA build

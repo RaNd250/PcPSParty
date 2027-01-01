@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using SquadDock.Core.Psn;
 
@@ -126,20 +127,19 @@ internal static class SelfTest
     /// this searches for the raw name bytes directly rather than parsing them
     /// out of a resource map schema, which makes it resilient to schema
     /// differences that would break a structural parse.
+    ///
+    /// These names, the magic check and a minimum-size floor are
+    /// <em>preliminary diagnostics only</em> (see
+    /// <see cref="CheckXamlResourcesPresent"/>): a third review round found a
+    /// genuine, independently supplied 1,337,048-byte <c>resources.pri</c>
+    /// whose first 16 KiB — padded with zero bytes back out to the original
+    /// length, or left at 16 KiB — retains a valid magic and both of these
+    /// name strings (they live at byte offsets ~10,393 and ~10,520) while
+    /// discarding ~98.8% of the real index. Neither a byte-substring match
+    /// nor any file-size floor can distinguish that fixture from a genuine
+    /// index, so none of them gate the pass/fail result any more.
     /// </summary>
     private static readonly string[] RequiredXamlResourceNames = { "App.xbf", "MainWindow.xbf" };
-
-    /// <summary>
-    /// Conservative minimum size for a genuine published <c>resources.pri</c>.
-    /// The pinned SDK's actual published index is 1,337,048 bytes; this floor
-    /// is set far below that (by two orders of magnitude) so it tolerates
-    /// legitimate size variation across SDK/config changes without ever
-    /// being satisfiable by a truncated or hand-crafted file that merely
-    /// keeps a valid 8-byte magic. A file this small cannot contain both a
-    /// resource map and the two required resource name strings below by
-    /// chance.
-    /// </summary>
-    private const long MinimumPlausiblePriSizeBytes = 8192;
 
     /// <summary>
     /// Checks the actual published WinUI 3 resource output, not managed
@@ -149,59 +149,72 @@ internal static class SelfTest
     /// publish, the compiled XAML/PRI index always lands as
     /// <c>resources.pri</c> next to the executable; compiled page markup
     /// (<c>*.xbf</c>) is embedded inside it rather than published as loose
-    /// files. Passing requires all of: resources.pri exists, starts with a
-    /// known PRI magic signature, is at least <see cref="MinimumPlausiblePriSizeBytes"/>
-    /// bytes, and contains the resource names in
-    /// <see cref="RequiredXamlResourceNames"/>. Together these reject an
-    /// index that is missing, deleted, replaced with garbage, or truncated
-    /// after a valid magic (all of which CI verifies with dedicated negative
-    /// tests) — not just a bare 8-byte signature match.
+    /// files.
+    ///
+    /// The pass/fail decision rests on a SHA-256 content check, not on the
+    /// magic/size/name sniffs above: <c>SquadDock.Windows.csproj</c>'s
+    /// <c>WriteResourcesPriHash</c> target runs <c>AfterTargets="Publish"</c>
+    /// and writes <c>resources.pri.sha256</c> (the lowercase hex SHA-256 of
+    /// the just-published <c>resources.pri</c>) next to it. This check
+    /// recomputes that hash from the file on disk and requires it to match
+    /// the manifest exactly. Any truncation, zero-padding, corruption or
+    /// replacement changes the hash, so this passes if and only if
+    /// <c>resources.pri</c> is byte-for-byte what was actually published —
+    /// unlike a structural or substring sniff, there is no partial input that
+    /// can satisfy it. A missing <c>resources.pri</c> or a missing/mismatched
+    /// manifest both fail closed.
+    ///
+    /// An MRT Core structural load (<c>Microsoft.Windows.ApplicationModel.
+    /// Resources.ResourceManager</c>) was considered first and rejected for
+    /// this milestone: this repository cannot build or run the WinUI project
+    /// outside the Windows CI runner, so its exact behavior (in particular,
+    /// whether the public API surface exposes enough of an embedded-data
+    /// candidate's payload, as opposed to just its index entry, to notice
+    /// corruption confined to the data section) could not be verified here.
+    /// A hash check needs no such runtime assumption and is exactly as strong
+    /// against every input in the table above.
     /// </summary>
     private static (string, bool, string) CheckXamlResourcesPresent()
     {
         try
         {
             string priPath = Path.Combine(AppContext.BaseDirectory, "resources.pri");
+            string manifestPath = priPath + ".sha256";
+
             if (!File.Exists(priPath))
             {
                 return ("xamlResourcesPresent", false, $"resources.pri not found at {priPath}");
             }
 
             byte[] bytes = File.ReadAllBytes(priPath);
+
             int magicLength = KnownPriMagicSignatures[0].Length;
-            if (bytes.Length < magicLength)
+            bool knownMagic = bytes.Length >= magicLength &&
+                KnownPriMagicSignatures.Any(signature => bytes.AsSpan(0, magicLength).SequenceEqual(signature));
+            string[] missingNames = RequiredXamlResourceNames.Where(name => !ContainsByteString(bytes, name)).ToArray();
+            string diagnostics = $"magic={(knownMagic ? "recognized" : "unrecognized")}, size={bytes.Length} bytes, " +
+                $"names={(missingNames.Length == 0 ? "all present" : "missing " + string.Join(", ", missingNames))}";
+
+            if (!File.Exists(manifestPath))
             {
                 return ("xamlResourcesPresent", false,
-                    $"resources.pri is too small ({bytes.Length} bytes) to contain a PRI header at {priPath}");
+                    $"resources.pri.sha256 manifest not found at {manifestPath}; cannot verify resources.pri " +
+                    $"integrity ({diagnostics})");
             }
 
-            bool knownMagic = KnownPriMagicSignatures.Any(signature =>
-                bytes.AsSpan(0, magicLength).SequenceEqual(signature));
-            if (!knownMagic)
-            {
-                return ("xamlResourcesPresent", false,
-                    $"resources.pri at {priPath} does not start with a known PRI header");
-            }
+            string manifestHash = File.ReadAllText(manifestPath).Trim().ToLowerInvariant();
+            string actualHash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-            if (bytes.Length < MinimumPlausiblePriSizeBytes)
+            if (!string.Equals(manifestHash, actualHash, StringComparison.Ordinal))
             {
                 return ("xamlResourcesPresent", false,
-                    $"resources.pri at {priPath} is only {bytes.Length} bytes, too small to be a real compiled " +
-                    $"resource index (expected at least {MinimumPlausiblePriSizeBytes} bytes)");
-            }
-
-            string[] missing = RequiredXamlResourceNames
-                .Where(name => !ContainsByteString(bytes, name))
-                .ToArray();
-            if (missing.Length > 0)
-            {
-                return ("xamlResourcesPresent", false,
-                    $"resources.pri at {priPath} does not contain the expected compiled XAML resource name(s): " +
-                    string.Join(", ", missing));
+                    $"resources.pri at {priPath} does not match its published SHA-256 manifest (expected " +
+                    $"{manifestHash}, computed {actualHash}; {diagnostics})");
             }
 
             return ("xamlResourcesPresent", true,
-                $"resources.pri present ({bytes.Length} bytes) with a valid PRI header and all expected XAML resource names");
+                $"resources.pri present ({bytes.Length} bytes) and matches its published SHA-256 manifest " +
+                $"({diagnostics})");
         }
         catch (Exception ex)
         {
