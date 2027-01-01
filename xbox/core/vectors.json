@@ -1,0 +1,143 @@
+{
+  "note": "Shared conformance vectors. Default counts come from xbox/fixtures/fixtures.json (4 party members, 5 friends). Checked by xbox/core/test_state.py (Python reference) and xbox/tests/SquadDock.Core.Conformance (C# port, Windows only).",
+  "vectors": [
+    {
+      "name": "initial state",
+      "actions": [],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "focus down clamps at last item",
+      "actions": [
+        { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 },
+        { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 }
+      ],
+      "expect": { "screen": "party", "focusIndex": 3, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "focus up clamps at first item",
+      "actions": [ { "type": "moveFocus", "delta": -1 } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "cycle forward through all screens wraps to party",
+      "actions": [
+        { "type": "cycleScreen", "delta": 1 }, { "type": "cycleScreen", "delta": 1 },
+        { "type": "cycleScreen", "delta": 1 }, { "type": "cycleScreen", "delta": 1 }
+      ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "cycle backward from party wraps to settings",
+      "actions": [ { "type": "cycleScreen", "delta": -1 } ],
+      "expect": { "screen": "settings", "focusIndex": 0, "itemCount": 3, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "focus is remembered per screen",
+      "actions": [
+        { "type": "moveFocus", "delta": 1 },
+        { "type": "navigate", "screen": "friends" },
+        { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 },
+        { "type": "navigate", "screen": "party" }
+      ],
+      "expect": { "screen": "party", "focusIndex": 1, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "friends focus survives a round trip",
+      "actions": [
+        { "type": "navigate", "screen": "friends" },
+        { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 },
+        { "type": "navigate", "screen": "voice" },
+        { "type": "navigate", "screen": "friends" }
+      ],
+      "expect": { "screen": "friends", "focusIndex": 2, "itemCount": 5, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "party activation is unavailable",
+      "actions": [ { "type": "activate" } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": "LIVE_PARTY_UNAVAILABLE", "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "moving focus clears the notice",
+      "actions": [ { "type": "activate" }, { "type": "moveFocus", "delta": 1 } ],
+      "expect": { "screen": "party", "focusIndex": 1, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "dismiss clears the notice",
+      "actions": [ { "type": "activate" }, { "type": "dismiss" } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "navigating clears the notice",
+      "actions": [ { "type": "activate" }, { "type": "navigate", "screen": "friends" } ],
+      "expect": { "screen": "friends", "focusIndex": 0, "itemCount": 5, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "friends activation is unavailable",
+      "actions": [ { "type": "navigate", "screen": "friends" }, { "type": "activate" } ],
+      "expect": { "screen": "friends", "focusIndex": 0, "itemCount": 5, "notice": "LIVE_FRIENDS_UNAVAILABLE", "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "voice join is not implemented",
+      "actions": [ { "type": "navigate", "screen": "voice" }, { "type": "activate" } ],
+      "expect": { "screen": "voice", "focusIndex": 0, "itemCount": 2, "notice": "VOICE_CAPTURE_NOT_IMPLEMENTED", "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "voice mute is not implemented",
+      "actions": [ { "type": "navigate", "screen": "voice" }, { "type": "moveFocus", "delta": 1 }, { "type": "activate" } ],
+      "expect": { "screen": "voice", "focusIndex": 1, "itemCount": 2, "notice": "VOICE_CAPTURE_NOT_IMPLEMENTED", "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "text size cycles once to 125",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 0, "itemCount": 3, "notice": null, "textScale": 125, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "text size cycles to 150",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "activate" }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 0, "itemCount": 3, "notice": null, "textScale": 150, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "text size wraps back to 100",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "activate" }, { "type": "activate" }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 0, "itemCount": 3, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "high contrast toggles on",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "moveFocus", "delta": 1 }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 1, "itemCount": 3, "notice": null, "textScale": 100, "highContrast": true, "reduceMotion": false }
+    },
+    {
+      "name": "high contrast toggles back off",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "moveFocus", "delta": 1 }, { "type": "activate" }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 1, "itemCount": 3, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "reduce motion toggles on",
+      "actions": [ { "type": "navigate", "screen": "settings" }, { "type": "moveFocus", "delta": 1 }, { "type": "moveFocus", "delta": 1 }, { "type": "activate" } ],
+      "expect": { "screen": "settings", "focusIndex": 2, "itemCount": 3, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": true }
+    },
+    {
+      "name": "unknown screen name is ignored",
+      "actions": [ { "type": "navigate", "screen": "chat" } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "unknown action and zero delta are ignored",
+      "actions": [ { "type": "teleport" }, { "type": "moveFocus", "delta": 0 }, { "type": "cycleScreen", "delta": 0 } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 4, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "empty lists: activate is a no-op",
+      "counts": { "party": 0, "friends": 0 },
+      "actions": [ { "type": "activate" } ],
+      "expect": { "screen": "party", "focusIndex": 0, "itemCount": 0, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    },
+    {
+      "name": "empty lists: focus stays at zero",
+      "counts": { "party": 0, "friends": 0 },
+      "actions": [ { "type": "moveFocus", "delta": 1 }, { "type": "navigate", "screen": "friends" }, { "type": "moveFocus", "delta": 1 } ],
+      "expect": { "screen": "friends", "focusIndex": 0, "itemCount": 0, "notice": null, "textScale": 100, "highContrast": false, "reduceMotion": false }
+    }
+  ]
+}

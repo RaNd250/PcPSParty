@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  NON-PRODUCTION PLACEHOLDER IDENTITY. Not a reserved Store name, not a real publisher.
+  Capabilities are intentionally ABSENT: no internetClient, no microphone, no webcam.
+  The package therefore cannot use the network or capture audio, and
+  xbox/core/test_guards.py fails if any <Capabilities> entry is added.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  IgnorableNamespaces="uap">
+
+  <Identity
+    Name="SquadDock.Xbox.Prototype.NonProduction"
+    Publisher="CN=SquadDock-Prototype-Placeholder"
+    Version="0.1.0.0"
+    ProcessorArchitecture="x64" />
+
+  <Properties>
+    <DisplayName>SquadDock (offline prototype)</DisplayName>
+    <PublisherDisplayName>SquadDock prototype (placeholder)</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <!-- 14393 is the documented floor for non-game Xbox UWP packages. The prototype raises it
+         to 15063 because UIElement.PreviewKeyDown is believed to need it (confirm on the API page).
+         Windows.Universal is used so the same package can also be smoke-run on a Windows PC.
+         Whether to switch to Windows.Xbox is a later, unverified packaging decision. -->
+    <TargetDeviceFamily Name="Windows.Universal" MinVersion="10.0.15063.0" MaxVersionTested="10.0.19041.0" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="x-generate" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="$targetnametoken$.exe" EntryPoint="SquadDock.Xbox.App">
+      <uap:VisualElements
+        DisplayName="SquadDock (prototype)"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"
+        Description="Offline, controller-first SquadDock interface prototype with sample data only."
+        BackgroundColor="#101418">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#101418" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+</Package>

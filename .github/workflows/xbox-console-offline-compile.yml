@@ -1,0 +1,25 @@
+name: Xbox console offline compile QA
+on:
+  push:
+    branches:
+      - qa/xbox-console-offline-compile-20270101
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run offline conformance and unsigned x64 build
+        shell: powershell
+        run: .\xbox\tools\Smoke-Package.ps1
+      - name: Verify unsigned package build output
+        shell: powershell
+        run: |
+          $packages = @(Get-ChildItem xbox -Recurse -File | Where-Object { $_.Extension -in '.appx', '.msix' -and $_.FullName -notmatch 'Dependencies' })
+          if ($packages.Count -eq 0) { throw 'No generated x64 application package.' }
+          $packages | Select-Object Name,Length
+          $packages | Get-FileHash -Algorithm SHA256

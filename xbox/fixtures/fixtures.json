@@ -1,0 +1,16 @@
+{
+  "note": "FICTIONAL sample data for the offline SquadDock Xbox prototype. None of these people exist and none of this comes from any live service.",
+  "party": [
+    { "name": "Sample Player One", "role": "Sample host", "voice": "Sample voice state: talking" },
+    { "name": "Sample Player Two", "role": "Sample member", "voice": "Sample voice state: muted" },
+    { "name": "Sample Player Three", "role": "Sample member", "voice": "Sample voice state: listening" },
+    { "name": "Sample Player Four", "role": "Sample member", "voice": "Sample voice state: away" }
+  ],
+  "friends": [
+    { "name": "Sample Friend Alpha", "presence": "Sample presence: online" },
+    { "name": "Sample Friend Bravo", "presence": "Sample presence: in a party" },
+    { "name": "Sample Friend Charlie", "presence": "Sample presence: away" },
+    { "name": "Sample Friend Delta", "presence": "Sample presence: offline" },
+    { "name": "Sample Friend Echo", "presence": "Sample presence: online" }
+  ]
+}
