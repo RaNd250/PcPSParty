@@ -10,12 +10,12 @@ An independent open-source Windows companion for PlayStation parties. SquadDock 
 
 | Download | How to use |
 | --- | --- |
-| [**Beta 2 Windows installer (.exe)**](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.8.0-beta.2/SquadDock-2027.1.8.0-Windows-x64-UNSIGNED-BETA-Setup.exe) | Run setup normally; accept UAC to install into native x64 Program Files. Leave Launch SquadDock checked to open the app on Finish, or clear it to finish without launch. |
-| [**Beta 2 portable ZIP**](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.8.0-beta.2/SquadDock-2027.1.8.0-Windows-x64-UNSIGNED-BETA.zip) | Extract the complete ZIP and launch `SquadDock.Windows.exe`. |
+| [**Beta 2 Windows installer (.exe)**](https://github.com/RaNd250/squadock/releases/download/v2027.1.8.0-beta.2/SquadDock-2027.1.8.0-Windows-x64-UNSIGNED-BETA-Setup.exe) | Run setup normally; accept UAC to install into native x64 Program Files. Leave Launch SquadDock checked to open the app on Finish, or clear it to finish without launch. |
+| [**Beta 2 portable ZIP**](https://github.com/RaNd250/squadock/releases/download/v2027.1.8.0-beta.2/SquadDock-2027.1.8.0-Windows-x64-UNSIGNED-BETA.zip) | Extract the complete ZIP and launch `SquadDock.Windows.exe`. |
 
-[Release notes](https://github.com/RaNd250/SquadDock/releases/tag/v2027.1.8.0-beta.2) · [SHA-256 checksums](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.8.0-beta.2/SHA256SUMS.txt) · [Exact Beta 2 source](https://github.com/RaNd250/SquadDock/tree/9e97e63262497fcb0c9b63c76b8beb78145c6a4f) · [Beta 2 CI](https://github.com/RaNd250/SquadDock/actions/runs/53203280158)
+[Release notes](https://github.com/RaNd250/squadock/releases/tag/v2027.1.8.0-beta.2) · [SHA-256 checksums](https://github.com/RaNd250/squadock/releases/download/v2027.1.8.0-beta.2/SHA256SUMS.txt) · [Exact Beta 2 source](https://github.com/RaNd250/squadock/tree/9e97e63262497fcb0c9b63c76b8beb78145c6a4f) · [Beta 2 CI](https://github.com/RaNd250/squadock/actions/runs/53203280158)
 
-A checksum verifies file integrity, not publisher identity. The Beta 2 machine-wide installer requests administrator elevation only for setup; it targets native x64 Program Files. Open **SquadDock (Windows)** from the Start Menu normally. A selected post-install launch proceeds only with a verified unelevated token; silent setup never launches. Existing per-user data and unrelated old shortcuts remain untouched.
+A checksum verifies file integrity, not publisher identity. The repository has been renamed; this public beta still checks the former GitHub endpoint and may report an update-check error. Download manually using the links above. The next 2027.1.9.0 QA build updates the endpoint directly. The Beta 2 machine-wide installer requests administrator elevation only for setup; it targets native x64 Program Files. Open **SquadDock (Windows)** from the Start Menu normally. A selected post-install launch proceeds only with a verified unelevated token; silent setup never launches. Existing per-user data and unrelated old shortcuts remain untouched.
 
 Project site: [squadock.cc](https://squadock.cc/). See [Windows installer instructions](docs/windows-installer.md), [changelog](CHANGELOG.md), [privacy](docs/privacy.md) and [roadmap](docs/roadmap.md).
 
@@ -37,4 +37,4 @@ The project is AGPL-3.0-or-later; see [LICENSE](LICENSE). Previous MIT-licensed 
 
 The unsigned beta is not a trusted signed updater package or a production signing release. See [code-signing policy](docs/code-signing-policy.md) and [updater](docs/windows-updater.md). Signing, installer trust and release authorization are separate fail-closed gates. Never commit or share credentials, account/session material, proprietary PlayStation files, intercepted traffic or private logs.
 
-Use [GitHub issues](https://github.com/RaNd250/SquadDock/issues) for sanitized reports; do not include private account data or tokens.
+Use [GitHub issues](https://github.com/RaNd250/squadock/issues) for sanitized reports; do not include private account data or tokens.

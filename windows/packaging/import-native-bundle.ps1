@@ -6,15 +6,17 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $pin = Get-Content -LiteralPath $PinFile -Raw | ConvertFrom-Json
-if ($pin.repository -cne 'RaNd250/SquadDock' -or $env:GITHUB_REPOSITORY -cne $pin.repository) { throw 'Unexpected repository.' }
+if ($pin.repository -cne 'RaNd250/squadock' -or $pin.repositoryId -ne 1517378011 -or $env:GITHUB_REPOSITORY -cne $pin.repository -or $env:GITHUB_REPOSITORY_ID -cne ([string]$pin.repositoryId)) { throw 'Unexpected repository.' }
+$repo = gh api "repos/$($pin.repository)" | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $repo.id -ne $pin.repositoryId -or $repo.full_name -cne $pin.repository) { throw 'Renamed repository identity differs from reviewed pin.' }
 foreach ($hash in @($pin.sourceTree, $pin.workflowHead)) { if ($hash -cnotmatch '^[0-9a-f]{40}$') { throw 'Invalid source pin.' } }
 if ($pin.archiveSha256 -cnotmatch '^[0-9a-f]{64}$' -or ([string]$pin.artifactId) -notmatch '^[1-9][0-9]*$' -or ([string]$pin.runId) -notmatch '^[1-9][0-9]*$') { throw 'Invalid artifact pin.' }
 $tree = git rev-parse HEAD:native/chiaki-party
 if ($LASTEXITCODE -ne 0 -or $tree -cne $pin.sourceTree) { throw 'Native source tree differs from reviewed bundle.' }
 $run = gh api "repos/$($pin.repository)/actions/runs/$($pin.runId)" | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $run.id -ne $pin.runId -or $run.head_sha -cne $pin.workflowHead -or $run.conclusion -cne 'success') { throw 'Reviewed native workflow did not succeed on pinned head.' }
+if ($LASTEXITCODE -ne 0 -or $run.id -ne $pin.runId -or $run.repository.id -ne $pin.repositoryId -or $run.head_repository.id -ne $pin.repositoryId -or $run.head_sha -cne $pin.workflowHead -or $run.conclusion -cne 'success') { throw 'Reviewed native workflow did not succeed on pinned head.' }
 $artifact = gh api "repos/$($pin.repository)/actions/artifacts/$($pin.artifactId)" | ConvertFrom-Json
-if ($LASTEXITCODE -ne 0 -or $artifact.id -ne $pin.artifactId -or $artifact.expired -or $artifact.workflow_run.id -ne $pin.runId -or $artifact.workflow_run.head_sha -cne $pin.workflowHead -or $artifact.name -cne $pin.artifactName -or $artifact.digest -cne "sha256:$($pin.archiveSha256)") { throw 'Native artifact metadata differs from reviewed pin, or artifact expired.' }
+if ($LASTEXITCODE -ne 0 -or $artifact.id -ne $pin.artifactId -or $artifact.expired -or $artifact.workflow_run.id -ne $pin.runId -or $artifact.workflow_run.repository_id -ne $pin.repositoryId -or $artifact.workflow_run.head_repository_id -ne $pin.repositoryId -or $artifact.workflow_run.head_sha -cne $pin.workflowHead -or $artifact.name -cne $pin.artifactName -or $artifact.digest -cne "sha256:$($pin.archiveSha256)") { throw 'Native artifact metadata differs from reviewed pin, or artifact expired.' }
 $zip = Join-Path $env:RUNNER_TEMP 'native-bridge-reviewed.zip'
 # curl preserves binary bytes; redirects do not forward auth to another origin.
 & curl.exe --fail --silent --show-error --location --max-time 120 --max-filesize 536870912 --header "Authorization: Bearer $env:GH_TOKEN" --output $zip "https://api.github.com/repos/$($pin.repository)/actions/artifacts/$($pin.artifactId)/zip"

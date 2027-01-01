@@ -1,5 +1,9 @@
 # SquadDock changelog
 
+## 2027.1.9.0 — Windows QA (draft, unsigned)
+
+- Update GitHub release checks, support links and verified native-bundle retrieval to the canonical repository at RaNd250/squadock. The app branding remains SquadDock; prior release assets and tags are unchanged. Existing 1.8 and earlier builds may report an update check error because the old GitHub endpoint redirects; use the official repository Releases page for a manual download. The updater continues to reject redirects on its metadata endpoint and requires exact canonical asset and manifest identity. Automatic installation remains disabled until signing trust is configured.
+
 ## 2027.1.8.0 — Windows QA (draft, unsigned)
 
 - Retire the obsolete Python/Tk offline prototype and old package entrypoints from the active source tree and build workflows. C#/WinUI is the only supported Windows client; preserve historical attribution, repository history and all active native/C# tests/licenses.
