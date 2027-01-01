@@ -3,11 +3,13 @@ param(
     [Parameter(Mandatory=$true)][string]$Installer,
     [Parameter(Mandatory=$true)][string]$PublishDirectory,
     [Parameter(Mandatory=$true)][string]$Version,
+    [Parameter(Mandatory=$true)][string]$PreviousInstaller,
     [string]$ScreenshotDirectory
 )
 $ErrorActionPreference = 'Stop'
-$root = Join-Path $env:ProgramFiles 'SquadDock'
-if (Test-Path -LiteralPath $root) { throw 'Test requires a disposable runner without an existing install.' }
+$root = Join-Path $env:ProgramFiles 'Squadock'
+$oldRoot = Join-Path $env:ProgramFiles 'SquadDock'
+if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $oldRoot)) { throw 'Test requires a disposable runner without an existing install.' }
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'SquadDock\SquadDock (Windows).lnk'
 $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
@@ -355,6 +357,50 @@ try {
     if (Test-Path $uninstallKey) { throw 'Uninstall left registration.' }
     Wait-MaintenanceReleased
     Write-Host 'PASS: silent machine-wide install, exact closure/startup, blocked maintenance, uninstall, markers released.'
+    # Regression: install the exact prior published 1.9 Beta3, not a mock.
+    $previousExe=Join-Path $oldRoot 'SquadDock.Windows.exe'
+    Invoke-Checked $PreviousInstaller $opts
+    Wait-MaintenanceReleased
+    if (!(Test-Path -LiteralPath $previousExe -PathType Leaf) -or !(Test-Path $uninstallKey)) { throw 'Previous published installer did not create its expected old path/registration.' }
+    $oldReg=Get-ItemProperty -LiteralPath $uninstallKey
+    if ($oldReg.InstallLocation.TrimEnd('\') -ine $oldRoot) { throw 'Previous registry install path incorrect.' }
+    $unrelated=Join-Path $oldRoot "qa-unrelated-$mark.txt"
+    Set-Content -LiteralPath $unrelated -Value $mark
+    # Invalid old uninstall arguments and location must refuse before any mutation.
+    try {
+        Set-ItemProperty -LiteralPath $uninstallKey -Name UninstallString -Value ($oldReg.UninstallString+' /UNEXPECTED')
+        Invoke-Checked $Installer $opts $false
+        Wait-MaintenanceReleased
+        if (!(Test-Path $previousExe) -or (Test-Path $root) -or (Get-Content $unrelated -Raw).Trim() -ne $mark) { throw 'Invalid old uninstaller command changed actual files.' }
+    } finally { Set-ItemProperty -LiteralPath $uninstallKey -Name UninstallString -Value $oldReg.UninstallString }
+    try {
+        Set-ItemProperty -LiteralPath $uninstallKey -Name InstallLocation -Value (Join-Path $env:ProgramFiles 'qa-unexpected')
+        Invoke-Checked $Installer $opts $false
+        Wait-MaintenanceReleased
+        if (!(Test-Path $previousExe) -or (Test-Path $root) -or (Get-Content $unrelated -Raw).Trim() -ne $mark) { throw 'Invalid old install location changed actual files.' }
+    } finally { Set-ItemProperty -LiteralPath $uninstallKey -Name InstallLocation -Value $oldReg.InstallLocation }
+    $running=[System.Threading.Mutex]::new($false,'Local\SquadDock.Windows.Running')
+    try { Invoke-Checked $Installer $opts $false } finally { $running.Dispose() }
+    Wait-MaintenanceReleased
+    if (!(Test-Path $previousExe) -or (Test-Path $root)) { throw 'Migration bypassed running-client guard.' }
+    Invoke-Checked $Installer $opts
+    Wait-MaintenanceReleased
+    if ((Test-Path $previousExe) -or !(Test-Path $exe) -or (Get-Content $unrelated -Raw).Trim() -ne $mark) { throw 'Actual prior-version migration produced incorrect old/new folder contents.' }
+    $newReg=Get-ItemProperty -LiteralPath $uninstallKey
+    if ($newReg.InstallLocation.TrimEnd('\') -ine $root) { throw 'Migrated registry location incorrect.' }
+    $newLink=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    if ($newLink.TargetPath -ine $exe -or $newLink.WorkingDirectory -ine $root) { throw 'Migrated common shortcut points to old executable.' }
+    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent migration unexpectedly launched app.' }
+    Invoke-Checked $exe @('--self-test'); Invoke-Checked $exe @('--self-test-native')
+    $migratedUninstaller=@(Get-ChildItem -LiteralPath $root -File -Filter 'unins*.exe')
+    if($migratedUninstaller.Count -ne 1){throw 'Expected one migrated uninstaller.'}
+    Invoke-Checked $migratedUninstaller[0].FullName $opts
+    $null=Wait-Ui { if (!(Test-Path $exe)) { return $true } } 'migrated uninstall completed' 30
+    Wait-MaintenanceReleased
+    if ((Test-Path $uninstallKey) -or (Test-Path $shortcut) -or (Get-Content $unrelated -Raw).Trim() -ne $mark) { throw 'Migrated uninstall left registration or modified unrelated old folder data.' }
+    Remove-Item -LiteralPath $unrelated
+    if ((Test-Path $oldRoot) -and @(Get-ChildItem -LiteralPath $oldRoot -Force).Count -eq 0) { Remove-Item -LiteralPath $oldRoot }
+    Write-Host 'PASS: actual 1.9 Beta3 old-path upgrade, wrong registry path/command and running guard refusal, one-d path and shortcut, exact app self-tests, preserved unrelated old folder marker and user data.'
     Test-InteractiveFinish $true
     Test-InteractiveFinish $false
     if (Test-Path -LiteralPath $shortcut) { throw 'Interactive uninstall left shortcut.' }

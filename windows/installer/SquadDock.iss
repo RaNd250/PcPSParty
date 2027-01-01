@@ -17,7 +17,7 @@ AppVersion={#AppVersion}
 AppPublisher=SquadDock contributors
 AppPublisherURL=https://squadock.cc/
 AppSupportURL=https://github.com/RaNd250/squadock/issues
-DefaultDirName={autopf}\SquadDock
+DefaultDirName={autopf}\Squadock
 DefaultGroupName=SquadDock
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -65,6 +65,9 @@ const
     are required even when their prefixes differ. }
   GlobalMaintenanceMutex = 'Global\SquadDock.Windows.MachineMaintenance';
   ErrorAlreadyExists = 183;
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1';
+  AttributeReparsePoint = $400;
+  InvalidAttributes = $FFFFFFFF;
 
 { Inno 6.7.4 emits Setup.e32 (32-bit), including x64 install mode. }
 var
@@ -75,6 +78,8 @@ function CreateMaintenanceHandle(MutexAttributes: LongWord; InitialOwner: Intege
   external 'CreateMutexW@kernel32.dll stdcall';
 function CloseMaintenanceHandle(Handle: LongWord): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
+function WinFileAttributes(Name: String): LongWord;
+  external 'GetFileAttributesW@kernel32.dll stdcall';
 
 procedure ReleaseMaintenance;
 begin
@@ -156,6 +161,85 @@ begin
     if not IsSilent then
       MsgBox('Exit SquadDock from its tray menu before installing or uninstalling. Setup will not disconnect your party or close the client.', mbInformation, MB_OK);
   end;
+end;
+
+function IsOrdinaryPath(const Path: String): Boolean;
+var Attributes: LongWord;
+begin
+  Attributes := WinFileAttributes(Path);
+  Result := (Attributes <> InvalidAttributes) and ((Attributes and AttributeReparsePoint) = 0);
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  OldDir, NewDir, PreviousDir, UninstallValue, OldUninstaller, OldData: String;
+  ExitCode: Integer;
+  Attempt: Integer;
+  Executed, Reacquired: Boolean;
+begin
+  Result := '';
+  OldDir := ExpandConstant('{autopf}\SquadDock');
+  NewDir := ExpandConstant('{autopf}\Squadock');
+  if (CompareText(RemoveBackslashUnlessRoot(WizardDirValue), NewDir) <> 0) or
+     (DirExists(NewDir) and (not IsOrdinaryPath(NewDir))) then
+  begin
+    Result := 'SquadDock must be installed in the native Program Files\Squadock folder.';
+    Exit;
+  end;
+  { The same AppId has an HKLM64 registration. Do not execute arbitrary
+    registry command lines or delete files based on an untrusted path. }
+  if not RegKeyExists(HKLM64, UninstallKey) then Exit;
+  if not RegQueryStringValue(HKLM64, UninstallKey, 'InstallLocation', PreviousDir) then
+  begin
+    Result := 'Existing machine-wide SquadDock installation has no verified location. Uninstall it from Apps & Features, then retry.';
+    Exit;
+  end;
+  PreviousDir := RemoveBackslashUnlessRoot(PreviousDir);
+  if CompareText(PreviousDir, NewDir) = 0 then Exit;
+  if CompareText(PreviousDir, OldDir) <> 0 then
+  begin
+    Result := 'Existing machine-wide SquadDock is registered in an unexpected folder. Uninstall it from Apps & Features, then retry.';
+    Exit;
+  end;
+  OldUninstaller := OldDir + '\unins000.exe';
+  OldData := OldDir + '\unins000.dat';
+  if not RegQueryStringValue(HKLM64, UninstallKey, 'UninstallString', UninstallValue) then UninstallValue := '';
+  if (CompareText(UninstallValue, '"' + OldUninstaller + '"') <> 0) or
+     (not DirExists(OldDir)) or (not IsOrdinaryPath(OldDir)) or (not IsOrdinaryPath(OldUninstaller)) or (not IsOrdinaryPath(OldData)) or
+     (not FileExists(OldUninstaller)) or (not FileExists(OldData)) or
+     (not FileExists(OldDir + '\SquadDock.Windows.exe')) or (not IsOrdinaryPath(OldDir + '\SquadDock.Windows.exe')) then
+  begin
+    Result := 'The prior Program Files installation cannot be safely verified. Uninstall it from Apps & Features, then retry.';
+    Exit;
+  end;
+  { The previous official uninstaller independently applies its own
+    maintenance gate. It cannot run while this setup holds those markers.
+    Let it remove only its logged installed files, then re-establish our
+    global/local protection before any new file is written. }
+  Log('Migrating verified prior Program Files installation using its own registered uninstaller.');
+  ReleaseMaintenance;
+  Executed := Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', OldDir, SW_HIDE, ewWaitUntilTerminated, ExitCode);
+  Reacquired := False;
+  for Attempt := 1 to 30 do
+  begin
+    if PermitMaintenance(True) then
+    begin
+      Reacquired := True;
+      Break;
+    end;
+    Sleep(1000);
+  end;
+  if not Reacquired then
+  begin
+    Result := 'SquadDock maintenance could not be re-established after migration. Exit any running instance, then retry setup.';
+    Exit;
+  end;
+  if (not Executed) or (ExitCode <> 0) or RegKeyExists(HKLM64, UninstallKey) or FileExists(OldDir + '\SquadDock.Windows.exe') then
+  begin
+    Result := 'Previous SquadDock uninstall did not complete successfully. Check Apps & Features, then retry setup. Your user data was not removed.';
+    Exit;
+  end;
+  Log('Verified old registered installation removed; proceeding with new Program Files\Squadock location.');
 end;
 
 function InitializeSetup(): Boolean;

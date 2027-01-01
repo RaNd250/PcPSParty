@@ -351,9 +351,13 @@ jobs:
         shell: pwsh
         run: |
           $setup = Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup/SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          # Immutable prior public Beta3 setup is used only as a regression fixture.
+          $previous = Join-Path $env:RUNNER_TEMP 'squaddock-previous-1.9-beta3.exe'
+          & curl.exe --fail --silent --show-error --location --max-time 120 --max-filesize 56923434 --output $previous 'https://github.com/RaNd250/squadock/releases/download/v2027.1.9.0-beta.3/SquadDock-2027.1.9.0-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $previous).Length -ne 56923434 -or (Get-FileHash $previous -Algorithm SHA256).Hash.ToLowerInvariant() -cne '38a214249d35fb31bbf1eaef52605f480986727c2cfde4a29ab807f883db09b1') { throw 'Prior public migration fixture integrity check failed.' }
           # Windows PowerShell provides the managed UIA/MSAA Accessibility
           # assemblies used to exercise the actual Inno wizard.
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/installer/smoke-installer.ps1 -Installer $setup -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-installer-ui')
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/installer/smoke-installer.ps1 -Installer $setup -PreviousInstaller $previous -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-installer-ui')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Upload actual installer completion screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
