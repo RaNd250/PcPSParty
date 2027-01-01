@@ -65,12 +65,12 @@ const
   ErrorAlreadyExists = 183;
 
 var
-  MaintenanceHandle: NativeUInt;
-  GlobalMaintenanceHandle: NativeUInt;
+  MaintenanceHandle: NativeInt;
+  GlobalMaintenanceHandle: NativeInt;
 
-function CreateMaintenanceHandle(MutexAttributes: NativeUInt; InitialOwner: Integer; Name: String): NativeUInt;
+function CreateMaintenanceHandle(MutexAttributes: NativeInt; InitialOwner: Integer; Name: String): NativeInt;
   external 'CreateMutexW@kernel32.dll stdcall';
-function CloseMaintenanceHandle(Handle: NativeUInt): Integer;
+function CloseMaintenanceHandle(Handle: NativeInt): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
 
 procedure ReleaseMaintenance;
@@ -98,7 +98,7 @@ begin
   Log('Maintenance completed; selected post-install launch permitted.');
 end;
 
-function CreateMarker(Name: String; var Handle: NativeUInt): Boolean;
+function CreateMarker(Name: String; var Handle: NativeInt): Boolean;
 var
   CreateError: LongInt;
 begin
