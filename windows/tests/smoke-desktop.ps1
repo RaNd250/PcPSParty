@@ -1,0 +1,255 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory, [switch]$SyntheticFixture)
+$ErrorActionPreference = 'Stop'
+$summary = [ordered]@{ interactiveUi = 'not-run'; account = 'not-run'; navigation = 'not-run'; tray = 'not-run' }
+# Windows service session cannot exercise WinUI window controls. Do not claim a
+# UI pass from the headless --self-test. Interactive hosted sessions can run it.
+$session = (Get-Process -Id $PID).SessionId
+if ($session -eq 0 -or -not [Environment]::UserInteractive) {
+    $summary.interactiveUi = 'skipped-no-interactive-session'
+    $summary | ConvertTo-Json -Compress
+    exit 0
+}
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SquadDockSmokeWindow {
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, UIntPtr wparam, IntPtr lparam);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+}
+'@
+function Resize-Window([IntPtr]$Hwnd, [int]$DesiredWidth, [int]$DesiredHeight) {
+    $area = [System.Windows.Forms.Screen]::FromHandle($Hwnd).WorkingArea
+    $width = [Math]::Min($DesiredWidth, $area.Width - 20)
+    $height = [Math]::Min($DesiredHeight, $area.Height - 20)
+    if (-not [SquadDockSmokeWindow]::SetWindowPos($Hwnd, [IntPtr]::Zero, $area.Left + 10, $area.Top + 10, $width, $height, 0x0044)) { throw 'Could not resize normal app window' }
+    [void][SquadDockSmokeWindow]::SetForegroundWindow($Hwnd)
+    Start-Sleep -Milliseconds 500
+    Write-Host "Window resized to ${width}x${height}"
+}
+function Save-Screenshot([IntPtr]$Hwnd, [string]$Name) {
+    if (-not $ScreenshotDirectory) { return }
+    New-Item -ItemType Directory -Force -Path $ScreenshotDirectory | Out-Null
+    $rect = [SquadDockSmokeWindow+Rect]::new()
+    if (-not [SquadDockSmokeWindow]::GetWindowRect($Hwnd, [ref]$rect)) { throw 'Could not locate app screenshot bounds' }
+    $width = $rect.Right - $rect.Left; $height = $rect.Bottom - $rect.Top
+    if ($width -le 0 -or $height -le 0) { throw 'Invalid screenshot bounds' }
+    [void][SquadDockSmokeWindow]::SetForegroundWindow($Hwnd)
+    Start-Sleep -Milliseconds 300
+    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
+        $file = Join-Path $ScreenshotDirectory ($Name + '.png')
+        $bitmap.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "Saved app screenshot ${Name}: ${width}x${height}"
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
+function Wait-Until([scriptblock]$Predicate, [string]$Description, [int]$Seconds = 25) {
+    $deadline = (Get-Date).AddSeconds($Seconds)
+    do {
+        $answer = & $Predicate
+        if ($answer) { return $answer }
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+    throw "Timed out: $Description"
+}
+function By-Name($Root, [string]$Name) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty, $Name)
+    return $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+function Visible-Name($Root, [string]$Name) {
+    foreach ($element in (By-Name $Root $Name)) {
+        try { if (-not $element.Current.IsOffscreen) { return $element } } catch { }
+    }
+    return $null
+}
+function Invoke-Name($Root, [string]$Name) {
+    $button = Wait-Until { Visible-Name $Root $Name } "button $Name"
+    if (-not $button.Current.IsEnabled) { throw "Button disabled: $Name" }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Select-FixtureFriend($Root, [string]$Prefix) {
+    # The explicitly named modal list is different from the behind-dialog
+    # friends list. Match names by ASCII fixture prefix (Windows PS 5.1 may
+    # decode a UTF-8 no-BOM em dash differently), never by row index.
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $item = Wait-Until {
+        foreach ($candidate in $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+            try {
+                $names = @($candidate.Current.Name)
+                foreach ($child in $candidate.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $names += $child.Current.Name }
+                if ($names | Where-Object { $_ -like "$Prefix*" }) { return $candidate }
+            } catch { }
+        }
+        return $null
+    } "modal fixture list item $Prefix"
+    $selection = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selection.AddToSelection()
+    Write-Host "Selected synthetic friend $Prefix"
+}
+function Select-Nav($Root, [string]$Name) {
+    foreach ($element in (By-Name $Root $Name)) {
+        try {
+            $selection = $null
+            if ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) {
+                $selection.Select(); return
+            }
+            $invoke = $null
+            if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+                $invoke.Invoke(); return
+            }
+        } catch { }
+    }
+    throw "No accessible navigation action: $Name"
+}
+$process = Start-Process -FilePath $Executable -PassThru
+try {
+    $hwnd = Wait-Until {
+        $process.Refresh()
+        if ($process.HasExited) { throw "Normal WinUI executable exited during startup: $($process.ExitCode)" }
+        if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $process.MainWindowHandle }
+        return $null
+    } 'normal WinUI main window appeared' 40
+    Resize-Window $hwnd 1180 820
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
+    Write-Host "Visible window title: $($root.Current.Name)"
+    if ($SyntheticFixture) {
+        if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
+        $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
+        $null = Wait-Until { Visible-Name $root 'Signed in as QA You' } 'fixture cached self identity before party entry'
+        Select-Nav $root 'Party & Friends'
+        Invoke-Name $root 'Create party'
+        $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
+        $null = Wait-Until { if ($invite.Current.IsEnabled) { return $true } } 'named party and four loaded friends enable invite'
+        $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
+        $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
+        if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
+        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        $null = Wait-Until { Visible-Name $root 'Enable mic' } 'explicit microphone control remains available'
+        Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
+        Resize-Window $hwnd 760 640
+        $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'
+        Save-Screenshot $hwnd '06-synthetic-party-friends-narrow'
+        Resize-Window $hwnd 1180 820
+        Invoke-Name $root 'Invite friends'
+        $null = Wait-Until { Visible-Name $root 'Send invitations' } 'fixture explicit confirmation dialog'
+        $choices = Wait-Until { Visible-Name $root 'Invite friend choices' } 'named modal multi-select list'
+        Save-Screenshot $hwnd '07a-synthetic-invite-dialog'
+        Select-FixtureFriend $choices 'QA Alice'
+        Select-FixtureFriend $choices 'QA Ben'
+        $send = Wait-Until { Visible-Name $root 'Send 2 invitation(s)' } 'two explicit selections'
+        if (-not $send.Current.IsEnabled) { throw 'Fixture send must be enabled after explicit selection' }
+        Save-Screenshot $hwnd '07-synthetic-invite-multiple'
+        $send.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { Visible-Name $root 'Invitations sent to 2 selected friend(s).' } 'fake-only confirmed CSV invite'
+        Save-Screenshot $hwnd '08-synthetic-invite-result'
+        # Exact accessibility label identifies the clicked friend; never use row order or any generic action.
+        $aliceAction = Wait-Until { By-Name $root 'Friend actions for QA Alice' } 'specific QA Alice friend row action'
+        if (@($aliceAction).Count -ne 1) { throw 'Expected exactly one QA Alice action.' }
+        @($aliceAction)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $inviteMenu = Wait-Until {
+            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+            foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                if ($item.Current.Name -like 'Invite to current party*' -and -not $item.Current.IsOffscreen) { return $item }
+            }
+            return $null
+        } 'single invite context menu'
+        $inviteMenu.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { Visible-Name $root 'Invite friend?' } 'single friend confirmation'
+        $null = Wait-Until { Visible-Name $root 'Send one invitation to QA Alice for your current party?' } 'confirmed exact friend'
+        Invoke-Name $root 'Send invitation'
+        $null = Wait-Until { Visible-Name $root 'Invitations sent to 1 selected friend(s).' } 'confirmed fixture one-friend invite'
+        Save-Screenshot $hwnd '08a-synthetic-single-invite'
+
+        Invoke-Name $root 'Show overlay'
+        $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+        $overlay = Wait-Until { Visible-Name $desktop 'SquadDock Party' } 'app-owned overlay'
+        $overlayHwnd = [IntPtr] $overlay.Current.NativeWindowHandle
+        Save-Screenshot $overlayHwnd '09-synthetic-overlay'
+        Invoke-Name $root 'Hide overlay'
+        Select-Nav $root 'Settings'
+        $null = Wait-Until { By-Name $root 'Logs & History' } 'local history section'
+        Save-Screenshot $hwnd '10-synthetic-history'
+        # No network in the fixture: exercise the exact user-facing read-only flow.
+        $updateCheck = Wait-Until { By-Name $root 'Check for updates' } 'update check button'
+        $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update opt-in'
+        $toggle = @($startup)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Startup check must default OFF' }
+        $toggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Startup checks enabled. No updates will be downloaded.' } 'explicit startup check consent'
+        $toggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Startup checks disabled.' } 'startup check opt-out'
+        @($updateCheck)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $next = [version]$ExpectedVersion
+        $expectedNext = "$($next.Major).$($next.Minor).$($next.Build + 1).0"
+        $null = Wait-Until { By-Name $root "Version $expectedNext is available, but has no eligible update installer." } 'fixture release status'
+        $null = Wait-Until { By-Name $root 'Check only. Automatic installation is disabled until release signing and installer trust are configured.' } 'unsigned install is not enabled'
+        Write-Host 'PASS: update check mock status and explicit startup opt-in/opt-out'
+        $debugCheck = Wait-Until { By-Name $root 'Enable debug logging for this session' } 'debug logging opt-in'
+        $debugToggle = @($debugCheck)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($debugToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Debug logging must default OFF' }
+        $debugToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Debug logging is on for this session.' } 'explicit debug consent'
+        $debugToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Debug logging is off.' } 'debug opt-out'
+        $clearDebug = Wait-Until { By-Name $root 'Clear debug logs' } 'clear diagnostic logs'
+        @($clearDebug)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { By-Name $root 'Debug logs cleared. Logging is off.' } 'clear diagnostics confirmation'
+        Write-Host 'PASS: local debug opt-in/off and clear'
+
+
+        Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
+        $summary.interactiveUi = 'passed-synthetic-fixture-only'
+        $summary | ConvertTo-Json -Compress
+        return
+    }
+    $start = Wait-Until { Visible-Name $root 'Sign in (code)' } 'default Account & Login approval control'
+    if (-not $start.Current.IsEnabled) { throw 'Existing native bridge approval control is disabled on normal startup' }
+    $null = Wait-Until { Visible-Name $root 'Signed out.' } 'native bridge signed-out state'
+    Save-Screenshot $hwnd '01-account-login'
+    $summary.account = 'default-account-page-signed-out'
+    Write-Host 'PASS: normal app default Account & Login, native bridge signed out, approval button enabled'
+    Select-Nav $root 'Party & Friends'
+    $null = Wait-Until { Visible-Name $root 'Create party' } 'party and friends page'
+    Save-Screenshot $hwnd '02-party-friends-wide'
+    Resize-Window $hwnd 760 640
+    $null = Wait-Until { Visible-Name $root 'Create party' } 'party and friends narrow width'
+    Save-Screenshot $hwnd '03-party-friends-narrow'
+    Resize-Window $hwnd 1180 820
+    Select-Nav $root 'Settings'
+    $null = Wait-Until { Visible-Name $root 'Test microphone' } 'settings and local audio page'
+    Save-Screenshot $hwnd '04-settings'
+    Select-Nav $root 'Account & Login'
+    $null = Wait-Until { Visible-Name $root 'Sign in (code)' } 'return to Account & Login'
+    $summary.navigation = 'three-pages-visible'
+    Write-Host 'PASS: Party & Friends, Settings, return to Account & Login'
+    $explorer = Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session
+    if ($explorer) {
+        $pattern = $root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+        $pattern.Close()
+        $null = Wait-Until {
+            $process.Refresh()
+            if ($process.HasExited) { throw 'Close exited instead of hiding with notification icon available' }
+            return -not [SquadDockSmokeWindow]::IsWindowVisible($hwnd)
+        } 'X-to-tray hides main window'
+        Write-Host "PASS: X hides main window and process stays running"
+        # Send only the app-owned tray callback; equivalent to notification icon
+        # left-click routing and does not inject arbitrary input into other apps.
+        if (-not [SquadDockSmokeWindow]::PostMessage($hwnd, 0x8089, [UIntPtr]::new([uint32]1), [IntPtr]::new([int]0x0202))) { throw 'Tray callback could not be posted' }
+        $null = Wait-Until { [SquadDockSmokeWindow]::IsWindowVisible($hwnd) } 'tray callback restores window'
+        $summary.tray = 'hide-and-app-owned-restore-callback'
+        Write-Host 'PASS: tray restore callback reopens main window'
+    } else { $summary.tray = 'skipped-no-explorer-shell' }
+    $summary.interactiveUi = 'passed'
+    $summary | ConvertTo-Json -Compress
+} finally {
+    $process.Refresh()
+    if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+}

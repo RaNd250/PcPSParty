@@ -1,0 +1,36 @@
+# SquadDock changelog
+
+## 2027.1.8.0 — Windows QA (draft, unsigned)
+
+- Retire the obsolete Python/Tk offline prototype and old package entrypoints from the active source tree and build workflows. C#/WinUI is the only supported Windows client; preserve historical attribution, repository history and all active native/C# tests/licenses.
+
+- Interactive x64 Program Files setup now offers **Launch SquadDock** on its completion page (selected by default; uncheck to finish without launch). Selected launch starts the installed app only after file installation completes and its actual original-user token is verified unelevated; otherwise it asks the user to open the Start Menu normally. Silent setup never launches the app. The installer now requests administrator elevation only for machine-wide installation; it creates a clearly named SquadDock (Windows) Start Menu shortcut and preserves user-local data and unrelated old installs. Current local and cross-session maintenance safeguards remain fail-closed.
+
+## 2027.1.7.0 — Windows QA (draft, unsigned)
+
+- A separate per-user unsigned Windows beta setup is prepared alongside the portable ZIP, with a Start Menu entry, uninstall registration and running-client safety gate. Setup verification on the disposable Windows runner is required before distribution. Uninstall preserves settings, local logs and recordings.
+
+- Account displays cached signed-in PSN identity and available avatar, with a truthful fallback if the bridge lacks profile details. Following successful approval initiated in the app, Party & Friends opens once.
+
+- Optional per-session debug diagnostics (default off) record typed local action outcomes, bridge/account/party state changes and sanitized errors. Rotate the active JSON-lines log before 10 MiB and retain at most three ZIP archives; manual clear and no uploads.
+- Settings offers a read-only GitHub stable release check and optional local startup check, disabled by default. No PSN data is sent and no installer is downloaded or run.
+- Update staging foundation requires an independently signed manifest, verified installer hash, pinned publisher/Authenticode trust and explicit consent. Installation remains disabled pending signing and Windows restart/rollback QA.
+- Right-click a friend (or use their row action button) to confirm one invitation to the current verified party. The same existing invite action is used; stale party or friend changes cancel rather than redirect the invitation.
+- Optional **Voice record** captures only incoming party PCM already submitted to active local playback, not the microphone or system audio, and requires explicit confirmation that all participants agree. A visible indicator and Stop control remain in the window, with a tray recording tooltip. Reported roster/party changes, leave, sign-out, speaker mute/zero/stop/error and window closure or X-to-tray stop and finalize the recording. Files are local 48 kHz mono PCM16 WAV in Windows Documents/Sound recordings, with unique `Squadock_<timestamp>.wav` filenames; the app does not upload or auto-delete them. Actual Windows device and party audio validation remains pending.
+
+## 2027.1.6.0 — Windows QA (draft, unsigned)
+
+- Current party and participant roster share one card, with voice controls alongside at wide widths and stacked at compact widths. Original navy/gray colors, system light/dark support and clearer mic/speaking states.
+- Party playback opens unmuted once after an explicit successful create, join or accepted party invitation and a confirmed live status. Mic capture still requires a separate explicit choice. Manual stop/mute and disconnect are respected. Whole-party local playback volume is adjustable.
+- Member actions include copying the existing PSN online ID and truthful provider-reported mic status. No invented provider profile links, aliases, party name/rename, or individual local mute/volume: these are not exposed by the current pinned bridge.
+- App-owned acrylic roster overlay with adjustable background tint and highlighted speaking members; Windows can fall back to solid color. No game injection or exclusive fullscreen guarantee.
+- Settings includes latest 200 local action/result history entries with timestamps and explicit clear. Only typed action/result/count fields are stored; no account or party IDs, friend names, tokens, messages or voice.
+- The already working native login/invite/voice implementation is unchanged. User live verification of this new build is still required; no release or signing.
+
+## 2027.1.5.0 — Windows QA
+
+- Fixed the pinned native legacy malformed status output at the C# boundary, confirmed party ID/gating, explicit multi-select friend invitations, and responsive Party & Friends layout.
+- User subsequently verified real PSN login, creating a party, sending an invitation, the other participant joining and talking, receiving an invitation, joining that party and talking. This is a user live test, not an automated live service test.
+- Avatar URLs are used only if provided by the bridge and validated; initials/online ID are fallback when unavailable. Actual provider avatar availability was not confirmed.
+
+Session material remains in memory. Restart persistence, expiry-aware renewal and reauthentication are pending a supported session persistence/renewal interface in the existing bridge. The app is independent and unofficial.

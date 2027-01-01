@@ -1,0 +1,7 @@
+SquadDock — unsigned Windows beta
+
+This is an independent, experimental Windows client. It is not endorsed by Sony. This installer and its executable are not signed. Verify the SHA-256 published with the release, and obtain the release only from the official SquadDock repository.
+
+Installation is for your Windows user only. Setup does not start SquadDock, add startup registrations or close a running party. Exit SquadDock from its tray menu before installing or uninstalling. Local action history, settings, diagnostics and files in Documents/Sound recordings are not part of the installed program files and are not deleted by uninstall.
+
+Automatic installation from the in-app updater is unavailable for unsigned beta builds.

@@ -1,0 +1,117 @@
+{
+  "repository": "RaNd250/SquadDock",
+  "runId": 53186087316,
+  "artifactId": 18420326969,
+  "artifactName": "squaddock-party-bridge-windows",
+  "workflowHead": "4f1ceb0effdddf36520ed998215c9f63a7297968",
+  "sourceTree": "af50071d0c3cf57ac85780fff1eb1102e8ea269a",
+  "archiveSha256": "f26f5279c748564e919538d20c7a9853572d1a22e1b1c5b3a66f455c39eb2b4e",
+  "archiveBytes": 14612928,
+  "bridgeSha256": "8a2b66548ad5ee0b97d2685f7f6a9dfcdc61341c4ae718e44f94f72e60f00f3b",
+  "dlls": [
+    "libbrotlicommon.dll",
+    "libbrotlidec.dll",
+    "libcrypto-4-x64.dll",
+    "libcurl-4.dll",
+    "libgcc_s_seh-1.dll",
+    "libiconv-2.dll",
+    "libidn2-0.dll",
+    "libintl-8.dll",
+    "libjuice.dll",
+    "libnghttp2-14.dll",
+    "libnghttp3-9.dll",
+    "libngtcp2-16.dll",
+    "libngtcp2_crypto_ossl-0.dll",
+    "libopus-0.dll",
+    "libpsl-5.dll",
+    "libsquaddock_party_bridge_shared.dll",
+    "libssh2-1.dll",
+    "libssl-4-x64.dll",
+    "libstdc++-6.dll",
+    "libunistring-5.dll",
+    "libwinpthread-1.dll",
+    "libz-1.dll",
+    "libzstd.dll"
+  ],
+  "supplementaryLicenses": [
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/AUTHORS",
+      "sha256": "7719304df806ca5cd68c1f1c7e0139e0c11ed14fede560ae192d3c4d1989e839",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/COPYING",
+      "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/COPYING.LESSERv3",
+      "sha256": "e3a994d82e644b03a792a930f574002658412f62407f5fee083f2555c5f23118",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/COPYING.unicode",
+      "sha256": "01d621eef165cf4d3d3dbb737aa0699178d94c6f18cf87e9dde6db3ca7790f46",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/COPYINGv2",
+      "sha256": "edaef632cbb643e4e7a221717a6c441a4c1a7c918e6e4d56debc3d8739b233f6",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/PKGBUILD",
+      "sha256": "a2a5971e1ea9ac243e64e42a984e4ad5218dd24f5256af91000e6a6e8766b412",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/README",
+      "sha256": "fd8b5fd38cb6e5599ff412bf7411108e83c830aea75a47bcc96c86f05b8ff607",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/README.md",
+      "sha256": "fd8b5fd38cb6e5599ff412bf7411108e83c830aea75a47bcc96c86f05b8ff607",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/SHA256SUMS.txt",
+      "sha256": "6dde63415ae58ff8cc64a4e70adf5a0001db5b55102980bc95c84ae35acfc1d4",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/SOURCE-PROVENANCE.txt",
+      "sha256": "67d0a79910e54e076884e9326ff307e467155e74e80cf75669fcf2a874e5ee28",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/SRCINFO",
+      "sha256": "04b67d7568e54ecda847ea2d53fa24f4445ab363ec0227686e764c0bf130fe29",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    },
+    {
+      "package": "mingw-w64-x86_64-libidn2",
+      "file": "windows/legal/native/libidn2-2.3.8-5/mingw-w64-libidn2-2.3.8-5.src.tar.zst",
+      "sha256": "0d8c964fc0a203bd982070c736e0fad9ca53db409c95e215b907f8a384d2e3ec",
+      "source": "https://mirror.msys2.org/mingw/sources/mingw-w64-libidn2-2.3.8-5.src.tar.zst"
+    }
+  ],
+  "reviewedLicenses": {
+    "nativeArchiveLicenseFiles": 36,
+    "soleMissingMarker": "NOTICE: no installed package-specific license text for mingw-w64-x86_64-libidn2; review upstream terms before public distribution.",
+    "libidn2BinaryPackageSha256": "988a94544c71fd425edc9f6aea57dcd90f73057cf046a2d78c6cd5ac7d381af8",
+    "libidn2DllSha256": "84bbd5b6f2e03f39068f7cc37f590be830820287557f783fb47307d47fe3b37a",
+    "libidn2OfficialSourceSha256": "f557911bf6171621e1f72ff35f5b1825bb35b52ed45325dcdee931e5d3c0787a"
+  }
+}

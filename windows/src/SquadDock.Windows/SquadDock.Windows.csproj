@@ -1,0 +1,90 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPDX-License-Identifier: AGPL-3.0-or-later -->
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>SquadDock.Windows</RootNamespace>
+    <AssemblyName>SquadDock.Windows</AssemblyName>
+    <!-- Canonical app version (YYYY.M.NNN.0), shared by PE metadata, title and build manifest. -->
+    <Version>2027.1.8.0</Version>
+    <AssemblyVersion>$(Version)</AssemblyVersion>
+    <FileVersion>$(Version)</FileVersion>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Product>SquadDock</Product>
+    <AssemblyTitle>SquadDock</AssemblyTitle>
+    <Description>SquadDock Windows companion</Description>
+    <OutputType>WinExe</OutputType>
+    <UseWinUI>true</UseWinUI>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Platforms>x64</Platforms>
+    <PlatformTarget>x64</PlatformTarget>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\..\..\assets\icons\squaddock.ico</ApplicationIcon>
+
+    <!-- Milestone 1 ships unsigned, unpackaged QA builds only (no signing
+         certificate yet: see docs/signpath/README.md and
+         docs/code-signing-policy.md). WindowsAppSDKSelfContained lets an
+         unpackaged build run on a machine without a separately installed
+         Windows App SDK runtime, which is required for a portable QA zip
+         and for CI runners. MSIX packaging properties are documented in
+         docs/csharp-port.md for a later milestone; they are not enabled
+         here. -->
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+
+    <!-- Works around a Windows App SDK bug where `dotnet build` (unlike
+         Visual Studio's MSBuild) fails PRI generation with MSB4062 because
+         Microsoft.Build.Packaging.Pri.Tasks.ExpandPriContent cannot be
+         loaded from the .NET SDK's AppxPackage tools
+         (microsoft/WindowsAppSDK#4889). Setting this switches PRI/resource
+         generation to the newer MSBuild task pipeline that dotnet build can
+         load; it does not enable MSIX packaging, which stays off via
+         WindowsPackageType=None above. -->
+    <EnableMsixTooling>true</EnableMsixTooling>
+
+    <!-- A custom Program.cs replaces the SDK-generated Main so the
+         self-test flag (see Program.cs) can run its checks and exit before
+         Application.Start ever touches a display/XAML island: the only way
+         to get a reliable exit code on a headless CI runner. -->
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Synthetic UI fixture is compiled only in a separate CI publish. Never included in the shipped QA folder. -->
+  <PropertyGroup Condition="'$(SquadDockQaFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);SQUADDOCK_QA_FIXTURE</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NAudio.WinMM" Version="2.2.1" />
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.6.250108002" />
+    <!-- DPAPI token storage (Storage/DpapiDataProtector.cs): ProtectedData is
+         not part of the net8.0-windows shared framework. -->
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SquadDock.Core\SquadDock.Core.csproj" />
+    <Content Include="..\..\..\assets\icons\squaddock.ico" Link="Assets\squaddock.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- B5 fix: a byte-substring/size sniff of resources.pri cannot tell a
+       genuine index from one truncated to a prefix that happens to retain
+       the magic and the two resource names (see SelfTest.cs remarks on
+       CheckXamlResourcesPresent). Writing the published file's own SHA-256
+       next to it gives the self-test a deterministic, content-addressed check
+       that cannot be fooled by any prefix/padding trick: the hash only
+       matches the exact bytes that were actually published. -->
+  <Target Name="WriteResourcesPriHash" AfterTargets="Publish" Condition="Exists('$(PublishDir)resources.pri')">
+    <GetFileHash Files="$(PublishDir)resources.pri" Algorithm="SHA256" HashEncoding="hex">
+      <Output TaskParameter="Items" ItemName="_ResourcesPriHash" />
+    </GetFileHash>
+    <WriteLinesToFile File="$(PublishDir)resources.pri.sha256" Lines="@(_ResourcesPriHash->'%(FileHash)')"
+                       Overwrite="true" />
+  </Target>
+
+</Project>

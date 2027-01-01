@@ -1,12 +1,5 @@
 # Research milestones
 
-**Current status:** This document preserves the original, historical research
-milestones. Since then, the user live-tested Windows 2027.1.5.0 PSN approval,
-party creation, invitations, joining and two-way voice. An unsigned Windows
-WinUI 2027.1.6.0 QA build has passed CI; its live validation remains pending.
-See the [current project status](../README.md) and [draft implementation PR #23](https://github.com/RaNd250/SquadDock/pull/23).
-The main branch remains documentation-only.
-
 1. **Capability and source survey:** Review official public documentation and reputable open-source projects. Record original links, licenses, and verified capabilities versus unconfirmed claims.
 2. **Interoperability and safety review:** Determine whether a supported PC party interface exists, what authorization is required, and what is legally and operationally appropriate. Avoid unsupported assumptions.
 3. **Local-only prototype:** Create UI, settings, and audio/text interfaces using local mocks. No PSN calls or credentials.
@@ -26,6 +19,10 @@ No PlayStation APK, source extraction, proprietary assets, tokens, private messa
 
 Official reference: [PlayStation App](https://www.playstation.com/en-gb/playstation-app/) for mobile; [PS Remote Play for PC and Mac](https://www.playstation.com/en-gb/support/games/playstation-remote-play-on-pc-and-mac/) requires a console. The official PlayStation App Android listing is [com.scee.psxandroid](https://play.google.com/store/apps/details?id=com.scee.psxandroid).
 
-At the time of this initial survey, the Apple client was the strongest interoperability research lead, not proof of a working desktop Windows implementation. During the original PcPSParty research phase, no implementation or account login had been tested. Any authorized, legitimately obtained APK research material is kept private and outside Git; do not distribute, commit, or reuse proprietary source/assets, credentials, or extracted private data.
+The Apple client is the strongest current interoperability research lead, not proof that a desktop Windows implementation will work. No implementation or account login was tested for SquadDock. Any authorized, legitimately obtained APK research material is kept private and outside Git; do not distribute, commit, or reuse proprietary source/assets, credentials, or extracted private data.
 
-The original PcPSParty documentation was released under MIT, whose notice and existing permissions are preserved. SquadDock now uses AGPL-3.0-or-later. See [third-party source provenance](../THIRD_PARTY_NOTICES.md) for the later draft research builds that compile pinned upstream audio and peer-transport components. None of those draft implementations has been merged into the documentation-only main branch.
+SquadDock now uses AGPL-3.0-or-later for project distribution while preserving earlier MIT grants and notices. No external implementation has been imported. Review attribution, corresponding source, dependency licenses and distribution requirements before incorporating Chiaki-ng or related components. Upstream software licensing is separate from permission to access PlayStation Network.
+
+## Core library evaluation
+
+The public [chiaki-ng-core](https://github.com/chiaki-ng/chiaki-ng-core) repo is the C++23 component used by the Apple frontend. The evaluation pin is [d15662d](https://github.com/chiaki-ng/chiaki-ng-core/tree/d15662dce2b301b822911422d3f6dec84da98232), referenced by the Swift frontend. The upstream README lists Windows support and the repository contains Party Voice abstractions and unit tests. This is a promising library evaluation, not independent evidence that standalone PSN Party Voice runs on Windows or that the service authorizes this integration. First check offline build and test support without compiling or wiring live service authentication in SquadDock. Keep the existing UI and independent audio work usable while the evaluation is pending.

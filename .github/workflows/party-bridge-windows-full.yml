@@ -1,0 +1,365 @@
+name: SquadDock party bridge Windows build QA
+on:
+  push:
+    branches:
+      - feature/party-bridge-lib
+      - feature/party-ui
+      - qa/party-bridge
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+# MSYS2 mingw64 mirrors chiaki-ng's own supported Windows toolchain (their
+# build-msys2-*.yml CI). MSVC was tried first and the pinned chiaki-ng-core
+# does not compile under it (lambda capture C3493 in authorised_request.cpp,
+# `error.kind` C3867 in diagnostics/trace.hpp); upstream never builds with
+# MSVC, so those are out-of-path bugs, not regressions.
+jobs:
+  build-and-test:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      # The bridge CMake enforces a pristine pinned core via `git status`.
+      # The host git (used by actions/checkout) may convert to CRLF while the
+      # MSYS2 git (used by CMake) reads a different ~/.gitconfig and then sees
+      # every file as modified. Force LF checkouts for both.
+      - name: Keep checkouts LF-clean on Windows
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+      - name: Checkout exact SquadDock commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: squaddock
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Checkout pinned public chiaki core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: cfbb8b2f98717cd20aa5af44c2c8930889b4021c
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Setup MSYS2 mingw64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: mingw64
+          update: true
+          install: >-
+            git
+            patch
+            curl
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-opus
+            mingw-w64-x86_64-curl
+            mingw-w64-x86_64-openssl
+      # Party voice needs the core's peer_connection provider, which its
+      # cmake/providers/webrtc.cmake probe only enables when a PATCHED
+      # libdatachannel (+ libjuice, libsrtp2, usrsctp, plog) is present;
+      # without it the bridge builds fine but PartyVoice::available() is
+      # false and the bundle cannot carry party audio.
+      # MSYS2 no longer ships libsrtp/usrsctp in its sync database (the
+      # repo-directory .pkg.tar.zst files are orphans; pacman says "target
+      # not found"), so the whole stack builds from pinned sources. Versions,
+      # URLs, SHA-256 digests and CMake options mirror chiaki-ng-swift's
+      # Tools/Dependencies/sources.py + build.py at SHA
+      # 5e2da1ecf7b7ba6e85366364bbda7f8db9b37c60 (their macOS/iOS recipe);
+      # the two behaviour patches come from that repo's lib/patches/ and were
+      # verified to apply cleanly to the pinned tarballs.
+      # libjuice stays SHARED: its juice.h uses plain dllimport for
+      # consumers, which only resolves against the import library.
+      # libdatachannel is STATIC (BUILD_SHARED_LIBS=OFF exports RTC_STATIC
+      # publicly), matching the core's RTC_STATIC consumer defines; libsrtp2
+      # and usrsctp are static and get absorbed into the bridge DLL. The only
+      # shared peer-stack artifact is libjuice.dll (MinGW installs it under
+      # bin/, so the bundle step copies it explicitly).
+      - name: Build the libdatachannel peer stack
+        run: |
+          set -euo pipefail
+          PEER=/opt/peer
+          SRC=/tmp/peer-src
+          SWIFT_SHA=5e2da1ecf7b7ba6e85366364bbda7f8db9b37c60
+          mkdir -p "$PEER" "$SRC"
+          # fetch <name> <url> <sha256>: download, verify against the digest
+          # pinned by chiaki-ng-swift, then extract
+          fetch() {
+            curl -sL --fail "$2" -o "$SRC/$1.tar.gz"
+            echo "$3  $SRC/$1.tar.gz" | sha256sum -c -
+            tar xzf "$SRC/$1.tar.gz" -C "$SRC"
+          }
+          fetch plog https://github.com/SergiusTheBest/plog/archive/refs/tags/1.1.11.tar.gz \
+            d60b8b35f56c7c852b7f00f58cbe9c1c2e9e59566c5b200512d0cdbb6309a7c2
+          fetch libjuice https://github.com/paullouisageneau/libjuice/archive/refs/tags/v1.7.4.tar.gz \
+            95c088862aa1b88b73d62aa99577135010eb768fcafb252d13aa85a8515ef798
+          fetch libsrtp https://github.com/cisco/libsrtp/archive/refs/tags/v2.8.1.tar.gz \
+            ef5569220749529d778013aae1178391d972570a2b4f7288dda22effa875b07c
+          fetch usrsctp https://github.com/paullouisageneau/usrsctp/archive/fec583d54493f879d2ae44a743423bf8a04371ab.tar.gz \
+            e5c114afe73c9a0ec419fab5f5b3f63f3ce57b09b90d06ea85e63dca8aed3e7c
+          fetch libdatachannel https://github.com/paullouisageneau/libdatachannel/archive/refs/tags/v0.24.6.tar.gz \
+            22a66aebebd8dae561d8e5181da96f2fcc203e067c5b2186c07b39af913464c0
+          curl -sL --fail "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libjuice-goog-network-info.patch" \
+            -o "$SRC/juice.patch"
+          echo "1e6d554c4215dbf28ff087b397c52ca20f6602f47b47a3a43e56203b93c033fd  $SRC/juice.patch" | sha256sum -c -
+          curl -sL --fail "https://raw.githubusercontent.com/chiaki-ng/chiaki-ng-swift/$SWIFT_SHA/lib/patches/libdatachannel-sha1-dtls-signatures.patch" \
+            -o "$SRC/datachannel.patch"
+          echo "a88ad410ab7404b69499a4d6861f29927db10ba228db4d2851230515a05593a1  $SRC/datachannel.patch" | sha256sum -c -
+          # plog is header-only; its own CMake declares a pre-3.5 minimum
+          # that CMake 4 rejects, so consume the extracted include/ tree.
+          # libjuice (SHARED): the bridge DLL will import libjuice.dll.
+          cd "$SRC/libjuice-1.7.4"
+          patch -p1 < "$SRC/juice.patch"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=ON -DNO_TESTS=ON -DNO_SERVER=ON -DUSE_NETTLE=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          # libsrtp2 (STATIC, OpenSSL crypto engine)
+          cd "$SRC/libsrtp-2.8.1"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF -DENABLE_OPENSSL=ON -DLIBSRTP_TEST_APPS=OFF \
+            -DENABLE_WARNINGS_AS_ERRORS=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          # usrsctp (STATIC; the paullouisageneau fork provides the CMake
+          # build). inet/inet6 glue stays off: libdatachannel only uses the
+          # AF_CONN domain over libjuice's ICE sockets.
+          cd "$SRC/usrsctp-fec583d54493f879d2ae44a743423bf8a04371ab"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -Dsctp_build_programs=OFF -Dsctp_build_shared_lib=OFF \
+            -Dsctp_inet=OFF -Dsctp_inet6=OFF -Dsctp_werror=OFF -Dsctp_debug=OFF \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          # libdatachannel (STATIC): the core compiles its provider against
+          # RTC_STATIC, so every dependency must match that linkage.
+          cd "$SRC/libdatachannel-0.24.6"
+          patch -p1 < "$SRC/datachannel.patch"
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DNO_WEBSOCKET=ON -DNO_EXAMPLES=ON -DNO_TESTS=ON \
+            -DUSE_SYSTEM_PLOG=ON \
+            -Dplog_INCLUDE_DIR="$SRC/plog-1.1.11/include" \
+            -DUSE_SYSTEM_USRSCTP=ON \
+            -DUsrsctp_INCLUDE_DIR="$PEER/include" \
+            -DUsrsctp_LIBRARY="$PEER/lib/libusrsctp.a" \
+            -DUSE_SYSTEM_SRTP=ON \
+            -DSRTP2_INCLUDE_DIRS="$PEER/include" \
+            -DSRTP_LIBRARIES="$PEER/lib/libsrtp2.a" \
+            -DUSE_SYSTEM_JUICE=ON \
+            -DJUICE_INCLUDE_DIR="$PEER/include" \
+            -DJUICE_LIBRARY="$PEER/lib/libjuice.dll.a" \
+            -DCMAKE_INSTALL_PREFIX="$PEER"
+          cmake --build build
+          cmake --install build
+          ls -la "$PEER/lib" "$PEER/bin" "$PEER/include"
+      - name: Show pinned core checkout state
+        run: |
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          git -C "$WS/core" rev-parse HEAD
+          git -C "$WS/core" status --porcelain --untracked-files=all -- src include | head -20
+          git -C "$WS/core" config --list --show-origin 2>/dev/null | grep -iE "crlf|eol" || true
+      - name: Configure bridge and pinned core (MinGW-w64)
+        run: |
+          set -o pipefail
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cmake -S "$WS/squaddock/native/chiaki-party" -B "$WS/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCHIAKI_CORE_SRC="$WS/core" \
+            -DSQUADDOCK_BUILD_BRIDGE=ON \
+            -DLIBCHIAKING_LIBDATACHANNEL_INCLUDE_DIR=/opt/peer/include \
+            -DLIBCHIAKING_LIBDATACHANNEL_LIBRARY=/opt/peer/lib/libdatachannel.a \
+            -DLIBCHIAKING_LIBJUICE_LIBRARY=/opt/peer/lib/libjuice.dll.a \
+            -DLIBCHIAKING_LIBSRTP_LIBRARY=/opt/peer/lib/libsrtp2.a \
+            -DLIBCHIAKING_USRSCTP_LIBRARY=/opt/peer/lib/libusrsctp.a \
+            2>&1 | tee "$WS/configure.log"
+          # Fail loudly instead of shipping a bundle whose PartyVoice is
+          # silently unavailable (the probe falls back to unavailable.cpp).
+          grep -q "libdatachannel peer connections: 1" "$WS/configure.log" || {
+            echo "::error::peer-connection provider NOT enabled; bundle would lack party voice"
+            exit 1
+          }
+      - name: Build static, shared and test targets
+        run: |
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          cmake --build "$WS/build" --target squaddock_party_bridge squaddock_party_bridge_shared squaddock_bridge_test
+      - name: Run offline tests (no network, no credentials, no audio)
+        run: |
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          # The peer stack makes the bridge import libjuice.dll; Windows
+          # resolves it from the executable's directory, so stage it next to
+          # the test binaries before ctest (it lives in /opt/peer/bin, off
+          # the default search path).
+          cp /opt/peer/bin/libjuice.dll "$WS/build/"
+          ctest --test-dir "$WS/build" --output-on-failure
+      # The Windows GUI phase starts from a ready bundle: the bridge DLL plus
+      # its whole MSYS2 runtime closure (curl, OpenSSL, Opus, zlib, mingw
+      # runtime) and libjuice.dll, the peer stack's only shared library.
+      # Windows system DLLs (ws2_32, iphlpapi, bcrypt, kernel32, ...) resolve
+      # on the target machine and are not bundled. Everything must stay in one
+      # folder: pcpsparty registers the DLL's folder with add_dll_directory
+      # before loading (see pcpsparty/squadbridge.py), so siblings resolve
+      # without PATH edits.
+      - name: Package the Windows runtime bundle and verify PE import closure
+        run: |
+          set -euo pipefail
+          WS="$(cygpath -u "$GITHUB_WORKSPACE")"
+          BUNDLE="$WS/bundle"
+          rm -rf "$BUNDLE"
+          mkdir -p "$BUNDLE"
+          cp "$WS/build/libsquaddock_party_bridge_shared.dll" "$BUNDLE/"
+          cp /opt/peer/bin/libjuice.dll "$BUNDLE/"
+          # ldd on the bridge did not capture libcurl's transitive imports.
+          # Recursively resolve every PE DLL import from the same MinGW/peer
+          # prefix. System DLLs intentionally resolve on the target Windows;
+          # any other unmet import fails this artifact rather than shipping
+          # an apparently successful but unloadable app-local bundle.
+          is_windows_system() {
+            case "${1,,}" in
+              api-ms-win-*|ext-ms-win-*|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|crypt32.dll|cryptbase.dll|dnsapi.dll|gdi32.dll|iphlpapi.dll|kernel32.dll|kernelbase.dll|msvcrt.dll|ncrypt.dll|normaliz.dll|ntdll.dll|ole32.dll|oleaut32.dll|psapi.dll|rpcrt4.dll|secur32.dll|shell32.dll|shlwapi.dll|user32.dll|userenv.dll|version.dll|winhttp.dll|wininet.dll|winmm.dll|wintrust.dll|wldap32.dll|ws2_32.dll|wsock32.dll|ucrtbase.dll) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          while :; do
+            changed=0
+            for dll in "$BUNDLE"/*.dll; do
+              imports="$(LC_ALL=C objdump -p "$dll" | tr -d '\r' | awk '/DLL Name:/ {print $NF}')"
+              while IFS= read -r dep; do
+                [[ -z "$dep" ]] && continue
+                [[ "${dep,,}" =~ ^[a-z0-9._+-]+[.]dll$ ]] || { printf 'Invalid PE import name %q in %s\n' "$dep" "$(basename "$dll")"; exit 1; }
+                is_windows_system "$dep" && continue
+                [[ -n "$(find "$BUNDLE" -maxdepth 1 -type f -iname "$dep" -print -quit)" ]] && continue
+                found=""
+                for prefix in /mingw64/bin /opt/peer/bin; do
+                  found="$(find "$prefix" -maxdepth 1 -type f -iname "$dep" -print -quit)"
+                  [[ -z "$found" ]] || break
+                done
+                if [[ -z "$found" ]]; then echo "::error::Unresolved non-system PE dependency $dep from $(basename "$dll")"; exit 1; fi
+                cp "$found" "$BUNDLE/"
+                changed=1
+              done <<< "$imports"
+            done
+            [[ "$changed" == 1 ]] || break
+          done
+          {
+            echo "SquadDock party bridge - Windows runtime bundle"
+            echo "SquadDock commit: $GITHUB_SHA"
+            echo "Native source tree: $(git -C "$WS/squaddock" rev-parse HEAD:native/chiaki-party)"
+            echo "chiaki-ng-core pin: cfbb8b2f98717cd20aa5af44c2c8930889b4021c"
+            echo "Toolchain: MSYS2 mingw64 (GitHub windows-2022 runner)"
+            echo "Party voice: pinned libdatachannel peer provider enabled; libjuice.dll bundled."
+            echo "All non-system PE import dependencies collected recursively."
+            echo "Research QA, not a Sony-sanctioned integration."
+          } > "$BUNDLE/BUNDLE-INFO.txt"
+          (cd "$BUNDLE"; sha256sum ./*.dll > SHA256SUMS.txt; sha256sum -c SHA256SUMS.txt)
+          # Preserve the exact license files from the actual packages and
+          # verified pinned source archives used by this build, not a guessed
+          # list from an older runtime closure.
+          mkdir -p "$BUNDLE/licenses/msys2" "$BUNDLE/licenses/upstream"
+          printf 'Resolved DLL | MSYS2 package/version and recorded license/URL\n' > "$BUNDLE/PACKAGE-PROVENANCE.txt"
+          for dll in "$BUNDLE"/*.dll; do
+            name="$(basename "$dll")"
+            original="$(find /mingw64/bin -maxdepth 1 -type f -iname "$name" -print -quit)"
+            if [[ -z "$original" ]]; then
+              printf '%s | pinned SquadDock/chiaki-ng/peer source archives (see BUNDLE-INFO and workflow)\n' "$name" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+              continue
+            fi
+            pkg="$(pacman -Qoq "$original")"
+            printf '%s | %s\n' "$name" "$(pacman -Q "$pkg")" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+            pacman -Qi "$pkg" | grep -E '^(URL|Licenses)[[:space:]]*:' >> "$BUNDLE/PACKAGE-PROVENANCE.txt" || true
+            mkdir -p "$BUNDLE/licenses/msys2/$pkg"
+            found_license=0
+            while IFS= read -r license; do
+              [[ -f "$license" ]] || continue
+              case "$license" in
+                */share/licenses/*|*/share/doc/*/COPYING*|*/share/doc/*/LICENSE*|*/share/doc/*/NOTICE*)
+                  relative="${license#/mingw64/}"
+                  mkdir -p "$BUNDLE/licenses/msys2/$pkg/$(dirname "$relative")"
+                  cp "$license" "$BUNDLE/licenses/msys2/$pkg/$relative"
+                  found_license=1 ;;
+              esac
+            done < <(pacman -Qlq "$pkg")
+            if [[ "$found_license" != 1 ]]; then
+              printf 'NOTICE: no installed package-specific license text for %s; review upstream terms before public distribution.\n' "$pkg" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+            fi
+          done
+          # Header-only/statically-linked sources have no runtime DLL package.
+          for src in "$WS/squaddock" "$WS/core" /tmp/peer-src/plog-1.1.11 /tmp/peer-src/libjuice-1.7.4 /tmp/peer-src/libsrtp-2.8.1 /tmp/peer-src/usrsctp-fec583d54493f879d2ae44a743423bf8a04371ab /tmp/peer-src/libdatachannel-0.24.6; do
+            name="$(basename "$src")"
+            mkdir -p "$BUNDLE/licenses/upstream/$name"
+            copied=0
+            while IFS= read -r -d '' file; do
+              cp "$file" "$BUNDLE/licenses/upstream/$name/"
+              copied=1
+            done < <(find "$src" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'licence*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'copyright*' \) -print0)
+            [[ "$copied" == 1 ]] || { echo "::error::Missing root license/notice from $name"; exit 1; }
+          done
+          cp "$WS/squaddock/THIRD_PARTY_NOTICES.md" "$BUNDLE/"
+          ls -la "$BUNDLE"
+      - name: Load the exact app-local bundle without MinGW PATH (signed-out smoke)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $dll = Join-Path $env:GITHUB_WORKSPACE 'bundle\libsquaddock_party_bridge_shared.dll'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class BridgeBundleSmoke {
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
+            static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern IntPtr GetProcAddress(IntPtr module, string name);
+            [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate IntPtr Open(IntPtr status, IntPtr playback, IntPtr user, out IntPtr error);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate IntPtr Status(IntPtr handle);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate void Release(IntPtr handle);
+            static T Export<T>(IntPtr module, string name) where T:Delegate {
+              IntPtr p=GetProcAddress(module,name);
+              if(p==IntPtr.Zero) throw new Exception("Missing export: "+name);
+              return Marshal.GetDelegateForFunctionPointer<T>(p);
+            }
+            public static string Run(string path) {
+              // DLL_LOAD_DIR | DEFAULT_DIRS: app-local dependencies, no MinGW PATH.
+              IntPtr mod=LoadLibraryExW(path,IntPtr.Zero,0x1100);
+              if(mod==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+              try {
+                var open=Export<Open>(mod,"sb_open");
+                var close=Export<Release>(mod,"sb_close");
+                var free=Export<Release>(mod,"sb_free_string");
+                var status=Export<Status>(mod,"sb_status_json");
+                IntPtr handle=open(IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out _);
+                if(handle==IntPtr.Zero) throw new Exception("Native bridge open failed");
+                try {
+                  IntPtr json=status(handle);
+                  if(json==IntPtr.Zero) throw new Exception("Native status failed");
+                  try { return Marshal.PtrToStringUTF8(json); }
+                  finally { free(json); }
+                } finally { close(handle); }
+              } finally { FreeLibrary(mod); }
+            }
+          }
+          '@
+          $status = [BridgeBundleSmoke]::Run($dll) | ConvertFrom-Json
+          if ($status.signed_in -ne $false -or $null -ne $status.party -or $null -ne $status.identity) {
+            throw 'Unexpected signed-out snapshot'
+          }
+          Write-Host 'PASS: app-local bridge DLL loaded, opened, read signed-out state and closed without MinGW PATH or live service calls'
+      - name: Upload the Windows runtime bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: squaddock-party-bridge-windows
+          path: bundle/
+          if-no-files-found: error

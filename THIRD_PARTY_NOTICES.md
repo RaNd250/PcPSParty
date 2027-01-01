@@ -1,68 +1,52 @@
-# Third-party notices and upstream repositories
+# License and runtime notices
 
-SquadDock's original work is AGPL-3.0-or-later ([full license](LICENSE)).
-Previously released MIT material retains its permissions in [LICENSES/MIT.txt](LICENSES/MIT.txt).
-Each dependency retains its own copyright and license; the project license is not a relicensing of upstream code.
+The former Python/Tk client is retired from the active source tree. Its historical copyright/license notices below remain for provenance and prior distribution; they do not describe the current WinUI beta. The historical source/packaging is preserved at [commit 5a285a4](https://github.com/RaNd250/SquadDock/tree/5a285a43e240c51cec92e1cf864549d2c22697fb). The active WinUI native build recipe is [.github/workflows/party-bridge-windows-full.yml](.github/workflows/party-bridge-windows-full.yml); the exact current bundle is pinned by windows/packaging/native-bundle-pin.json.
 
-## Historical upstream code used in early development and research
+SquadDock is distributed under AGPL-3.0-or-later; see LICENSE. Previously distributed MIT-licensed original material retains its existing permissions and copyright notice in LICENSES/MIT.txt. The logo is independently authored and does not reproduce Sony or PlayStation branding.
 
-The main branch contains documentation only. This table records historical
-research milestones and their pinned dependencies, not the contents of the
-current Windows WinUI QA build. The historical isolated native audio and peer
-prototype did not connect to PSN, a live microphone, or the desktop UI. For
-the actual 2027.1.6.0 unsigned WinUI QA package, use its
-[exact source revision's third-party and runtime notices](https://github.com/RaNd250/SquadDock/blob/95ac818ed112aa43145d1a55a7c51262f1c787e4/THIRD_PARTY_NOTICES.md).
-Those identify the pinned Chiaki-ng-core source and redistributable runtime
-closure. Every dependency retains its own license; a public beta requires an
-exact distribution-license and corresponding-source audit.
+The Windows source installer copies only the original SquadDock files. It does not redistribute Python, Tcl/Tk, SDL2, PyInstaller, NSIS, PlayStation APKs, Chiaki-ng code, or any proprietary assets or account data.
 
-| Upstream repository | Version or revision | License | Research use |
-| --- | --- | --- | --- |
-| [chiaki-ng/chiaki-ng-core](https://github.com/chiaki-ng/chiaki-ng-core) | [d15662d](https://github.com/chiaki-ng/chiaki-ng-core/tree/d15662dce2b301b822911422d3f6dec84da98232) | [AGPL-3.0-or-later](https://github.com/chiaki-ng/chiaki-ng-core/blob/d15662dce2b301b822911422d3f6dec84da98232/LICENSE) | Four pure audio translation units, plus a restricted build-time derivative of its generic peer provider |
-| [xiph/opus](https://github.com/xiph/opus) | [1.5.2 / ddbe483](https://github.com/xiph/opus/tree/ddbe48383984d56acd9e1ab6a090c54ca6b735a6); system 1.3.1 for Linux tests | [BSD-style terms](https://opus-codec.org/license/) | Synthetic audio encoding/decoding |
-| [paullouisageneau/libdatachannel](https://github.com/paullouisageneau/libdatachannel) | [0.25.0 / af4d275](https://github.com/paullouisageneau/libdatachannel/tree/af4d275e6a61ba3da7ed83dec8d2edb63f51a2bc) | MPL-2.0 | Standard WebRTC transport research |
-| [paullouisageneau/libjuice](https://github.com/paullouisageneau/libjuice) | [9924b45](https://github.com/paullouisageneau/libjuice/tree/9924b454794e00237192c799b7d07d9c7b00af2e) | MPL-2.0 | ICE dependency in local-only peer QA |
-| [cisco/libsrtp](https://github.com/cisco/libsrtp) | [d33b8ff](https://github.com/cisco/libsrtp/tree/d33b8ffb1491a0b4b58a206889f09800cf7310ab) | BSD-style terms | SRTP dependency |
-| [paullouisageneau/usrsctp](https://github.com/paullouisageneau/usrsctp) | [6a768c4](https://github.com/paullouisageneau/usrsctp/tree/6a768c4618ca2442cfda21064075f84ff94c1863) | BSD-style terms | SCTP dependency |
-| [SergiusTheBest/plog](https://github.com/SergiusTheBest/plog) | [94899e0](https://github.com/SergiusTheBest/plog/tree/94899e0b926ac1b0f4750bfbd495167b4a6ae9ef) | MIT | Logging dependency |
-| [openssl/openssl](https://github.com/openssl/openssl) | [3.0.22 / a279090](https://github.com/openssl/openssl/tree/a279090b9cd6b682a5a178410765a63e619fa2d9) | Apache-2.0 | Cryptographic dependency in offline peer compile QA |
+Required host runtime: a separately installed Python 3.11+ with Tkinter. Runtime licenses and notices are supplied by the Python distributor; see [Python license](https://docs.python.org/3/license.html) and [Tcl/Tk license](https://www.tcl.tk/software/tcltk/license.html).
 
-Development evidence: [offline native audio](https://github.com/RaNd250/SquadDock/pull/4),
-[isolated peer QA](https://github.com/RaNd250/SquadDock/pull/6),
-and [unsigned integrated Windows QA](https://github.com/RaNd250/SquadDock/pull/7).
-The Linux synthetic peer test ran in an isolated loopback network. Windows
-peer QA compiles/links the provider, but intentionally refuses transport
-execution. These early isolated prototypes were not a working PlayStation Party service; they are not the current WinUI QA build.
+Bundled in the unsigned QA executable (not in this repository or the source installer): Pillow 13.0.0, the image library used for in-memory party avatar decoding, under the MIT-CMU license (copyright Secret Labs AB, Fredrik Lundh and contributors, and Jeffrey 'Alex' Clark and contributors; the file also carries the notices of its own bundled dependencies) — the full text shipped in the package is [LICENSES/Pillow-MIT-CMU.txt](LICENSES/Pillow-MIT-CMU.txt). Its wheel SHA-256 is pinned in the historical [packaging requirements](https://github.com/RaNd250/SquadDock/blob/5a285a43e240c51cec92e1cf864549d2c22697fb/packaging/windows/requirements-win-amd64.txt); PyInstaller embeds it in the package, and it is never installed on the target machine.
 
-## Historical runtime and build-tool projects
+If a future binary installer bundles runtimes or packaging tools, inventory the actual files and their versions and include their applicable license notices in that artifact before distribution. The current source installer does not claim to be a self-contained executable.
 
-- [python/cpython](https://github.com/python/cpython), [Python license](https://docs.python.org/3/license.html):
-  Python 3.11+ host runtime; Python 3.14.11 used for the unsigned portable QA build.
-- [tcltk/tcl](https://github.com/tcltk/tcl) and [tcltk/tk](https://github.com/tcltk/tk):
-  Tcl/Tk 9.0.5 in the portable QA build; [Tcl/Tk terms](https://www.tcl.tk/software/tcltk/license.html).
-- [libsdl-org/SDL](https://github.com/libsdl-org/SDL/tree/SDL2), [zlib license](https://github.com/libsdl-org/SDL/blob/SDL2/LICENSE.txt):
-  optional, separately installed SDL2 runtime for DualSense controller controls.
-- [pyinstaller/pyinstaller](https://github.com/pyinstaller/pyinstaller), version 6.22.3,
-  [license and distribution exception](https://pyinstaller.org/en/stable/license.html):
-  Windows portable packaging tool used in QA only. That historical unsigned QA executable
-  included Python/Tcl/Tk, not the native research libraries.
+PlayStation is a trademark of Sony Interactive Entertainment. SquadDock is an independent, unofficial research project. No affiliation, endorsement or sanctioned integration is implied.
 
-## Related projects surveyed, not copied
+Bundled in the unsigned QA executable (`bridge/` folder beside the executable): [chiaki-ng-core](https://github.com/chiaki-ng/chiaki-ng-core), AGPL-3.0-or-later, pinned at commit [cfbb8b2f98717cd20aa5af44c2c8930889b4021c](https://github.com/chiaki-ng/chiaki-ng-core/tree/cfbb8b2f98717cd20aa5af44c2c8930889b4021c), compiled into the research party bridge DLL together with its peer-connection stack. The corresponding source for the combined work is this repository at the recorded source revision plus the pinned upstream checkouts linked here and in the historical [Python QA workflow](https://github.com/RaNd250/SquadDock/blob/5a285a43e240c51cec92e1cf864549d2c22697fb/.github/workflows/pc-test-build.yml) and the active pinned native recipe. Retain upstream copyright and license notices and comply with the AGPL-3.0 source distribution requirements for the combined work. Do not assume additional app-store distribution permissions granted specifically to the upstream maintainers apply to SquadDock.
 
-- [chiaki-ng/chiaki-ng](https://github.com/chiaki-ng/chiaki-ng) and
-  [chiaki-ng/chiaki-ng-swift](https://github.com/chiaki-ng/chiaki-ng-swift):
-  related implementations surveyed for architecture and interoperability.
-- [isFakeAccount/psnawp](https://github.com/isFakeAccount/psnawp) and
-  [speedsorcererdev/PlayStation-Party](https://github.com/speedsorcererdev/PlayStation-Party):
-  research leads, not included or linked.
+The bundled bridge's peer stack and runtime closure (versions, URLs and SHA-256 digests pinned in the historical [Python QA workflow](https://github.com/RaNd250/SquadDock/blob/5a285a43e240c51cec92e1cf864549d2c22697fb/.github/workflows/pc-test-build.yml) and the active pinned native recipe, mirroring chiaki-ng-swift's pinned dependency recipe): [libdatachannel](https://github.com/paullouisageneau/libdatachannel) v0.24.6 and [libjuice](https://github.com/paullouisageneau/libjuice) v1.7.4, Mozilla Public License 2.0; [libsrtp](https://github.com/cisco/libsrtp) v2.8.1, BSD 3-clause; [usrsctp](https://github.com/paullouisageneau/usrsctp) fork commit fec583d54493f879d2ae44a743423bf8a04371ab, BSD 2-clause; [plog](https://github.com/SergiusTheBest/plog) 1.1.11, MIT (header-only). The bridge additionally imports MSYS2 mingw64 runtime libraries: curl (curl license), OpenSSL (Apache-2.0), zlib (zlib license), Opus (BSD 3-clause), and the MinGW-w64 GCC runtime DLLs (GPL-3.0-or-later with the GCC Runtime Library Exception). The bundled curl DLL carries its MSYS2 backends as separate shared libraries, copied with their full transitive closure: libpsl (MIT), libidn2 and libunistring (GNU LGPL/GPL terms; use the actual package notices), libnghttp2/libnghttp3 (MIT), libngtcp2 + libngtcp2_crypto_ossl (MIT), libssh2 (BSD 3-clause), libzstd (BSD 2-clause), brotli decoders (MIT/BSD) and zlib (zlib license). libjuice.dll ships as a shared library; libdatachannel, libsrtp2 and usrsctp are linked statically into the bridge DLL. Windows system DLLs (kernel32, ws2_32, bcrypt, msvcrt, ...) resolve on the target machine and are not bundled.
 
-No proprietary PlayStation APK, source, branded asset, credential or account
-data is distributed. No Discord or TeamSpeak implementation is copied.
+Research adapter (not bundled): `native/chiaki-offline` optionally compiles four pure-audio translation units from the pinned chiaki-ng-core checkout d15662dce2b301b822911422d3f6dec84da98232 and links a separately provided Opus library for synthetic QA. No upstream code or binary is included in this repository or installer. Any combined distribution must comply with AGPL-3.0-or-later and corresponding source, retain upstream credits/license terms, and include all applicable Opus/runtime dependency notices. See the [adapter documentation](native/chiaki-offline/README.md).
 
-Before distributing any combined binary, verify the exact dependency inventory,
-include all applicable copyright and license notices and provide corresponding
-source and build instructions as required by the respective licenses.
-Upstream-specific permissions do not automatically apply to SquadDock.
+Unsigned portable QA package (not released): PyInstaller 6.22.3 bundles Python and Tcl/Tk for a test-only Windows x64 executable. The [PyInstaller license](https://pyinstaller.org/en/stable/license.html) includes a distribution exception. Build-tool versions and hashes are pinned in the historical [packaging requirements](https://github.com/RaNd250/SquadDock/blob/5a285a43e240c51cec92e1cf864549d2c22697fb/packaging/windows/requirements-win-amd64.txt). Its output includes the project's AGPL and historical MIT notices, Python distribution license, Tcl/Tk core terms and an inventory. It bundles the research party bridge and its peer-stack/runtime closure in `bridge/` under the notices above; it excludes SDL2, the separate chiaki-offline research adapter binaries and any real service credentials. A final audit of all redistributable runtime libraries, source availability, and notices is required before public distribution.
 
-PlayStation is a trademark of Sony Interactive Entertainment. SquadDock is
-independent and unofficial and is not affiliated with or endorsed by Sony.
+Optional Windows local level test: uses the operating-system WinMM.dll through Python's standard-library ctypes. The API bindings are independently authored against [Microsoft Win32 API documentation](https://learn.microsoft.com/en-us/windows/win32/multimedia/managing-waveform-audio-recording). No WinMM binaries, new embedded third-party source, or optional library are redistributed by this change. The diagnostic remains separate from the Chiaki/Opus synthetic adapter.
+
+
+### NAudio.WinMM / NAudio.Core (2.2.1)
+
+Windows audio backend for the WinUI client, pinned to the .NET 8-compatible 2.x packages. NAudio is MIT-licensed by Mark Heath and contributors. Official source and license: https://github.com/naudio/NAudio/tree/v2.2.1 ; package: https://www.nuget.org/packages/NAudio.WinMM/2.2.1.
+
+
+### Windows WinUI 3 portable QA package (single intended Windows client)
+
+The 1.6 QA native bundle was pinned by archive SHA-256 e3ae0472b1bd38192da68255b836729a5f392c36f58bc0ad6b58bf2b59377672 and native tree ce1b09df3c8da9bede634c4ad83c1135b4a7044e; this historical pin remains on the original commit. The 1.7 WinUI candidate instead pins the independently verified immutable GitHub Actions artifact and exact 23 DLL closure in [windows/packaging/native-bundle-pin.json](windows/packaging/native-bundle-pin.json). The original artifact's package provenance, per-DLL checksums and 36 upstream/runtime license files are preserved. The sole absent installed-license marker for MSYS2 libidn2 2.3.8-5 is resolved by separately pinned exact source-package and license companions, including the complete corresponding MSYS2 source archive, official GNU source checksums and verified binary-package provenance. The distributor retains the original marker and documents its resolution rather than mutating the artifact. The older Python QA notices describe its historical bundle, not this WinUI package. We use no proprietary PS App source or artwork.
+
+The self-contained Windows application includes [.NET 8 runtime](https://github.com/dotnet/runtime) (MIT and distribution notices), [Windows App SDK 1.6.250108002](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/1.6.250108002) (package and redistributable runtime terms; [open-source project](https://github.com/microsoft/WindowsAppSDK)), NAudio.WinMM/Core 2.2.1 (MIT text included), and resolved NuGet/runtime dependencies. Package-provided license/notice files, where available locally in the CI restore, are copied into RuntimeNotices alongside SquadDock's LICENSE, historical MIT notice, changelog, and this document. A complete distribution-license audit and corresponding-source availability remain prerequisites for any public release; this unsigned artifact is user QA only.
+
+
+For a newly compiled Windows bridge QA bundle, its exact DLL closure and checksums are recorded in SHA256SUMS.txt. PACKAGE-PROVENANCE.txt identifies the actual MSYS2 packages, versions and their reported licenses/URLs; the bundle carries the installed available license files and root licenses of pinned linked/header-only source archives. Missing package-specific texts are explicitly flagged for review before any public beta. No previously validated bundle is silently overwritten. A clean-path DLL load and signed-out status test is mandatory.
+
+Inno Setup 6.7.4 (unmodified, Jordan Russell/Martijn Laan) is the unsigned WinUI beta installer compiler. The exact upstream license text is included: [Inno Setup license](windows/legal/InnoSetup-LICENSE.txt). Its immutable official compiler package SHA-256 and source reference are documented in [Windows installer](docs/windows-installer.md).
+
+### Corresponding-source access for the reviewed 1.7 MinGW closure
+Exact native workflow/source tree and pinned peer/core dependency recipes are recorded in BRIDGE-BUNDLE-INFO.txt and BRIDGE-PIN.json. The installed package versions in BRIDGE-PACKAGE-PROVENANCE.txt identify the source releases; the following exact MSYS2 source-only archives were cross-checked against the package pages, in addition to the complete libidn2 source archive included with its companion notices:
+
+- GCC libgcc/libstdc++ 16.2.0-9: https://mirror.msys2.org/mingw/sources/mingw-w64-gcc-16.2.0-9.src.tar.zst
+- libiconv 1.19.1-1: https://mirror.msys2.org/mingw/sources/mingw-w64-libiconv-1.19.1-1.src.tar.zst
+- gettext-runtime 1.0-2: https://mirror.msys2.org/mingw/sources/mingw-w64-gettext-1.0-2.src.tar.zst
+- libunistring 1.5-1: https://mirror.msys2.org/mingw/sources/mingw-w64-libunistring-1.5-1.src.tar.zst
+
+Do not distribute a binary without preserving the applicable corresponding-source access and copyright/license notices. These source archive links identify exact package versions; they are not claims of independent archive-hash verification except for the included, verified libidn2 source package.
