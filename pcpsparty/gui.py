@@ -364,6 +364,9 @@ class PartyWindow:
         self.party_busy = False
         self.party_note = ""
         self.party_last_status = None
+        # One automatic friends load per sign-in session (see
+        # _auto_friends_after_signin); resets when the bridge signs out.
+        self._auto_friends_started = False
         self.party_events: "queue.Queue[tuple]" = queue.Queue()
         self.party_timer = None
         # The party section is identical frozen and unfrozen: a packaged
@@ -693,6 +696,7 @@ class PartyWindow:
                 self.party_last_status = self.party_bridge.status()
             except Exception:
                 self.party_last_status = None
+            self._auto_friends_after_signin()
             if self.party_note:
                 self.party_status.set(self.party_note)
             else:
@@ -926,6 +930,25 @@ class PartyWindow:
     def party_send_silence(self):
         bridge = self.party_bridge
         self._party_call(lambda: bridge.send_microphone_frame(squadbridge.silence_frame()))
+
+    def _auto_friends_after_signin(self):
+        """Load the friends list automatically once per sign-in session.
+
+        Both sign-in paths (NPSSO and code approval) end with the bridge
+        reporting signed_in, and _poll_party re-reads that status here while
+        idle, so this single transition check covers both completions without
+        hooking each one. One attempt per session; if it fails, the manual
+        "Load friends" button stays available (no hot retry loop).
+        """
+        signed_in = bool((self.party_last_status or {}).get("signed_in"))
+        if not signed_in:
+            self._auto_friends_started = False
+            return
+        if (self._auto_friends_started or self.party_busy
+                or self.party_bridge is None or self.exiting):
+            return
+        self._auto_friends_started = True
+        self.party_refresh_friends_clicked()
 
     def party_refresh_friends_clicked(self):
         bridge = self.party_bridge
