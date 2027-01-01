@@ -22,13 +22,14 @@ public sealed class LocalActionHistory
 {
     public const int Limit = 200;
     private const int MaxBytes = 512 * 1024;
-    private readonly string _path;
+    private readonly string? _path;
     private readonly List<HistoryEntry> _entries = new();
     public bool StorageAvailable { get; private set; } = true;
     public IReadOnlyList<HistoryEntry> Entries => _entries.ToArray();
-    public LocalActionHistory(string path)
+    public LocalActionHistory(string? path)
     {
         _path = path;
+        if (path is null) { StorageAvailable = false; return; }
         try
         {
             if (!File.Exists(path)) return;
@@ -53,11 +54,13 @@ public sealed class LocalActionHistory
     public void Clear()
     {
         _entries.Clear();
+        if (_path is null) { StorageAvailable = false; return; }
         try { File.Delete(_path); StorageAvailable = true; }
         catch (Exception) { StorageAvailable = false; }
     }
     private void Save()
     {
+        if (_path is null) { StorageAvailable = false; return; }
         string tmp = _path + ".tmp";
         try
         {

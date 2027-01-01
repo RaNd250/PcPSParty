@@ -318,8 +318,25 @@ jobs:
           $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
           [xml]$project = Get-Content 'windows/src/SquadDock.Windows/SquadDock.Windows.csproj' -Raw
           $version = [string]($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          # Actual normal app entry, with disposable synthetic legacy profile only.
+          $old = Join-Path $env:LOCALAPPDATA 'SquadDock'
+          $new = Join-Path $env:LOCALAPPDATA 'Squadock'
+          if ((Test-Path $old) -or (Test-Path $new)) { throw 'Storage migration test requires a fresh disposable user profile.' }
+          New-Item -ItemType Directory -Force -Path (Join-Path $old 'Diagnostics') | Out-Null
+          [IO.File]::WriteAllText((Join-Path $old 'action-history.json'), '[{"Timestamp":"2027-01-01T00:00:00+00:00","Action":0,"Result":1,"Count":null}]')
+          [IO.File]::WriteAllText((Join-Path $old 'Diagnostics\diagnostics.jsonl'), '{"synthetic":true}')
+          [IO.File]::WriteAllBytes((Join-Path $old 'startup-update-check'), [byte[]]@(0)) # opt-out; no network
+          [IO.File]::WriteAllText((Join-Path $old 'tokens.bin'), 'synthetic opaque non-credential fixture')
+          [IO.File]::WriteAllText((Join-Path $old 'qa-unrelated.txt'), 'preserve')
+          $historyHash=(Get-FileHash (Join-Path $old 'action-history.json')).Hash
+          $diagnosticsHash=(Get-FileHash (Join-Path $old 'Diagnostics\diagnostics.jsonl')).Hash
           & ./windows/tests/smoke-desktop.ps1 -Executable $exe -ExpectedVersion $version -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-ui-smoke')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash (Join-Path $new 'action-history.json')).Hash -cne $historyHash -or (Get-FileHash (Join-Path $new 'Diagnostics\diagnostics.jsonl')).Hash -cne $diagnosticsHash) { throw 'Actual normal app did not preserve migrated history/diagnostics bytes.' }
+          if (Test-Path (Join-Path $old 'action-history.json')) { throw 'Legacy history was not relocated.' }
+          if ((Get-Content (Join-Path $new 'storage-migration-v1.done') -Raw) -ne 'complete' -or [IO.File]::ReadAllBytes((Join-Path $new 'startup-update-check'))[0] -ne 0) { throw 'Migration marker or prior explicit opt-out not preserved.' }
+          if (!(Test-Path (Join-Path $old 'tokens.bin')) -or (Test-Path (Join-Path $new 'tokens.bin')) -or (Get-Content (Join-Path $old 'qa-unrelated.txt') -Raw) -ne 'preserve') { throw 'Migration touched excluded legacy files.' }
+          Write-Host 'PASS: actual normal app launch migrated one-d local paths byte-for-byte, preserved opt-out, left opaque token fixture and unknown files untouched.'
 
       - name: Build separate synthetic UI fixture (never upload executable)
         shell: pwsh
