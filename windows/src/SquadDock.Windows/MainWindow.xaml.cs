@@ -36,7 +36,10 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private const bool ConversationTabEnabled = false;
 
-    private const double TwoColumnWidthThreshold = 620;
+    private const double TwoColumnWidthThreshold = 720;
+    private const int StartupWidthDip = 760, StartupHeightDip = 660;
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(nint hwnd);
 
     private readonly AccountViewModel _accountViewModel;
     private readonly PartyViewModel _partyViewModel;
@@ -118,6 +121,7 @@ public sealed partial class MainWindow : Window
         _partyViewModel.PropertyChanged += (_, _) => UpdatePartyUi();
         _friendsViewModel.PropertyChanged += (_, _) => UpdateFriendsUi();
 
+        SetCompactStartupSize();
         UpdateAccountUi();
         UpdatePartyUi();
         UpdateFriendsUi();
@@ -151,6 +155,21 @@ public sealed partial class MainWindow : Window
 #endif
         };
         if (_updatePreference.Enabled) DispatcherQueue.TryEnqueue(async () => await CheckUpdatesAsync());
+    }
+
+    private void SetCompactStartupSize()
+    {
+        // AppWindow sizes use physical pixels; scale the compact DIP size to the
+        // current monitor and cap it to the usable work area. Never maximize.
+        try
+        {
+            var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+            double scale = Math.Max(96u, GetDpiForWindow(WindowNative.GetWindowHandle(this))) / 96.0;
+            int width = Math.Min((int)Math.Round(StartupWidthDip * scale), area.Width);
+            int height = Math.Min((int)Math.Round(StartupHeightDip * scale), area.Height);
+            if (width > 0 && height > 0) AppWindow.Resize(new global::Windows.Graphics.SizeInt32(width, height));
+        }
+        catch (Exception) { /* Default system size remains a safe fallback. */ }
     }
 
     private void StartupUpdates_Click(object sender, RoutedEventArgs e)
@@ -534,13 +553,13 @@ public sealed partial class MainWindow : Window
         if (!confirmed) return;
         FriendInfo? current = selection.ResolveConfirmed(confirmed, _partyViewModel.PartyId, _friendsViewModel.Friends);
         if (current is null || !CanInviteOneFriend(current))
-        { InviteResultText.Text = "Party or friend list changed; choose again."; return; }
+        { InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Party or friend list changed; choose again."; return; }
         await RunOperation(async () =>
         {
-            InviteResultText.Text = "Sending selected invitation…";
+            InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Sending selected invitation…";
             bool ok = await _friendsViewModel.InviteFriendsAsync(new[] { current }, _accountViewModel, _partyViewModel);
             Log(HistoryAction.InviteFriends, ok ? HistoryResult.Succeeded : HistoryResult.Failed, 1);
-            InviteResultText.Text = _friendsViewModel.StatusMessage;
+            InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = _friendsViewModel.StatusMessage;
         });
     }
     private async void RefreshFriendsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshFriendsAsync);
@@ -551,7 +570,7 @@ public sealed partial class MainWindow : Window
     {
         if (!_accountViewModel.IsSignedIn || !_partyViewModel.CanInvite || _partyViewModel.PartyId is not string confirmedParty || _operation) return;
         FriendInfo[] available = _friendsViewModel.Friends.ToArray();
-        if (available.Length == 0) { InviteResultText.Text = "Refresh friends before inviting."; return; }
+        if (available.Length == 0) { InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Refresh friends before inviting."; return; }
         var list = new ListView { ItemsSource = available, SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 330, ItemTemplate = (DataTemplate)MainRoot.Resources["FriendRowTemplate"] };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, "Invite friend choices");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(list, "InviteFriendsChoices");
@@ -562,13 +581,13 @@ public sealed partial class MainWindow : Window
         list.SelectionChanged += (_, _) => { int count = list.SelectedItems.Count; dialog.IsPrimaryButtonEnabled = count > 0; dialog.PrimaryButtonText = count > 0 ? $"Send {count} invitation(s)" : "Send invitations"; };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
         FriendInfo[] selected = list.SelectedItems.OfType<FriendInfo>().ToArray();
-        if (_partyViewModel.PartyId != confirmedParty) { InviteResultText.Text = "Party changed; select friends again."; return; }
+        if (_partyViewModel.PartyId != confirmedParty) { InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Party changed; select friends again."; return; }
         await RunOperation(async () =>
         {
-            InviteResultText.Text = "Sending selected invitations…";
+            InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Sending selected invitations…";
             bool ok = await _friendsViewModel.InviteFriendsAsync(selected, _accountViewModel, _partyViewModel);
             Log(HistoryAction.InviteFriends, ok ? HistoryResult.Succeeded : HistoryResult.Failed, selected.Length);
-            InviteResultText.Text = _friendsViewModel.StatusMessage;
+            InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = _friendsViewModel.StatusMessage;
         });
     }
 
@@ -659,6 +678,12 @@ public sealed partial class MainWindow : Window
         { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Failed); }
         bool signedIn = _accountViewModel.IsSignedIn;
         AccountIdentity? identity = signedIn ? _accountViewModel.Identity : null;
+        string identityLabel = identity?.Title ?? (signedIn ? "Signed in · profile unavailable" : "Not signed in");
+        SignedInIdentityText.Text = identityLabel;
+        Title = $"SquadDock {_runningVersion}" + (signedIn ? $" | {identityLabel}" : string.Empty);
+#if SQUADDOCK_QA_FIXTURE
+        Title += " — synthetic QA fixture";
+#endif
         AccountHeroTitle.Text = identity?.Title ?? (signedIn ? "Signed in" : "Connect your PlayStation account");
         AccountHeroDetail.Text = signedIn
             ? identity is null ? "Connected. Profile details are unavailable from this bridge snapshot." : "Connected to PlayStation Network."
@@ -670,6 +695,7 @@ public sealed partial class MainWindow : Window
             Nav.SelectedItem = PartyFriendsNavItem;
         AccountStatusText.Text = _accountViewModel.StatusMessage;
         ApprovalStatusText.Text = _accountViewModel.QrStatusMessage;
+        ApprovalStatusText.Visibility = string.IsNullOrWhiteSpace(ApprovalStatusText.Text) ? Visibility.Collapsed : Visibility.Visible;
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn;
         OpenApprovalButton.IsEnabled = _accountViewModel.CanOpenQrApprovalUrl;
         CancelApprovalButton.IsEnabled = _accountViewModel.CanCancelQrSignIn;
@@ -692,6 +718,7 @@ public sealed partial class MainWindow : Window
         RosterTitleText.Text = $"Party members ({_partyViewModel.Members.Count})";
         RosterEmptyText.Text = _partyViewModel.InParty ? "Waiting for participant details." : "Join a party to see its participants.";
         RosterEmptyText.Visibility = _partyViewModel.Members.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        PartyMembersList.Visibility = _partyViewModel.Members.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(PartyMembersList.ItemsSource, _partyViewModel.Members))
             PartyMembersList.ItemsSource = _partyViewModel.Members;
         UpdateControls();
@@ -704,6 +731,8 @@ public sealed partial class MainWindow : Window
         FriendsTitleText.Text = $"Friends ({_friendsViewModel.Friends.Count})";
         InvitationsTitleText.Text = $"Incoming invitations ({_friendsViewModel.Invitations.Count})";
         _partyViewModel.MergeFriendAvatars(_friendsViewModel.Friends);
+        FriendsList.Visibility = _friendsViewModel.Friends.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        InvitationsList.Visibility = _friendsViewModel.Invitations.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(FriendsList.ItemsSource, _friendsViewModel.Friends))
             FriendsList.ItemsSource = _friendsViewModel.Friends;
         if (!ReferenceEquals(InvitationsList.ItemsSource, _friendsViewModel.Invitations))
@@ -717,7 +746,7 @@ public sealed partial class MainWindow : Window
         if (_accountViewModel is null || _partyViewModel is null) return;
         bool signedIn = _accountViewModel.IsBridgeAvailable && _accountViewModel.IsSignedIn;
         bool available = signedIn && _partyViewModel.PartyAvailable && _partyViewModel.StatusKnown;
-        StatusHeaderMessage.Text = signedIn ? (_partyViewModel.CanInvite ? "Signed in · party ready for invitations." : "Signed in · " + _partyViewModel.StateSummary) :
+        StatusHeaderMessage.Text = signedIn ? (_partyViewModel.CanInvite ? "Party ready for invitations." : _partyViewModel.StateSummary) :
             _accountViewModel.StatusMessage.Contains("unavailable", StringComparison.OrdinalIgnoreCase) ? "Account status unavailable — checking bridge." : "Connect your account to manage parties and friends.";
         bool party = available && !_operation && !_accountViewModel.IsQrSignInActive;
         bool live = signedIn && _partyViewModel.IsLive;

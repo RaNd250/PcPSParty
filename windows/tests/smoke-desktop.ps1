@@ -116,7 +116,10 @@ try {
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $process.MainWindowHandle }
         return $null
     } 'normal WinUI main window appeared' 40
-    Resize-Window $hwnd 1180 820
+    $initial = [SquadDockSmokeWindow+Rect]::new()
+    if (-not [SquadDockSmokeWindow]::GetWindowRect($hwnd,[ref]$initial)) { throw 'No initial window bounds' }
+    Write-Host ('Startup window: {0}x{1}' -f ($initial.Right-$initial.Left),($initial.Bottom-$initial.Top))
+    if (($initial.Right-$initial.Left) -gt [System.Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea.Width) { throw 'Startup window exceeds work area' }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
     Write-Host "Visible window title: $($root.Current.Name)"
@@ -124,6 +127,10 @@ try {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
         $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
         $null = Wait-Until { Visible-Name $root 'Signed in as QA You' } 'fixture cached self identity before party entry'
+        $null = Wait-Until { Visible-Name $root 'PlayStation profile avatar' } 'real decoded synthetic avatar'
+        if (-not $root.Current.Name.Contains('Signed in as QA You')) { throw 'Missing verified identity in title' }
+        Save-Screenshot $hwnd '00-compact-default-account'
+        Resize-Window $hwnd 1180 820
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
