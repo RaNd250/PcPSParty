@@ -197,7 +197,7 @@ function Find-LaunchCheckbox($Wizard) {
 }
 function Wait-MaintenanceReleased {
     $null=Wait-Ui {
-        foreach($name in @('Local\SquadDock.Windows.Maintenance','Global\SquadDock.Windows.Maintenance')) {
+        foreach($name in @('Local\SquadDock.Windows.Maintenance','Global\SquadDock.Windows.MachineMaintenance')) {
             $m=$null
             if([System.Threading.Mutex]::TryOpenExisting($name,[ref]$m)) { $m.Dispose(); return $false }
         }
@@ -304,7 +304,20 @@ try {
     $mutex = [System.Threading.Mutex]::new($false,'Local\SquadDock.Windows.Running')
     try { Invoke-Checked $Installer $opts $false } finally { $mutex.Dispose() }
     if (Test-Path -LiteralPath $root) { throw 'Blocked install unexpectedly created application directory.' }
-    $globalMutex=[System.Threading.Mutex]::new($false,'Global\SquadDock.Windows.Maintenance')
+    # Session 0 can resolve both Global and Local to the same namespace.
+    # Check the two distinct basenames coexist even in one shared namespace.
+    $machineNew=$false; $localNew=$false
+    $machineProbe=[System.Threading.Mutex]::new($false,'Global\SquadDock.Windows.MachineMaintenance',[ref]$machineNew)
+    $localProbe=$null
+    try {
+        $localProbe=[System.Threading.Mutex]::new($false,'Global\SquadDock.Windows.Maintenance',[ref]$localNew)
+        if (!$machineNew -or !$localNew) { throw 'Machine and local marker basenames alias or already exist.' }
+        Write-Host 'PASS: machine/local marker basenames are independent in one shared namespace (Session 0 alias regression).'
+    } finally { if($localProbe){$localProbe.Dispose()}; $machineProbe.Dispose() }
+    $localMaintenance=[System.Threading.Mutex]::new($false,'Local\SquadDock.Windows.Maintenance')
+    try { Invoke-Checked $Installer $opts $false } finally { $localMaintenance.Dispose() }
+    if (Test-Path -LiteralPath $root) { throw 'Local maintenance blocker unexpectedly installed files.' }
+    $globalMutex=[System.Threading.Mutex]::new($false,'Global\SquadDock.Windows.MachineMaintenance')
     try { Invoke-Checked $Installer $opts $false } finally { $globalMutex.Dispose() }
     if (Test-Path -LiteralPath $root) { throw 'Global maintenance blocker unexpectedly installed files.' }
     Invoke-Checked $Installer $opts

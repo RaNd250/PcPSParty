@@ -61,7 +61,9 @@ Filename: "{app}\SquadDock.Windows.exe"; Parameters: "--post-install-launch"; Wo
 const
   RunningMutex = 'Local\SquadDock.Windows.Running';
   MaintenanceMutex = 'Local\SquadDock.Windows.Maintenance';
-  GlobalMaintenanceMutex = 'Global\SquadDock.Windows.Maintenance';
+  { Session 0 aliases Local and Global namespaces: distinct base names
+    are required even when their prefixes differ. }
+  GlobalMaintenanceMutex = 'Global\SquadDock.Windows.MachineMaintenance';
   ErrorAlreadyExists = 183;
 
 { Inno 6.7.4 emits Setup.e32 (32-bit), including x64 install mode. }
@@ -105,6 +107,7 @@ var
 begin
   Handle := CreateMaintenanceHandle(0, 0, Name);
   CreateError := DLLGetLastError;
+  Log('Maintenance marker ' + Name + ': handle valid=' + IntToStr(Ord(Handle <> 0)) + ', Win32 error=' + IntToStr(CreateError));
   Result := (Handle <> 0) and (CreateError <> ErrorAlreadyExists);
 end;
 
