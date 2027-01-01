@@ -150,6 +150,32 @@ try {
         $send.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Until { Visible-Name $root 'Invitations sent to 2 selected friend(s).' } 'fake-only confirmed CSV invite'
         Save-Screenshot $hwnd '08-synthetic-invite-result'
+        # Select the action from QA Alice's own row, not an arbitrary matching button.
+        $aliceAction = Wait-Until {
+            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+            foreach ($row in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                if ((By-Name $row 'QA Alice').Count -gt 0) {
+                    $action = Visible-Name $row 'Friend actions'
+                    if ($action) { return $action }
+                }
+            }
+            return $null
+        } 'specific QA Alice friend row action'
+        $aliceAction.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $inviteMenu = Wait-Until {
+            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
+            foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+                if ($item.Current.Name -like 'Invite to current party*' -and -not $item.Current.IsOffscreen) { return $item }
+            }
+            return $null
+        } 'single invite context menu'
+        $inviteMenu.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { Visible-Name $root 'Invite friend?' } 'single friend confirmation'
+        $null = Wait-Until { Visible-Name $root 'Send one invitation to QA Alice for your current party?' } 'confirmed exact friend'
+        Invoke-Name $root 'Send invitation'
+        $null = Wait-Until { Visible-Name $root 'Invitations sent to 1 selected friend(s).' } 'confirmed fixture one-friend invite'
+        Save-Screenshot $hwnd '08a-synthetic-single-invite'
+
         Invoke-Name $root 'Show overlay'
         $desktop = [System.Windows.Automation.AutomationElement]::RootElement
         $overlay = Wait-Until { Visible-Name $desktop 'SquadDock Party' } 'app-owned overlay'

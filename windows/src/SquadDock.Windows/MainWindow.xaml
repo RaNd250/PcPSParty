@@ -41,7 +41,13 @@
                     <Border Background="#729DDA" Width="6" Height="26" CornerRadius="3"/>
                     <TextBlock x:Name="StatusHeaderTitle" Text="SquadDock" FontWeight="SemiBold" FontSize="16" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
                 </StackPanel>
-                <TextBlock Grid.Column="1" x:Name="StatusHeaderMessage" Text="Connect your account to manage parties and friends." TextWrapping="Wrap" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
+                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock x:Name="StatusHeaderMessage" Text="Connect your account to manage parties and friends." TextWrapping="Wrap" Foreground="{ThemeResource SquadDockHeaderTextBrush}" />
+                    <StackPanel x:Name="RecordingHeaderPanel" Spacing="4" Visibility="Collapsed">
+                        <TextBlock Text="● RECORDING PARTY VOICE" TextWrapping="Wrap" FontWeight="Bold" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center" AutomationProperties.Name="Party voice recording active" />
+                        <Button Content="Stop recording" Click="StopRecording_Click" />
+                    </StackPanel>
+                </StackPanel>
             </Grid>
         </Border>
 
@@ -176,6 +182,12 @@
                                         </Grid>
                                         <Slider x:Name="PartyVolumeSlider" Header="Party playback volume (100%)" AutomationProperties.Name="Party playback volume" Minimum="0" Maximum="100" Value="100" StepFrequency="5" ValueChanged="PartyVolumeChanged" />
                                         <Button x:Name="SilenceButton" Content="Send test silence" IsEnabled="False" Click="Silence_Click" />
+                                        <TextBlock Text="Voice recording" FontWeight="SemiBold" />
+                                        <TextBlock x:Name="RecordingStatusText" Text="Record incoming party voice only. Your microphone is not recorded." TextWrapping="Wrap" />
+                                        <StackPanel Orientation="Horizontal" Spacing="8">
+                                            <Button x:Name="StartRecordingButton" Content="Voice record" IsEnabled="False" Click="StartRecording_Click" />
+                                            <Button x:Name="StopRecordingButton" Content="Stop recording" IsEnabled="False" Click="StopRecording_Click" />
+                                        </StackPanel>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource PartyCardStyle}">
@@ -183,7 +195,19 @@
                                         <TextBlock x:Name="FriendsTitleText" Text="Friends (0)" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <TextBlock x:Name="FriendsStatusText" Text="Sign in to load friends." TextWrapping="Wrap" Opacity="0.75" />
                                         <Button x:Name="RefreshFriendsButton" Content="Refresh friends" IsEnabled="False" Click="RefreshFriendsButton_Click" />
-                                        <ListView x:Name="FriendsList" MaxHeight="240" SelectionMode="None" ItemTemplate="{StaticResource FriendRowTemplate}" />
+                                        <ListView x:Name="FriendsList" MaxHeight="240" SelectionMode="None">
+                                            <ListView.ItemTemplate><DataTemplate>
+                                                <Grid ColumnSpacing="9" Padding="4,4" Background="Transparent" ContextRequested="Friend_ContextRequested">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <controls:AvatarView Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="36" Height="36" />
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding PresenceGlyph}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" AutomationProperties.AccessibilityView="Raw" />
+                                                        <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Content="⋯" AutomationProperties.Name="Friend actions" VerticalAlignment="Center" Click="FriendActions_Click" />
+                                                </Grid>
+                                            </DataTemplate></ListView.ItemTemplate>
+                                        </ListView>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource PartyCardStyle}">

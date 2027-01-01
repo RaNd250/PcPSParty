@@ -35,11 +35,34 @@ internal static class SelfTest
             CheckSquadBridgeExports(),
             CheckPsnAuthorizeUrl(),
             CheckXamlResourcesPresent(),
+            CheckVoiceRecording(),
         };
 
         bool ok = checks.All(c => c.Passed);
         Console.WriteLine(BuildSummaryJson(ok, checks));
         return ok ? 0 : 1;
+    }
+
+    private static (string, bool, string) CheckVoiceRecording()
+    {
+        // Synthetic PCM only in a unique temporary directory; no operator's Documents, devices or PSN.
+        string root = Path.Combine(Path.GetTempPath(), "SquadDock-voice-smoke-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var recording = SquadDock.Core.Audio.PartyVoiceRecording.TryStart(root, DateTimeOffset.UtcNow, true, out _);
+            if (recording is null || !recording.TryAppend(new byte[] { 1, 2, 3, 4 }))
+                return ("voiceRecording", false, "synthetic recorder unavailable");
+            recording.Finish();
+            byte[] wave = File.ReadAllBytes(recording.FilePath);
+            bool valid = recording.IsFinalized && !recording.IsActive && wave.Length == 48 &&
+                wave.AsSpan(0, 4).SequenceEqual("RIFF"u8) && wave.AsSpan(8, 4).SequenceEqual("WAVE"u8) &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(wave.AsSpan(24, 4)) == 48000 &&
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(wave.AsSpan(40, 4)) == 4 &&
+                wave.AsSpan(44).SequenceEqual(new byte[] { 1, 2, 3, 4 });
+            return ("voiceRecording", valid, valid ? "synthetic WAV finalized" : "invalid synthetic WAV");
+        }
+        catch (Exception) { return ("voiceRecording", false, "synthetic WAV check failed"); }
+        finally { try { if (Directory.Exists(root)) Directory.Delete(root, true); } catch { } }
     }
 
     private static (string, bool, string) CheckCoreAssemblyLoaded()

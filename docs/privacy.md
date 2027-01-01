@@ -18,6 +18,25 @@ The native bridge can contact PSN. Offline tests need no account.
   or **Leave** to stop capture. Speaker mute only affects local output.
   Closing the Windows window can leave the party and capture active in
   the tray. Use **File → Exit** to quit.
+- **Voice record** (WinUI client) is off by default. It requires a confirmed
+  live party, a known participant roster, audible local party playback and an
+  explicit confirmation that everyone has been informed and agrees. It records
+  only the mixed incoming party PCM submitted to the existing playback buffer
+  before local volume adjustment (not system audio, your microphone, or separately
+  identified talkers). It never opens a microphone or starts transmission to make
+  a recording. The app shows a visible recording indicator, tray tooltip and
+  Stop recording control. A reported party or participant change, loss of party
+  status, speaker mute/zero volume/stop or device error, sign-out, leave or closing
+  or hiding the window via its X control stops the recording and finalizes
+  accepted audio. A new recording always requires fresh confirmation. Files are
+  standard WAV under the Windows Documents known folder, in
+  `Sound recordings/Squadock_<timestamp>.wav`, with a suffix if needed to avoid
+  overwriting. The app does not upload or automatically delete recordings;
+  the Windows Documents folder may be redirected or synced by your OS settings.
+  Delete recordings manually in File Explorer when no longer needed. Do not
+  record unless every participant agrees; stop immediately if anyone withdraws
+  consent. The client cannot verify remote agreement or detect a roster change
+  before it receives an updated party status.
 - The separate Windows-only local microphone test opens a Windows-selected
   recording input only after clicking Start in its visible dialog. It computes
   a scalar peak level from four short volatile PCM buffers; completed buffers

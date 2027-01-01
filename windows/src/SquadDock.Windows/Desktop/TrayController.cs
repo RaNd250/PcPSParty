@@ -31,9 +31,9 @@ internal sealed class TrayController : IDisposable
         if (_installed) _added = Send(Add);
     }
 
-    public void SetMicState(bool active)
+    public void SetMicState(bool active, bool recording = false)
     {
-        string next = active ? "SquadDock — microphone ON" : "SquadDock — microphone off";
+        string next = (active ? "SquadDock — microphone ON" : "SquadDock — microphone off") + (recording ? " · RECORDING PARTY VOICE" : "");
         if (next == _tooltip) return;
         _tooltip = next;
         if (Available) Send(Modify);

@@ -25,7 +25,7 @@ SquadDock is distributed under the GNU Affero General Public License, version 3 
 
 Download the versioned **SquadDock-Windows-x64-UNSIGNED-QA** artifact from the draft WinUI CI run, extract the complete ZIP and launch `SquadDock.Windows.exe`. No Python installation or separate Python GUI is needed. See [CHANGELOG](CHANGELOG.md), [WinUI architecture and limits](docs/csharp-port.md) and [third-party credits and licenses](THIRD_PARTY_NOTICES.md).
 
-User live-tested version 2027.1.5.0: login, party creation, send/receive invitation and voice in both joined parties. Version 2027.1.6.0 remains a draft QA candidate with safer default local playback, updated party UI, member actions, overlay and local history. Individual peer volume/mute, provider aliases, direct chat and session persistence are not available in the pinned bridge. No sanctioned integration, signed release or Sony affiliation.
+User live-tested version 2027.1.5.0: login, party creation, send/receive invitation and voice in both joined parties. Version 2027.1.7.0 is a draft unsigned Windows QA candidate with the 1.6 party layout and playback controls, cached account identity, read-only update checks, optional local debug diagnostics, confirmed single-friend invitations, and explicit-consent incoming party voice recording. The new Windows build and recording/device behavior still require validation; recordings are not microphone input and are saved locally, subject to Windows Documents sync settings. Individual peer volume/mute, provider aliases, direct chat and session persistence are not available in the pinned bridge. No sanctioned integration, signed release or Sony affiliation.
 
 ## Legacy Python reference (development only)
 

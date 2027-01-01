@@ -7,6 +7,8 @@
 - Optional per-session debug diagnostics (default off) record typed local action outcomes, bridge/account/party state changes and sanitized errors. Rotate the active JSON-lines log before 10 MiB and retain at most three ZIP archives; manual clear and no uploads.
 - Settings offers a read-only GitHub stable release check and optional local startup check, disabled by default. No PSN data is sent and no installer is downloaded or run.
 - Update staging foundation requires an independently signed manifest, verified installer hash, pinned publisher/Authenticode trust and explicit consent. Installation remains disabled pending signing and Windows restart/rollback QA.
+- Right-click a friend (or use their row action button) to confirm one invitation to the current verified party. The same existing invite action is used; stale party or friend changes cancel rather than redirect the invitation.
+- Optional **Voice record** captures only incoming party PCM already submitted to active local playback, not the microphone or system audio, and requires explicit confirmation that all participants agree. A visible indicator and Stop control remain in the window, with a tray recording tooltip. Reported roster/party changes, leave, sign-out, speaker mute/zero/stop/error and window closure or X-to-tray stop and finalize the recording. Files are local 48 kHz mono PCM16 WAV in Windows Documents/Sound recordings, with unique `Squadock_<timestamp>.wav` filenames; the app does not upload or auto-delete them. Actual Windows device and party audio validation remains pending.
 
 ## 2027.1.6.0 — Windows QA (draft, unsigned)
 

@@ -18,6 +18,43 @@ internal sealed class WindowsPartyAudio : IDisposable
     private bool _speakerMuted;
     private float _speakerVolume = 1f;
     private volatile bool _live;
+    private PartyVoiceRecording? _recording;
+    private string? _recordingStartError;
+    public bool CanRecord { get { lock (_playbackGate) return CanRecordLocked() && (_recording is null || _recording.IsCompleted); } }
+    public bool RecordingActive { get { lock (_playbackGate) return _recording?.IsActive == true; } }
+    public string RecordingStatus
+    {
+        get
+        {
+            lock (_playbackGate)
+            {
+                if (_recordingStartError is not null) return _recordingStartError;
+                if (_recording is null) return "Recording is off. Incoming party voice only; microphone is not recorded.";
+                if (_recording.IsActive) return "Recording incoming party voice locally…";
+                if (!_recording.IsCompleted) return "Finalizing recording…";
+                if (_recording.Error is string error) return error + " File: " + _recording.FilePath;
+                return _recording.IsFinalized ? "Saved: " + _recording.FilePath : "Recording could not be finalized.";
+            }
+        }
+    }
+    private bool CanRecordLocked() => _live && !_speakerMuted && _speakerVolume > 0 && _buffer is not null && _output?.PlaybackState == PlaybackState.Playing;
+    public bool StartRecording(string documentsPath, bool consentConfirmed)
+    {
+        lock (_playbackGate)
+        {
+            if (!consentConfirmed || !CanRecordLocked() || (_recording is not null && !_recording.IsCompleted)) return false;
+            _recording = PartyVoiceRecording.TryStart(documentsPath, DateTimeOffset.Now, consentConfirmed, out _recordingStartError);
+            return _recording is not null;
+        }
+    }
+    private void RequestStopRecording(string? error = null)
+    { lock (_playbackGate) _recording?.RequestStop(error); }
+    public void StopRecording()
+    {
+        PartyVoiceRecording? recording;
+        lock (_playbackGate) { recording = _recording; recording?.RequestStop(); }
+        recording?.Finish();
+    }
     public bool Capturing => _capture.Active;
     public bool SpeakerOn { get { lock (_playbackGate) return _output is not null; } }
     public bool SpeakerMuted => _speakerMuted;
@@ -25,7 +62,7 @@ internal sealed class WindowsPartyAudio : IDisposable
     public void SetLive(bool live)
     {
         _live = live; _capture.SetLive(live);
-        if (!live) { StopMic(); StopSpeaker(); }
+        if (!live) { StopRecording(); StopMic(); StopSpeaker(); }
         else if (_input is not null && !_capture.Active) StopMic();
     }
     public bool StartMic(int device)
@@ -36,7 +73,11 @@ internal sealed class WindowsPartyAudio : IDisposable
             var input = new WaveInEvent { DeviceNumber = device, WaveFormat = Format, BufferMilliseconds = 20, NumberOfBuffers = 4 };
             _input = input;
             input.DataAvailable += (_, e) => _capture.Feed(e.Buffer.AsSpan(0, e.BytesRecorded));
-            input.RecordingStopped += (_, _) => _capture.Stop();
+            input.RecordingStopped += (_, e) =>
+            {
+                _capture.Stop();
+                if (e.Exception is not null) RequestStopRecording("Recording stopped after a microphone device error.");
+            };
             input.StartRecording(); return true;
         }
         catch (Exception) { StopMic(); return false; }
@@ -60,6 +101,15 @@ internal sealed class WindowsPartyAudio : IDisposable
             {
                 _buffer = new BufferedWaveProvider(Format) { BufferDuration = TimeSpan.FromMilliseconds(500), DiscardOnBufferOverflow = true };
                 _output = new WaveOutEvent { DeviceNumber = device, DesiredLatency = 100, NumberOfBuffers = 3 };
+                WaveOutEvent openedOutput = _output;
+                openedOutput.PlaybackStopped += (_, e) =>
+                {
+                    lock (_playbackGate)
+                    {
+                        if (ReferenceEquals(_output, openedOutput))
+                            _recording?.RequestStop(e.Exception is null ? null : "Recording stopped after a speaker device error.");
+                    }
+                };
                 _output.Init(_buffer); _output.Volume = _speakerMuted ? 0f : _speakerVolume; _output.Play(); return true;
             }
             catch (Exception) { StopSpeaker(); return false; }
@@ -70,8 +120,15 @@ internal sealed class WindowsPartyAudio : IDisposable
         lock (_playbackGate)
         {
             if (!_live || _speakerMuted || _buffer is null || samples.IsEmpty || samples.Length > 24000) return;
-            try { byte[] bytes = MemoryMarshal.AsBytes(samples.Span).ToArray(); _buffer.AddSamples(bytes, 0, bytes.Length); }
-            catch (Exception) { }
+            try
+            {
+                byte[] bytes = MemoryMarshal.AsBytes(samples.Span).ToArray();
+                _buffer.AddSamples(bytes, 0, bytes.Length);
+                // The exact incoming PCM submitted to the existing audible playback path (pre-volume gain),
+                // never a mic or a system loopback. The bounded writer never waits for disk here.
+                if (CanRecordLocked()) _recording?.TryAppend(bytes);
+            }
+            catch (Exception) { _recording?.RequestStop("Recording stopped after playback failed."); }
         }
     }
     public bool StartUnmutedSpeaker(int device)
@@ -90,6 +147,7 @@ internal sealed class WindowsPartyAudio : IDisposable
         lock (_playbackGate)
         {
             _speakerVolume = (float)(Math.Clamp(percentage, 0, 100) / 100);
+            if (_speakerVolume == 0f) _recording?.RequestStop();
             try { if (_output is not null) _output.Volume = _speakerMuted ? 0f : _speakerVolume; }
             catch (Exception) { StopSpeaker(); }
         }
@@ -99,6 +157,7 @@ internal sealed class WindowsPartyAudio : IDisposable
         lock (_playbackGate)
         {
             _speakerMuted = !_speakerMuted;
+            if (_speakerMuted) _recording?.RequestStop();
             try { _buffer?.ClearBuffer(); if (_output is not null) _output.Volume = _speakerMuted ? 0f : _speakerVolume; } catch (Exception) { StopSpeaker(); }
         }
     }
@@ -106,6 +165,7 @@ internal sealed class WindowsPartyAudio : IDisposable
     {
         lock (_playbackGate)
         {
+            _recording?.RequestStop();
             WaveOutEvent? output = _output; _output = null; _buffer = null;
             if (output is null) return;
             try { output.Stop(); } catch (Exception) { }

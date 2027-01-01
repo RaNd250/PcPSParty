@@ -26,7 +26,7 @@ internal sealed class QaFixtureBridge : ISquadBridge
     public SquadBridgeJsonResult InvitationsJson() => new("[]", SquadBridgeError.Ok, null);
     public SquadBridgeError AcceptInvitation(string kind, string sessionId) => SquadBridgeError.NotOpen;
     public SquadBridgeError StartParty(bool bridgeOnly) { _inParty = true; return SquadBridgeError.Ok; }
-    public SquadBridgeError InviteFriends(string accountIdsCsv) => accountIdsCsv is "7,8" or "8,7" ? SquadBridgeError.Ok : SquadBridgeError.InvalidArg;
+    public SquadBridgeError InviteFriends(string accountIdsCsv) => accountIdsCsv is "7,8" or "8,7" or "7" ? SquadBridgeError.Ok : SquadBridgeError.InvalidArg;
     public void Dispose() => IsClosed = true;
 }
 #endif

@@ -61,6 +61,8 @@ public sealed partial class MainWindow : Window
     private readonly DispatcherTimer _controllerTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer _partyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _operation, _localAudioTest, _polling;
+    private bool _recordConsentOpen, _singleInviteDialogOpen;
+    private RecordingPartyScope? _recordingScope;
     private DateTimeOffset _friendsDue = DateTimeOffset.MinValue, _invitesDue = DateTimeOffset.MinValue;
     private readonly DispatcherTimer _approvalTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
@@ -130,6 +132,7 @@ public sealed partial class MainWindow : Window
         {
             if (!_reallyClose && _tray?.Available == true)
             {
+                StopVoiceRecording();
                 e.Cancel = true; AppWindow.Hide();
             }
         };
@@ -138,6 +141,7 @@ public sealed partial class MainWindow : Window
             _windowClosed = true;
             _updateLifetime.Cancel();
             _diagnostics.SetEnabled(false);
+            _audio?.StopRecording();
             _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
             _tray?.Dispose(); _overlay?.Close(); _overlay = null;
 #if SQUADDOCK_QA_FIXTURE
@@ -391,7 +395,37 @@ public sealed partial class MainWindow : Window
     {
         if (sender is Slider slider) slider.Header = $"Party playback volume ({e.NewValue:F0}%)";
         _audio?.SetSpeakerVolume(e.NewValue);
+        UpdateControls();
     }
+    private bool CanStartVoiceRecording => !_windowClosed && !_reallyClose && AppWindow.IsVisible && _audio?.CanRecord == true && !_operation && !_recordConsentOpen &&
+        _accountViewModel.IsSignedIn && _partyViewModel.StatusKnown && _partyViewModel.IsLive &&
+        RecordingPartyScope.Create(_partyViewModel.PartyId, _partyViewModel.Members) is not null;
+    private async void StartRecording_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanStartVoiceRecording || _audio is null) return;
+        RecordingPartyScope? scope = RecordingPartyScope.Create(_partyViewModel.PartyId, _partyViewModel.Members);
+        if (scope is null) return;
+        _recordConsentOpen = true; UpdateControls();
+        bool confirmed = false;
+        try
+        {
+            var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Record party voice?",
+                Content = new TextBlock { TextWrapping = TextWrapping.Wrap, Text = "Before recording, tell everyone in this party and obtain their agreement. Recording saves incoming party voice submitted to your active local speaker (before volume adjustment), not your microphone or other system audio. The app saves the file in Windows Documents/Sound recordings and does not upload it. Your Documents folder may sync according to your Windows settings. Recording stops when a reported party or participant change is detected, or playback is muted or ends. Start only if everyone has agreed.", },
+                PrimaryButtonText = "Everyone agrees — start recording", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+            confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception) { }
+        finally { _recordConsentOpen = false; }
+        if (confirmed && CanStartVoiceRecording && scope.Matches(_partyViewModel.PartyId, _partyViewModel.Members))
+        {
+            string documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+            if (_audio.StartRecording(documents, consentConfirmed: true)) _recordingScope = scope;
+        }
+        UpdateControls();
+    }
+    private void StopVoiceRecording()
+    { _audio?.StopRecording(); _recordingScope = null; UpdateControls(); }
+    private void StopRecording_Click(object sender, RoutedEventArgs e) => StopVoiceRecording();
     private void Member_ContextRequested(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs args)
     {
         if (sender is FrameworkElement row && row.DataContext is PartyMemberInfo member)
@@ -462,6 +496,53 @@ public sealed partial class MainWindow : Window
         finally { _polling = false; UpdateControls(); }
     }
 
+    private void Friend_ContextRequested(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs args)
+    {
+        if (sender is FrameworkElement row && row.DataContext is FriendInfo friend)
+        { ShowFriendActions(row, friend); args.Handled = true; }
+    }
+    private void FriendActions_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement row && row.DataContext is FriendInfo friend) ShowFriendActions(row, friend);
+    }
+    private bool CanInviteOneFriend(FriendInfo friend) => !_operation && !_singleInviteDialogOpen && !_recordConsentOpen &&
+        _accountViewModel.IsSignedIn && _partyViewModel.CanInvite && _partyViewModel.PartyId is not null &&
+        _friendsViewModel.Friends.Any(f => f.AccountId == friend.AccountId);
+    private void ShowFriendActions(FrameworkElement anchor, FriendInfo friend)
+    {
+        var menu = new MenuFlyout();
+        var invite = new MenuFlyoutItem { Text = "Invite to current party…", IsEnabled = CanInviteOneFriend(friend) };
+        invite.Click += async (_, _) => await InviteOneFriendAsync(friend);
+        menu.Items.Add(invite); menu.ShowAt(anchor);
+    }
+    private async Task InviteOneFriendAsync(FriendInfo friend)
+    {
+        if (!CanInviteOneFriend(friend) || _partyViewModel.PartyId is not string confirmedParty) return;
+        SingleFriendInviteSelection? selection = SingleFriendInviteSelection.Create(confirmedParty, friend, _friendsViewModel.Friends);
+        if (selection is null) return;
+        _singleInviteDialogOpen = true;
+        bool confirmed = false;
+        try
+        {
+            var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Invite friend?",
+                Content = new TextBlock { Text = $"Send one invitation to {friend.OnlineId} for your current party?", TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "Send invitation", CloseButtonText = "Cancel", DefaultButton = ContentDialogButton.Close };
+            confirmed = await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception) { }
+        finally { _singleInviteDialogOpen = false; }
+        if (!confirmed) return;
+        FriendInfo? current = selection.ResolveConfirmed(confirmed, _partyViewModel.PartyId, _friendsViewModel.Friends);
+        if (current is null || !CanInviteOneFriend(current))
+        { InviteResultText.Text = "Party or friend list changed; choose again."; return; }
+        await RunOperation(async () =>
+        {
+            InviteResultText.Text = "Sending selected invitation…";
+            bool ok = await _friendsViewModel.InviteFriendsAsync(new[] { current }, _accountViewModel, _partyViewModel);
+            Log(HistoryAction.InviteFriends, ok ? HistoryResult.Succeeded : HistoryResult.Failed, 1);
+            InviteResultText.Text = _friendsViewModel.StatusMessage;
+        });
+    }
     private async void RefreshFriendsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshFriendsAsync);
 
     private async void RefreshInvitationsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshInvitationsAsync);
@@ -641,6 +722,10 @@ public sealed partial class MainWindow : Window
         bool party = available && !_operation && !_accountViewModel.IsQrSignInActive;
         bool live = signedIn && _partyViewModel.IsLive;
         _audio?.SetLive(live);
+        if (_audio?.RecordingActive == true && (!live || !_partyViewModel.StatusKnown ||
+            _recordingScope?.Matches(_partyViewModel.PartyId, _partyViewModel.Members) != true))
+        { _audio.StopRecording(); _recordingScope = null; }
+        if (_audio?.RecordingActive != true) _recordingScope = null;
         // Only an explicit successful entry request arms playback. Never open capture here.
         if (_wasLive && !live) { _playbackPolicy.Cancel(); _speakerStartFailed = false; }
         _wasLive = live;
@@ -668,7 +753,12 @@ public sealed partial class MainWindow : Window
         SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
         AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}" +
             (_speakerStartFailed ? " · Could not open speaker. Select a device and retry." : "");
-        _tray?.SetMicState(capture);
+        bool recording = _audio?.RecordingActive == true;
+        RecordingHeaderPanel.Visibility = recording ? Visibility.Visible : Visibility.Collapsed;
+        RecordingStatusText.Text = _audio?.RecordingStatus ?? "Recording unavailable: native bridge required.";
+        StartRecordingButton.IsEnabled = CanStartVoiceRecording;
+        StopRecordingButton.IsEnabled = recording;
+        _tray?.SetMicState(capture, recording);
         _overlay?.Render(_partyViewModel.Members, capture, speaker);
         MicDeviceBox.IsEnabled = !capture && !_localAudioTest;
         SpeakerDeviceBox.IsEnabled = !speaker && !_localAudioTest;
