@@ -112,6 +112,18 @@ void test_status_json() {
   CHECK(json.find("a\\\"b\\\\c") != std::string::npos);
   CHECK(json.find("\"you\":true") != std::string::npos);
   CHECK(json.find("\"account_id\":\"7\"") != std::string::npos);
+  CHECK(json.ends_with("]}}"));
+  CHECK(json.find("\"identity\"") == std::string::npos);
+  const squaddock::CachedAccountIdentity cached{"qa\"name", "https://image.playstation.com/a.png"};
+  const auto self = squaddock::build_status_json(true, false, std::nullopt, cached);
+  CHECK(self == R"({"signed_in":true,"microphone_enabled":false,"identity":{"online_id":"qa\"name","avatar_url":"https://image.playstation.com/a.png"},"party":null})");
+  const auto no_avatar = squaddock::build_status_json(
+      true, false, std::nullopt, squaddock::CachedAccountIdentity{"QA", std::nullopt});
+  CHECK(no_avatar == R"({"signed_in":true,"microphone_enabled":false,"identity":{"online_id":"QA","avatar_url":null},"party":null})");
+  CHECK(squaddock::build_status_json(false, false, std::nullopt, cached) == signed_out);
+  const auto in_party = squaddock::build_status_json(true, true, status, cached);
+  CHECK(in_party.ends_with("]}}"));
+  CHECK(in_party.find("\"identity\":{") != std::string::npos);
 }
 
 void test_qr_state_json() {

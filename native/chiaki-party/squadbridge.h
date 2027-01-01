@@ -127,8 +127,12 @@ int SQUADBRIDGE_API sb_mute(SbBridge* bridge);
 int SQUADBRIDGE_API sb_send_microphone(SbBridge* bridge, const short* samples, size_t count);
 
 /* JSON snapshot of the bridge state, stable keys, e.g.
-   {"signed_in":false,"party":null,...}. Heap-allocated; free with
-   sb_free_string. NULL on failure. */
+   {"signed_in":false,"party":null,...}. An optional "identity" object
+   in mutex-protected snapshots contains the current connected user's
+   cached public online_id and avatar_url (string or null); no new lookup.
+   Callback snapshots/older builds may omit identity. Display in memory
+   only; never log or persist. Heap-allocated; free with sb_free_string.
+   NULL on failure. */
 char* SQUADBRIDGE_API sb_status_json(SbBridge* bridge);
 void SQUADBRIDGE_API sb_free_string(char* text);
 
