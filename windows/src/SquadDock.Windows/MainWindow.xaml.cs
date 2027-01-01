@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SquadDock.Core.Models;
 using SquadDock.Core.ViewModels;
+using SquadDock.Windows.Audio;
 
 namespace SquadDock.Windows;
 
@@ -34,18 +35,26 @@ public sealed partial class MainWindow : Window
     private readonly AccountViewModel _accountViewModel;
     private readonly PartyViewModel _partyViewModel;
     private readonly FriendsViewModel _friendsViewModel;
+    private readonly WindowsPartyAudio? _audio;
+    private readonly DispatcherTimer _partyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private bool _operation, _localAudioTest;
+    private DateTimeOffset _friendsDue = DateTimeOffset.MinValue, _invitesDue = DateTimeOffset.MinValue;
     private readonly DispatcherTimer _approvalTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
-    public MainWindow(
+    internal MainWindow(
         AccountViewModel accountViewModel,
         PartyViewModel partyViewModel,
         FriendsViewModel friendsViewModel,
-        string? bridgeUnavailableReason)
+        string? bridgeUnavailableReason, WindowsPartyAudio? audio)
     {
         InitializeComponent();
         _accountViewModel = accountViewModel;
         _partyViewModel = partyViewModel;
         _friendsViewModel = friendsViewModel;
+        _audio = audio;
+        MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
+        SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
+        MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
 
         Title = "SquadDock | Research build — Milestone 2";
 
@@ -68,7 +77,9 @@ public sealed partial class MainWindow : Window
 
         Nav.SelectedItem = AccountNavItem;
         _approvalTimer.Tick += async (_, _) => await _accountViewModel.PollQrStateAsync();
-        Closed += (_, _) => _approvalTimer.Stop();
+        _partyTimer.Tick += async (_, _) => await PartyTickAsync();
+        _partyTimer.Start();
+        Closed += (_, _) => { _approvalTimer.Stop(); _partyTimer.Stop(); };
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -131,24 +142,80 @@ public sealed partial class MainWindow : Window
         catch (Exception) { ApprovalStatusText.Text = "Could not open your browser."; }
     }
 
-    private async void SignOutButton_Click(object sender, RoutedEventArgs e) => await _accountViewModel.SignOutAsync();
+    private async void SignOutButton_Click(object sender, RoutedEventArgs e) { _audio?.SetLive(false); await RunOperation(_accountViewModel.SignOutAsync); _friendsViewModel.Clear(); }
 
     private async void JoinButton_Click(object sender, RoutedEventArgs e) =>
-        await _partyViewModel.JoinAsync(PartyIdBox.Text ?? string.Empty, bridgeOnly: true);
+        await RunOperation(() => _partyViewModel.JoinAsync(PartyIdBox.Text ?? string.Empty, bridgeOnly: true));
 
-    private async void LeaveButton_Click(object sender, RoutedEventArgs e) => await _partyViewModel.LeaveAsync();
+    private async void CreateParty_Click(object sender, RoutedEventArgs e) => await RunOperation(_partyViewModel.CreateAsync);
+    private async void LeaveButton_Click(object sender, RoutedEventArgs e) { _audio?.SetLive(false); await RunOperation(_partyViewModel.LeaveAsync); }
 
-    private async void MuteButton_Click(object sender, RoutedEventArgs e) => await _partyViewModel.MuteAsync();
+    private async void EnableMicButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_audio is null || !_partyViewModel.IsLive || !_accountViewModel.IsSignedIn) return;
+        await RunOperation(async () =>
+        {
+            if (await _partyViewModel.EnableMicrophoneAsync() && _partyViewModel.IsLive && _accountViewModel.IsSignedIn)
+            {
+                int device = (MicDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1;
+                if (!_audio.StartMic(device)) { await _partyViewModel.MuteAsync(); AudioStatusText.Text = "Microphone could not start."; }
+            }
+        });
+    }
+    private async void MuteButton_Click(object sender, RoutedEventArgs e) { _audio?.StopMic(); await RunOperation(_partyViewModel.MuteAsync); }
+    private void Speaker_Click(object sender, RoutedEventArgs e)
+    {
+        if (_audio is null) return;
+        if (_audio.SpeakerOn) _audio.StopSpeaker();
+        else if (_partyViewModel.IsLive) _audio.StartSpeaker((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1);
+        UpdateControls();
+    }
+    private void SpeakerMute_Click(object sender, RoutedEventArgs e) { _audio?.ToggleSpeakerMute(); UpdateControls(); }
+    private async void MicTest_Click(object sender, RoutedEventArgs e)
+    {
+        if (_localAudioTest || _audio?.Capturing == true) return;
+        _localAudioTest = true; UpdateControls();
+        try { var peak = await WindowsPartyAudio.TestMicrophoneAsync((MicDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = $"Local mic peak: {peak:F0}%"; }
+        catch (Exception) { LocalAudioTestText.Text = "Local mic test failed."; }
+        finally { _localAudioTest = false; UpdateControls(); }
+    }
+    private async void TestTone_Click(object sender, RoutedEventArgs e)
+    {
+        if (_localAudioTest || _audio?.SpeakerOn == true) return;
+        _localAudioTest = true; UpdateControls();
+        try { await WindowsPartyAudio.TestToneAsync((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = "Local tone completed."; }
+        catch (Exception) { LocalAudioTestText.Text = "Speaker test failed."; }
+        finally { _localAudioTest = false; UpdateControls(); }
+    }
+    private async Task RunOperation(Func<Task> action)
+    {
+        if (_operation) return;
+        _operation = true; UpdateControls();
+        try { await action(); } catch (Exception) { AudioStatusText.Text = "Action failed."; }
+        finally { _operation = false; UpdateControls(); }
+    }
+    private async Task PartyTickAsync()
+    {
+        if (_operation || _accountViewModel.IsQrSignInActive || !_accountViewModel.IsBridgeAvailable) return;
+        await RunOperation(async () =>
+        {
+            await _accountViewModel.RefreshAsync(); await _partyViewModel.RefreshAsync();
+            if (!_accountViewModel.IsSignedIn) return;
+            var now = DateTimeOffset.UtcNow;
+            if (now >= _friendsDue) { await _friendsViewModel.RefreshFriendsAsync(); _friendsDue = now.AddSeconds(30); }
+            if (now >= _invitesDue) { await _friendsViewModel.RefreshInvitationsAsync(); _invitesDue = now.AddSeconds(10); }
+        });
+    }
 
-    private async void RefreshFriendsButton_Click(object sender, RoutedEventArgs e) => await _friendsViewModel.RefreshFriendsAsync();
+    private async void RefreshFriendsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshFriendsAsync);
 
-    private async void RefreshInvitationsButton_Click(object sender, RoutedEventArgs e) => await _friendsViewModel.RefreshInvitationsAsync();
+    private async void RefreshInvitationsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshInvitationsAsync);
 
     private async void InviteSelectedButton_Click(object sender, RoutedEventArgs e)
     {
         if (FriendsList.SelectedItem is FriendInfo friend)
         {
-            await _friendsViewModel.InviteFriendAsync(friend);
+            await RunOperation(() => _friendsViewModel.InviteFriendAsync(friend));
         }
     }
 
@@ -156,8 +223,14 @@ public sealed partial class MainWindow : Window
     {
         if (InvitationsList.SelectedItem is InvitationInfo invitation)
         {
-            if (invitation.Kind == "party" && invitation.Joining == "joinable")
-                await _friendsViewModel.AcceptInvitationAsync(invitation);
+            if (invitation.Joining != "joinable") return;
+            if (invitation.Kind == "game")
+            {
+                var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Join game?", Content = "This sends the selected invitation to your linked console.", PrimaryButtonText = "Join game", CloseButtonText = "Cancel" };
+                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            }
+            if (invitation.Kind is "party" or "game")
+                await RunOperation(() => _friendsViewModel.AcceptInvitationAsync(invitation));
         }
     }
 
@@ -200,13 +273,31 @@ public sealed partial class MainWindow : Window
     {
         if (_accountViewModel is null || _partyViewModel is null) return;
         bool signedIn = _accountViewModel.IsBridgeAvailable && _accountViewModel.IsSignedIn;
-        bool party = signedIn && _partyViewModel.PartyAvailable;
+        bool available = signedIn && _partyViewModel.PartyAvailable;
+        bool party = available && !_operation && !_accountViewModel.IsQrSignInActive;
+        bool live = signedIn && _partyViewModel.IsLive;
+        _audio?.SetLive(live);
+        if (_partyViewModel.IsMicrophoneMuted && _audio?.Capturing == true) _audio.StopMic();
+        SignOutButton.IsEnabled = signedIn && !_operation;
+        StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn && !_operation;
         PartyIdBox.IsEnabled = JoinButton.IsEnabled = party && !_partyViewModel.InParty;
+        CreatePartyButton.IsEnabled = party && !_partyViewModel.InParty;
         LeaveButton.IsEnabled = party && _partyViewModel.InParty;
-        MuteButton.IsEnabled = party && _partyViewModel.InParty && _partyViewModel.IsMicrophoneEnabled;
-        EnableMicButton.IsEnabled = false;
-        RefreshFriendsButton.IsEnabled = RefreshInvitationsButton.IsEnabled = signedIn;
-        InviteSelectedButton.IsEnabled = party && _partyViewModel.InParty && FriendsList.SelectedItem is FriendInfo;
-        AcceptSelectedButton.IsEnabled = party && !_partyViewModel.InParty && InvitationsList.SelectedItem is InvitationInfo { Kind: "party", Joining: "joinable" };
+        bool capture = _audio?.Capturing == true;
+        bool speaker = _audio?.SpeakerOn == true;
+        MuteButton.IsEnabled = party && live && capture;
+        EnableMicButton.IsEnabled = party && live && !capture && !_localAudioTest && _audio is not null;
+        SpeakerButton.IsEnabled = party && live && !_localAudioTest && _audio is not null;
+        SpeakerButton.Content = speaker ? "Party speaker: on" : "Party speaker: off";
+        SpeakerMuteButton.IsEnabled = party && live && _audio is not null;
+        SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
+        AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}";
+        MicDeviceBox.IsEnabled = !capture && !_localAudioTest;
+        SpeakerDeviceBox.IsEnabled = !speaker && !_localAudioTest;
+        MicTestButton.IsEnabled = !capture && !_localAudioTest;
+        TestToneButton.IsEnabled = !speaker && !_localAudioTest;
+        RefreshFriendsButton.IsEnabled = RefreshInvitationsButton.IsEnabled = signedIn && !_operation;
+        InviteSelectedButton.IsEnabled = party && live && FriendsList.SelectedItem is FriendInfo;
+        AcceptSelectedButton.IsEnabled = signedIn && !_operation && InvitationsList.SelectedItem is InvitationInfo { Joining: "joinable" } invitation && (invitation.Kind == "game" || (party && !_partyViewModel.InParty && invitation.Kind == "party"));
     }
 }

@@ -14,5 +14,9 @@ namespace SquadDock.Core.Models;
 public sealed record PartyMemberInfo(string AccountId, string OnlineId, bool IsYou, bool IsMuted)
 {
     /// <summary>Single-property display text for a WinUI ListView's DisplayMemberPath.</summary>
+    public bool IsTalking { get; init; }
+    public string ActivityLabel => IsMuted ? "Muted" : IsTalking ? "Speaking" : "";
+    public Uri? AvatarUrl { get; init; }
+    public string Initials => string.IsNullOrWhiteSpace(OnlineId) ? "?" : OnlineId[..Math.Min(2, OnlineId.Length)].ToUpperInvariant();
     public string Summary => $"{OnlineId}{(IsYou ? " (you)" : string.Empty)}{(IsMuted ? " — muted" : string.Empty)}";
 }

@@ -23,6 +23,9 @@ public sealed class PartyViewModel : ViewModelBase
     private readonly ISquadBridge? _bridge;
 
     private bool _partyAvailable;
+    private bool _hasParty;
+    private bool _isLive;
+    private bool _busy;
     private bool _isMicrophoneEnabled;
     private bool _isMicrophoneMuted;
     private string? _partyId;
@@ -70,7 +73,9 @@ public sealed class PartyViewModel : ViewModelBase
         private set => Set(ref _problem, value);
     }
 
-    public bool InParty => PartyId is not null;
+    public bool InParty { get => _hasParty; private set => Set(ref _hasParty, value); }
+    public bool IsLive { get => _isLive; private set => Set(ref _isLive, value); }
+    public bool IsBusy { get => _busy; private set => Set(ref _busy, value); }
 
     public IReadOnlyList<PartyMemberInfo> Members
     {
@@ -98,6 +103,8 @@ public sealed class PartyViewModel : ViewModelBase
         if (!document.RootElement.TryGetProperty("party", out JsonElement partyElement)
             || partyElement.ValueKind != JsonValueKind.Object)
         {
+            InParty = false;
+            IsLive = false;
             PartyId = null;
             Problem = null;
             IsMicrophoneMuted = false;
@@ -105,8 +112,10 @@ public sealed class PartyViewModel : ViewModelBase
             return;
         }
 
+        InParty = true;
+        IsLive = GetStringOrEmpty(partyElement, "stage") == "live";
         PartyId = TryGetString(partyElement, "party_id", out string partyId) && partyId.Length > 0 ? partyId : null;
-        IsMicrophoneMuted = GetBoolOrDefault(partyElement, "microphone_muted");
+        IsMicrophoneMuted = GetBoolOrDefault(partyElement, "microphone_muted", true);
         Problem = partyElement.TryGetProperty("problem", out JsonElement problemElement)
             && problemElement.ValueKind == JsonValueKind.String
                 ? problemElement.GetString()
@@ -134,26 +143,35 @@ public sealed class PartyViewModel : ViewModelBase
     public Task JoinAsync(string partyId, bool bridgeOnly) =>
         RunActionAsync("Join", bridge => bridge.Join(partyId, bridgeOnly));
 
+    public Task CreateAsync() => RunActionAsync("Create party", bridge => bridge.StartParty(true));
+
     public Task LeaveAsync() => RunActionAsync("Leave", bridge => bridge.Leave());
 
-    public Task EnableMicrophoneAsync() => RunActionAsync("Enable microphone", bridge => bridge.EnableMicrophone());
+    public Task<bool> EnableMicrophoneAsync() => RunActionAsync("Enable microphone", bridge => bridge.EnableMicrophone());
 
     public Task MuteAsync() => RunActionAsync("Mute microphone", bridge => bridge.Mute());
 
-    private async Task RunActionAsync(string actionName, Func<ISquadBridge, SquadBridgeError> action)
+    private async Task<bool> RunActionAsync(string actionName, Func<ISquadBridge, SquadBridgeError> action)
     {
         if (_bridge is null)
         {
             StatusMessage = "Bridge unavailable: party controls are disabled.";
-            return;
+            return false;
         }
+        if (IsBusy) return false;
+        IsBusy = true;
         ISquadBridge bridge = _bridge;
+        try
+        {
         SquadBridgeError error = await Task.Run(() => SafeCall(() => action(bridge), SquadBridgeError.Internal))
             .ConfigureAwait(true);
         StatusMessage = error.IsOk() ? $"{actionName} succeeded." : $"{actionName} failed: {error.ToErrorText()}.";
 
         string? statusJson = await Task.Run(() => SafeCall(bridge.StatusJson, null)).ConfigureAwait(true);
         ApplyStatusJson(statusJson);
+        return error.IsOk();
+        }
+        finally { IsBusy = false; }
     }
 
     private static IReadOnlyList<PartyMemberInfo> ParseMembers(JsonElement partyElement)
@@ -177,7 +195,7 @@ public sealed class PartyViewModel : ViewModelBase
             string onlineId = GetStringOrEmpty(entry, "online_id");
             bool you = GetBoolOrDefault(entry, "you");
             bool muted = GetBoolOrDefault(entry, "muted");
-            members.Add(new PartyMemberInfo(accountId, onlineId, you, muted));
+            members.Add(new PartyMemberInfo(accountId, onlineId, you, muted) { IsTalking = GetBoolOrDefault(entry, "talking"), AvatarUrl = SafeAvatarUri(GetStringOrEmpty(entry, "avatar_url")) });
         }
         return members;
     }

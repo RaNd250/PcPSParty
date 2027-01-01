@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml;
 using SquadDock.Core.SquadBridge;
 using SquadDock.Core.Storage;
 using SquadDock.Core.ViewModels;
+using SquadDock.Windows.Audio;
 
 namespace SquadDock.Windows;
 
@@ -19,6 +20,7 @@ public partial class App : Application
 {
     private MainWindow? _window;
     private ISquadBridge? _bridge;
+    private WindowsPartyAudio? _audio;
     private AccountViewModel? _accountViewModel;
     private PartyViewModel? _partyViewModel;
 
@@ -29,17 +31,20 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        (ISquadBridge? bridge, string? error) = SquadBridgeClient.TryOpen(onStatus: OnBridgeStatus);
+        (ISquadBridge? bridge, string? error) = SquadBridgeClient.TryOpen(onStatus: OnBridgeStatus, onPlayback: samples => _audio?.FeedPlayback(samples));
         _bridge = bridge;
+        _audio = bridge is null ? null : new WindowsPartyAudio(bridge);
 
         ITokenStore tokenStore = new InMemoryTokenStore();
         _accountViewModel = new AccountViewModel(bridge, tokenStore);
         _partyViewModel = new PartyViewModel(bridge);
         var friendsViewModel = new FriendsViewModel(bridge);
 
-        _window = new MainWindow(_accountViewModel, _partyViewModel, friendsViewModel, error);
+        _window = new MainWindow(_accountViewModel, _partyViewModel, friendsViewModel, error, _audio);
         _window.Closed += (_, _) =>
         {
+            _audio?.Dispose();
+            _audio = null;
             _bridge?.Dispose();
             _bridge = null;
         };

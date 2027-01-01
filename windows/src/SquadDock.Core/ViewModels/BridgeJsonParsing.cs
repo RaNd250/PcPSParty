@@ -13,6 +13,15 @@ namespace SquadDock.Core.ViewModels;
 /// </summary>
 internal static class BridgeJsonParsing
 {
+    public static Uri? SafeAvatarUri(string text)
+    {
+        if (!Uri.TryCreate(text, UriKind.Absolute, out Uri? uri) || uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.IsDefaultPort || !string.IsNullOrEmpty(uri.UserInfo)) return null;
+        string host = uri.IdnHost.ToLowerInvariant();
+        return new[] { "playstation.com", "playstation.net", "sony.com", "sonyentertainmentnetwork.com" }
+            .Any(domain => host == domain || host.EndsWith("." + domain, StringComparison.Ordinal)) ? uri : null;
+    }
+
     public static bool TryGetString(JsonElement obj, string name, out string value)
     {
         if (obj.TryGetProperty(name, out JsonElement element) && element.ValueKind == JsonValueKind.String)

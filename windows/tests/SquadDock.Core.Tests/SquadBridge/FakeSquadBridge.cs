@@ -30,6 +30,10 @@ internal sealed class FakeSquadBridge : ISquadBridge
     public SquadBridgeError StartPartyResult = SquadBridgeError.Ok;
 
     public int SignOutCallCount;
+    public int FramesSent;
+    public int LastFrameSize;
+    public SquadBridgeError SendResult = SquadBridgeError.Ok;
+    public int StartPartyCount;
     public int QrStartCallCount;
     public int QrCancelCallCount;
     public SquadBridgeError QrStartResult = SquadBridgeError.Ok;
@@ -70,7 +74,7 @@ internal sealed class FakeSquadBridge : ISquadBridge
 
     public SquadBridgeError Mute() => MuteResult;
 
-    public SquadBridgeError SendMicrophone(ReadOnlySpan<short> samples) => SquadBridgeError.Ok;
+    public SquadBridgeError SendMicrophone(ReadOnlySpan<short> samples) { FramesSent++; LastFrameSize = samples.Length; return SendResult; }
 
     public string? StatusJson() => Status;
 
@@ -84,7 +88,7 @@ internal sealed class FakeSquadBridge : ISquadBridge
         return AcceptInvitationResult;
     }
 
-    public SquadBridgeError StartParty(bool bridgeOnly) => StartPartyResult;
+    public SquadBridgeError StartParty(bool bridgeOnly) { StartPartyCount++; return StartPartyResult; }
 
     public SquadBridgeError InviteFriends(string accountIdsCsv)
     {

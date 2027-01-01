@@ -22,6 +22,7 @@ public sealed class FriendsViewModel : ViewModelBase
     private IReadOnlyList<FriendInfo> _friends = Array.Empty<FriendInfo>();
     private IReadOnlyList<InvitationInfo> _invitations = Array.Empty<InvitationInfo>();
     private string _statusMessage;
+    public void Clear() { Friends = Array.Empty<FriendInfo>(); Invitations = Array.Empty<InvitationInfo>(); StatusMessage = "Sign in to load friends."; }
 
     public FriendsViewModel(ISquadBridge? bridge)
     {
@@ -142,7 +143,7 @@ public sealed class FriendsViewModel : ViewModelBase
             string onlineId = GetStringOrEmpty(entry, "online_id");
             bool online = GetBoolOrDefault(entry, "online");
             string playing = GetStringOrEmpty(entry, "playing");
-            friends.Add(new FriendInfo(accountId, onlineId, online, playing));
+            friends.Add(new FriendInfo(accountId, onlineId, online, playing) { AvatarUrl = SafeAvatarUri(GetStringOrEmpty(entry, "avatar_url")) });
         }
         return friends;
     }

@@ -21,3 +21,8 @@ Research adapter (not bundled): `native/chiaki-offline` optionally compiles four
 Unsigned portable QA package (not released): PyInstaller 6.22.3 bundles Python and Tcl/Tk for a test-only Windows x64 executable. The [PyInstaller license](https://pyinstaller.org/en/stable/license.html) includes a distribution exception. Build-tool versions and hashes are pinned in packaging/windows/requirements-win-amd64.txt. Its output includes the project's AGPL and historical MIT notices, Python distribution license, Tcl/Tk core terms and an inventory. It bundles the research party bridge and its peer-stack/runtime closure in `bridge/` under the notices above; it excludes SDL2, the separate chiaki-offline research adapter binaries and any real service credentials. A final audit of all redistributable runtime libraries, source availability, and notices is required before public distribution.
 
 Optional Windows local level test: uses the operating-system WinMM.dll through Python's standard-library ctypes. The API bindings are independently authored against [Microsoft Win32 API documentation](https://learn.microsoft.com/en-us/windows/win32/multimedia/managing-waveform-audio-recording). No WinMM binaries, new embedded third-party source, or optional library are redistributed by this change. The diagnostic remains separate from the Chiaki/Opus synthetic adapter.
+
+
+### NAudio.WinMM / NAudio.Core (2.2.1)
+
+Windows audio backend for the WinUI client, pinned to the .NET 8-compatible 2.x packages. NAudio is MIT-licensed by Mark Heath and contributors. Official source and license: https://github.com/naudio/NAudio/tree/v2.2.1 ; package: https://www.nuget.org/packages/NAudio.WinMM/2.2.1.

@@ -87,6 +87,14 @@ public class PartyViewModelTests
     }
 
     [Fact]
+    public async Task CreateParty_UsesExistingBridgeAndShowsTransitionBeforeId()
+    {
+        var bridge = new FakeSquadBridge(); var vm = new PartyViewModel(bridge);
+        await vm.CreateAsync(); Assert.Equal(1, bridge.StartPartyCount);
+        vm.ApplyStatusJson("{\"party\":{\"stage\":\"joining\"}}"); Assert.True(vm.InParty); Assert.False(vm.IsLive);
+    }
+
+    [Fact]
     public void ApplyStatusJson_NoParty_ClearsPartyState()
     {
         var bridge = new FakeSquadBridge();
@@ -132,6 +140,8 @@ public class PartyViewModelTests
         Assert.Equal("me", vm.Members[0].OnlineId);
         Assert.True(vm.Members[0].IsYou);
         Assert.True(vm.Members[1].IsMuted);
+        Assert.True(vm.Members[1].IsTalking);
+        Assert.True(vm.IsLive);
     }
 
     [Fact]

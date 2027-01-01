@@ -96,6 +96,7 @@ jobs:
           }
           Copy-Item -LiteralPath (Join-Path $bridge.DirectoryName 'BUNDLE-INFO.txt') -Destination (Join-Path $out 'BRIDGE-BUNDLE-INFO.txt')
           Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md' -Destination $out
+          Copy-Item -LiteralPath 'windows/legal/NAudio-LICENSE.txt' -Destination $out
 
       - name: Native bridge load and signed-out status smoke (offline)
         shell: pwsh

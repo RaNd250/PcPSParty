@@ -13,6 +13,8 @@ namespace SquadDock.Core.Models;
 public sealed record FriendInfo(string AccountId, string OnlineId, bool Online, string Playing)
 {
     /// <summary>Single-property display text for a WinUI ListView's DisplayMemberPath.</summary>
+    public Uri? AvatarUrl { get; init; }
+    public string Initials => string.IsNullOrWhiteSpace(OnlineId) ? "?" : OnlineId[..Math.Min(2, OnlineId.Length)].ToUpperInvariant();
     public string Summary =>
         Online && !string.IsNullOrEmpty(Playing) ? $"{OnlineId} — playing {Playing}" :
         Online ? $"{OnlineId} — online" : $"{OnlineId} — offline";

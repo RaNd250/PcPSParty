@@ -79,15 +79,28 @@
                         <StackPanel Spacing="8">
                             <TextBox x:Name="PartyIdBox" PlaceholderText="Party ID" IsEnabled="False" />
                             <CheckBox x:Name="BridgeOnlyCheckBox" Content="Relay only" IsChecked="True" IsEnabled="False" />
+                            <Button x:Name="CreatePartyButton" Content="Create party" IsEnabled="False" Click="CreateParty_Click" />
                             <Button x:Name="JoinButton" Content="Join" IsEnabled="False" Click="JoinButton_Click" />
                             <Button x:Name="LeaveButton" Content="Leave" IsEnabled="False" Click="LeaveButton_Click" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button x:Name="EnableMicButton" Content="Enable mic (audio not wired)" IsEnabled="False" />
+                            <Button x:Name="EnableMicButton" Content="Enable mic" IsEnabled="False" Click="EnableMicButton_Click" />
                             <Button x:Name="MuteButton" Content="Mute" IsEnabled="False" Click="MuteButton_Click" />
                         </StackPanel>
+                        <Button x:Name="SpeakerButton" Content="Party speaker: off" IsEnabled="False" Click="Speaker_Click" />
+                        <Button x:Name="SpeakerMuteButton" Content="Speaker mute: off" IsEnabled="False" Click="SpeakerMute_Click" />
+                        <TextBlock x:Name="AudioStatusText" TextWrapping="Wrap" />
                         <TextBlock Text="Party members" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <ListView x:Name="PartyMembersList" Height="160" DisplayMemberPath="Summary" />
+                        <ListView x:Name="PartyMembersList" Height="160">
+                            <ListView.ItemTemplate><DataTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <PersonPicture Initials="{Binding Initials}" Width="32" Height="32">
+                                        <PersonPicture.ProfilePicture><BitmapImage UriSource="{Binding AvatarUrl}" /></PersonPicture.ProfilePicture>
+                                    </PersonPicture>
+                                    <StackPanel><TextBlock Text="{Binding Summary}" /><TextBlock Text="{Binding ActivityLabel}" /></StackPanel>
+                                </StackPanel>
+                            </DataTemplate></ListView.ItemTemplate>
+                        </ListView>
                     </StackPanel>
 
                     <StackPanel x:Name="FriendsGroupPanel" Grid.Column="1" Grid.Row="0" Spacing="12" Padding="8,0,0,0">
@@ -100,7 +113,16 @@
                                     Click="RefreshInvitationsButton_Click" />
                         </StackPanel>
                         <TextBlock Text="Friends" Style="{StaticResource BodyStrongTextBlockStyle}" />
-                        <ListView x:Name="FriendsList" Height="140" DisplayMemberPath="Summary" SelectionChanged="List_SelectionChanged" />
+                        <ListView x:Name="FriendsList" Height="140" SelectionChanged="List_SelectionChanged">
+                            <ListView.ItemTemplate><DataTemplate>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <PersonPicture Initials="{Binding Initials}" Width="32" Height="32">
+                                        <PersonPicture.ProfilePicture><BitmapImage UriSource="{Binding AvatarUrl}" /></PersonPicture.ProfilePicture>
+                                    </PersonPicture>
+                                    <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </DataTemplate></ListView.ItemTemplate>
+                        </ListView>
                         <Button x:Name="InviteSelectedButton" Content="Invite selected" IsEnabled="False"
                                 Click="InviteSelectedButton_Click" />
                         <TextBlock Text="Incoming invitations" Style="{StaticResource BodyStrongTextBlockStyle}" />
@@ -118,18 +140,20 @@
                                Text="Research prototype: not a Sony-sanctioned integration. This build has not been tested against live PlayStation Network; automated tests use a fake bridge only." />
                     <Button Content="Clear local session data" Click="ClearStoredTokensButton_Click" />
 
-                    <TextBlock Text="Voice &amp; Devices (not wired up yet)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock Text="Voice &amp; Devices" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                               Text="Device pickers, microphone capture and the test tone are not backed by the bridge in this milestone and stay disabled." />
+                               Text="Select local devices before opening capture or speaker. Microphone starts only when you enable it in a live party." />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="Microphone:" VerticalAlignment="Center" />
-                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
+                        <Button x:Name="MicTestButton" Content="Test microphone" IsEnabled="False" Click="MicTest_Click" />
+                        <ComboBox x:Name="MicDeviceBox" DisplayMemberPath="Name" Width="220" />
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="Speaker:" VerticalAlignment="Center" />
-                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
-                        <Button Content="Play test tone" IsEnabled="False" />
+                        <ComboBox x:Name="SpeakerDeviceBox" DisplayMemberPath="Name" Width="220" />
+                        <Button x:Name="TestToneButton" Content="Play test tone" IsEnabled="False" Click="TestTone_Click" />
                     </StackPanel>
+                    <TextBlock x:Name="LocalAudioTestText" TextWrapping="Wrap" />
                 </StackPanel>
 
                 <!-- Conversation (hidden behind ConversationTabEnabled) -->
