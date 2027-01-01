@@ -95,6 +95,17 @@ public class PartyViewModelTests
     }
 
     [Fact]
+    public void ApplyStatusJson_ConfirmedLiveParty_DoesNotShowStaleNoPartyMessage()
+    {
+        var vm = new PartyViewModel(new FakeSquadBridge());
+        vm.ApplyStatusJson("""{"signed_in":true,"microphone_enabled":false,"party":{"stage":"live","party_id":"123456","microphone_muted":true,"problem":null,"members":[]}}""");
+        Assert.True(vm.InParty);
+        Assert.Equal("123456", vm.PartyId);
+        Assert.Equal("Party voice connected.", vm.StateSummary);
+        Assert.Empty(vm.StatusMessage);
+    }
+
+    [Fact]
     public void ApplyStatusJson_NoParty_ClearsPartyState()
     {
         var bridge = new FakeSquadBridge();

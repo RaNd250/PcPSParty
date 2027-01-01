@@ -127,6 +127,8 @@ try {
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
         $null = Wait-Until { if ($invite.Current.IsEnabled) { return $true } } 'named party and four loaded friends enable invite'
         $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
+        $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
+        if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
         Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
         Resize-Window $hwnd 760 640
         $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'

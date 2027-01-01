@@ -355,6 +355,7 @@ public sealed partial class MainWindow : Window
     private void UpdatePartyUi()
     {
         PartyStatusText.Text = _partyViewModel.StatusMessage;
+        PartyStatusText.Visibility = string.IsNullOrEmpty(PartyStatusText.Text) ? Visibility.Collapsed : Visibility.Visible;
         PartyStateText.Text = _partyViewModel.StateSummary;
         PartyHeaderText.Text = _partyViewModel.StateSummary;
         PartyIdDisplay.Text = _partyViewModel.PartyId is string id ? $"Party ID: {id}" : "Party ID: not assigned";

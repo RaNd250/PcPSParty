@@ -45,7 +45,8 @@ public sealed class PartyViewModel : ViewModelBase
         _bridge = bridge;
         IsBridgeAvailable = bridge is not null;
         _partyAvailable = SafePartyAvailable();
-        _statusMessage = IsBridgeAvailable ? "No active party." : "Bridge unavailable: party controls are disabled.";
+        // Current party state is reported exclusively by StateSummary.
+        _statusMessage = IsBridgeAvailable ? string.Empty : "Bridge unavailable: party controls are disabled.";
     }
 
     public bool IsBridgeAvailable { get; }
