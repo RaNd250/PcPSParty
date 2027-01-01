@@ -2,6 +2,8 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SquadDock.Core.Models;
+using SquadDock.Core.Audio;
+using SquadDock.Core.Storage;
 using SquadDock.Core.ViewModels;
 using SquadDock.Windows.Audio;
 using SquadDock.Windows.Desktop;
@@ -39,6 +41,11 @@ public sealed partial class MainWindow : Window
     private readonly PartyViewModel _partyViewModel;
     private readonly FriendsViewModel _friendsViewModel;
     private readonly WindowsPartyAudio? _audio;
+    private readonly PartyPlaybackPolicy _playbackPolicy = new();
+    private readonly LocalActionHistory _history;
+    private bool _loginTracked;
+    private bool _speakerStartFailed;
+    private bool _wasLive;
     private TrayController? _tray;
     private PartyOverlay? _overlay;
     private bool _reallyClose;
@@ -60,16 +67,22 @@ public sealed partial class MainWindow : Window
         _partyViewModel = partyViewModel;
         _friendsViewModel = friendsViewModel;
         _audio = audio;
+#if SQUADDOCK_QA_FIXTURE
+        _history = new LocalActionHistory(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".json"));
+#else
+        _history = new LocalActionHistory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "action-history.json"));
+#endif
+        RefreshHistoryUi();
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
         SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
         MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
 
         string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(4) ?? "unknown";
         Title = $"SquadDock {version}";
-        ResearchBanner.Title = $"SquadDock {version}";
+        StatusHeaderTitle.Text = $"SquadDock {version}";
 #if SQUADDOCK_QA_FIXTURE
         Title += " — synthetic QA fixture";
-        ResearchBanner.Title += " — synthetic QA fixture";
+        StatusHeaderTitle.Text += " — synthetic QA fixture";
 #endif
 
         if (bridgeUnavailableReason is not null)
@@ -106,6 +119,9 @@ public sealed partial class MainWindow : Window
         {
             _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
             _tray?.Dispose(); _overlay?.Close(); _overlay = null;
+#if SQUADDOCK_QA_FIXTURE
+            _history.Clear();
+#endif
         };
     }
 
@@ -191,8 +207,17 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async void StartApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.StartQrSignInAsync();
-    private async void CancelApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.CancelQrSignInAsync();
+    private async void StartApproval_Click(object sender, RoutedEventArgs e)
+    {
+        _loginTracked = true; Log(HistoryAction.Login, HistoryResult.Started);
+        await _accountViewModel.StartQrSignInAsync();
+        if (!_accountViewModel.IsQrSignInActive && _loginTracked && !_accountViewModel.IsSignedIn)
+        { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Failed); }
+    }
+    private async void CancelApproval_Click(object sender, RoutedEventArgs e)
+    {
+        _loginTracked = false; await _accountViewModel.CancelQrSignInAsync(); Log(HistoryAction.CancelLogin, HistoryResult.Requested);
+    }
 
     private void CopyApprovalCode_Click(object sender, RoutedEventArgs e)
     {
@@ -218,13 +243,31 @@ public sealed partial class MainWindow : Window
         catch (Exception) { ApprovalStatusText.Text = "Could not open your browser."; }
     }
 
-    private async void SignOutButton_Click(object sender, RoutedEventArgs e) { _audio?.SetLive(false); await RunOperation(_accountViewModel.SignOutAsync); _friendsViewModel.Clear(); }
+    private async void SignOutButton_Click(object sender, RoutedEventArgs e)
+    {
+        _playbackPolicy.Cancel(); _audio?.SetLive(false);
+        await RunOperation(async () => { await _accountViewModel.SignOutAsync(); Log(HistoryAction.SignOut, HistoryResult.Requested); });
+        _friendsViewModel.Clear();
+    }
 
+    private async Task EnterPartyAsync(HistoryAction action, Func<Task<bool>> request)
+    {
+        await RunOperation(async () =>
+        {
+            bool accepted = await request();
+            Log(action, accepted ? HistoryResult.Succeeded : HistoryResult.Failed);
+            if (accepted) { _speakerStartFailed = false; _playbackPolicy.Request(DateTimeOffset.UtcNow); }
+        });
+    }
     private async void JoinButton_Click(object sender, RoutedEventArgs e) =>
-        await RunOperation(() => _partyViewModel.JoinAsync(PartyIdBox.Text ?? string.Empty, bridgeOnly: true));
+        await EnterPartyAsync(HistoryAction.JoinParty, () => _partyViewModel.JoinAsync(PartyIdBox.Text ?? string.Empty, bridgeOnly: true));
 
-    private async void CreateParty_Click(object sender, RoutedEventArgs e) => await RunOperation(_partyViewModel.CreateAsync);
-    private async void LeaveButton_Click(object sender, RoutedEventArgs e) { _audio?.SetLive(false); await RunOperation(_partyViewModel.LeaveAsync); }
+    private async void CreateParty_Click(object sender, RoutedEventArgs e) => await EnterPartyAsync(HistoryAction.CreateParty, _partyViewModel.CreateAsync);
+    private async void LeaveButton_Click(object sender, RoutedEventArgs e)
+    {
+        _playbackPolicy.Cancel(); _audio?.SetLive(false);
+        await RunOperation(async () => Log(HistoryAction.LeaveParty, await _partyViewModel.LeaveAsync() ? HistoryResult.Succeeded : HistoryResult.Failed));
+    }
 
     private async void EnableMicButton_Click(object sender, RoutedEventArgs e)
     {
@@ -234,20 +277,67 @@ public sealed partial class MainWindow : Window
             if (await _partyViewModel.EnableMicrophoneAsync() && _partyViewModel.IsLive && _accountViewModel.IsSignedIn)
             {
                 int device = (MicDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1;
-                if (!_audio.StartMic(device)) { await _partyViewModel.MuteAsync(); AudioStatusText.Text = "Microphone could not start."; }
+                bool started = _audio.StartMic(device);
+                Log(HistoryAction.Microphone, started ? HistoryResult.On : HistoryResult.Failed);
+                if (!started) { await _partyViewModel.MuteAsync(); AudioStatusText.Text = "Microphone could not start."; }
             }
+            else Log(HistoryAction.Microphone, HistoryResult.Failed);
         });
     }
     private void Silence_Click(object sender, RoutedEventArgs e) { _audio?.SendTestSilence(); UpdateControls(); }
-    private async void MuteButton_Click(object sender, RoutedEventArgs e) { _audio?.StopMic(); await RunOperation(_partyViewModel.MuteAsync); }
+    private async void MuteButton_Click(object sender, RoutedEventArgs e)
+    {
+        _audio?.StopMic();
+        await RunOperation(async () => { await _partyViewModel.MuteAsync(); Log(HistoryAction.MuteMic, HistoryResult.On); });
+    }
     private void Speaker_Click(object sender, RoutedEventArgs e)
     {
         if (_audio is null) return;
-        if (_audio.SpeakerOn) _audio.StopSpeaker();
-        else if (_partyViewModel.IsLive) _audio.StartSpeaker((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1);
+        _playbackPolicy.Cancel();
+        if (_audio.SpeakerOn) { _audio.StopSpeaker(); Log(HistoryAction.Speaker, HistoryResult.Off); }
+        else if (_partyViewModel.IsLive)
+        {
+            bool ok = _audio.StartSpeaker((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1);
+            _speakerStartFailed = !ok; Log(HistoryAction.Speaker, ok ? HistoryResult.On : HistoryResult.Failed);
+        }
         UpdateControls();
     }
-    private void SpeakerMute_Click(object sender, RoutedEventArgs e) { _audio?.ToggleSpeakerMute(); UpdateControls(); }
+    private void SpeakerMute_Click(object sender, RoutedEventArgs e)
+    {
+        _playbackPolicy.Cancel();
+        if (_audio is not null) { _audio.ToggleSpeakerMute(); Log(HistoryAction.SpeakerMute, _audio.SpeakerMuted ? HistoryResult.On : HistoryResult.Off); }
+        UpdateControls();
+    }
+    private void PartyVolumeChanged(object sender, Microsoft.UI.Xaml.Controls.Primitives.RangeBaseValueChangedEventArgs e)
+    {
+        if (sender is Slider slider) slider.Header = $"Party playback volume ({e.NewValue:F0}%)";
+        _audio?.SetSpeakerVolume(e.NewValue);
+    }
+    private void Member_ContextRequested(UIElement sender, Microsoft.UI.Xaml.Input.ContextRequestedEventArgs args)
+    {
+        if (sender is FrameworkElement row && row.DataContext is PartyMemberInfo member)
+        { ShowMemberActions(row, member); args.Handled = true; }
+    }
+    private void MemberActions_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement row && row.DataContext is PartyMemberInfo member) ShowMemberActions(row, member);
+    }
+    private static void ShowMemberActions(FrameworkElement anchor, PartyMemberInfo member)
+    {
+        var menu = new MenuFlyout();
+        var copy = new MenuFlyoutItem { Text = "Copy PSN online ID", IsEnabled = !string.IsNullOrWhiteSpace(member.OnlineId) };
+        copy.Click += (_, _) =>
+        {
+            try { var data = new global::Windows.ApplicationModel.DataTransfer.DataPackage(); data.SetText(member.OnlineId); global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }
+            catch (Exception) { }
+        };
+        menu.Items.Add(new MenuFlyoutItem { Text = member.MicStateLabel, IsEnabled = false });
+        menu.Items.Add(copy);
+        menu.Items.Add(new MenuFlyoutSeparator());
+        menu.Items.Add(new MenuFlyoutItem { Text = "Individual local mute — unavailable", IsEnabled = false });
+        menu.Items.Add(new MenuFlyoutItem { Text = "Individual volume — unavailable", IsEnabled = false });
+        menu.ShowAt(anchor);
+    }
     private async void MicTest_Click(object sender, RoutedEventArgs e)
     {
         if (_localAudioTest || _audio?.Capturing == true) return;
@@ -315,7 +405,8 @@ public sealed partial class MainWindow : Window
         await RunOperation(async () =>
         {
             InviteResultText.Text = "Sending selected invitations…";
-            await _friendsViewModel.InviteFriendsAsync(selected, _accountViewModel, _partyViewModel);
+            bool ok = await _friendsViewModel.InviteFriendsAsync(selected, _accountViewModel, _partyViewModel);
+            Log(HistoryAction.InviteFriends, ok ? HistoryResult.Succeeded : HistoryResult.Failed, selected.Length);
             InviteResultText.Text = _friendsViewModel.StatusMessage;
         });
     }
@@ -330,15 +421,32 @@ public sealed partial class MainWindow : Window
                 var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Join game?", Content = "This sends the selected invitation to your linked console.", PrimaryButtonText = "Join game", CloseButtonText = "Cancel" };
                 if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
             }
-            if (invitation.Kind is "party" or "game")
-                await RunOperation(() => _friendsViewModel.AcceptInvitationAsync(invitation));
+            if (invitation.Kind == "party")
+                await EnterPartyAsync(HistoryAction.AcceptPartyInvite, () => _friendsViewModel.AcceptInvitationAsync(invitation));
+            else if (invitation.Kind == "game")
+                await RunOperation(async () => Log(HistoryAction.AcceptGameInvite, await _friendsViewModel.AcceptInvitationAsync(invitation) ? HistoryResult.Succeeded : HistoryResult.Failed));
         }
     }
 
-    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) => _accountViewModel.ClearStoredTokens();
+    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) { _accountViewModel.ClearStoredTokens(); Log(HistoryAction.ClearSession, HistoryResult.Requested); }
+    private void Log(HistoryAction action, HistoryResult result, int? count = null)
+    {
+        _history.Add(action, result, count); RefreshHistoryUi();
+    }
+    private void RefreshHistoryUi()
+    {
+        HistoryList.ItemsSource = _history.Entries.Select(e => e.Summary).ToArray();
+        HistoryStatusText.Text = !_history.StorageAvailable ? "Local history storage unavailable. Recent entries may only be in memory." :
+            _history.Entries.Count == 0 ? "No local activity recorded." : $"{_history.Entries.Count} recent local actions (max {LocalActionHistory.Limit}).";
+    }
+    private void ClearHistory_Click(object sender, RoutedEventArgs e) { _history.Clear(); RefreshHistoryUi(); }
 
     private void UpdateAccountUi()
     {
+        if (_loginTracked && _accountViewModel.IsSignedIn)
+        { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Succeeded); }
+        else if (_loginTracked && _accountViewModel.QrStep.ToString() == "Failed")
+        { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Failed); }
         AccountStatusText.Text = _accountViewModel.StatusMessage;
         ApprovalStatusText.Text = _accountViewModel.QrStatusMessage;
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn;
@@ -387,11 +495,21 @@ public sealed partial class MainWindow : Window
         if (_accountViewModel is null || _partyViewModel is null) return;
         bool signedIn = _accountViewModel.IsBridgeAvailable && _accountViewModel.IsSignedIn;
         bool available = signedIn && _partyViewModel.PartyAvailable && _partyViewModel.StatusKnown;
-        ResearchBanner.Message = signedIn ? (_partyViewModel.CanInvite ? "Signed in · party ready for invitations." : "Signed in · " + _partyViewModel.StateSummary) :
+        StatusHeaderMessage.Text = signedIn ? (_partyViewModel.CanInvite ? "Signed in · party ready for invitations." : "Signed in · " + _partyViewModel.StateSummary) :
             _accountViewModel.StatusMessage.Contains("unavailable", StringComparison.OrdinalIgnoreCase) ? "Account status unavailable — checking bridge." : "Connect your account to manage parties and friends.";
         bool party = available && !_operation && !_accountViewModel.IsQrSignInActive;
         bool live = signedIn && _partyViewModel.IsLive;
         _audio?.SetLive(live);
+        // Only an explicit successful entry request arms playback. Never open capture here.
+        if (_wasLive && !live) { _playbackPolicy.Cancel(); _speakerStartFailed = false; }
+        _wasLive = live;
+        if (!_operation && !_localAudioTest && _audio is not null &&
+            _playbackPolicy.TryConsume(DateTimeOffset.UtcNow, signedIn, live && _partyViewModel.StatusKnown, _partyViewModel.Stage is "leaving" or "left" or "failed"))
+        {
+            bool ok = _audio.StartUnmutedSpeaker((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1);
+            _speakerStartFailed = !ok;
+            Log(HistoryAction.Speaker, ok ? HistoryResult.On : HistoryResult.Failed);
+        }
         if (_partyViewModel.IsMicrophoneMuted && _audio?.Capturing == true) _audio.StopMic();
         SignOutButton.IsEnabled = signedIn && !_operation;
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn && !_operation;
@@ -407,7 +525,8 @@ public sealed partial class MainWindow : Window
         SpeakerButton.Content = speaker ? "Party speaker: on" : "Party speaker: off";
         SpeakerMuteButton.IsEnabled = party && live && _audio is not null;
         SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
-        AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}";
+        AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}" +
+            (_speakerStartFailed ? " · Could not open speaker. Select a device and retry." : "");
         _tray?.SetMicState(capture);
         _overlay?.Render(_partyViewModel.Members, capture, speaker);
         MicDeviceBox.IsEnabled = !capture && !_localAudioTest;

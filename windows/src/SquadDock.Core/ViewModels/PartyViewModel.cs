@@ -176,12 +176,12 @@ public sealed class PartyViewModel : ViewModelBase
         ApplyStatusJson(statusJson);
     }
 
-    public Task JoinAsync(string partyId, bool bridgeOnly) =>
+    public Task<bool> JoinAsync(string partyId, bool bridgeOnly) =>
         RunActionAsync("Join", bridge => bridge.Join(partyId, bridgeOnly));
 
-    public Task CreateAsync() => RunActionAsync("Create party", bridge => bridge.StartParty(true));
+    public Task<bool> CreateAsync() => RunActionAsync("Create party", bridge => bridge.StartParty(true));
 
-    public Task LeaveAsync() => RunActionAsync("Leave", bridge => bridge.Leave());
+    public Task<bool> LeaveAsync() => RunActionAsync("Leave", bridge => bridge.Leave());
 
     public Task<bool> EnableMicrophoneAsync() => RunActionAsync("Enable microphone", bridge => bridge.EnableMicrophone());
 

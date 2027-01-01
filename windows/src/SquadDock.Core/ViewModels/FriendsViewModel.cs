@@ -123,13 +123,13 @@ public sealed class FriendsViewModel : ViewModelBase
         return result.IsOk();
     }
 
-    public async Task AcceptInvitationAsync(InvitationInfo invitation)
+    public async Task<bool> AcceptInvitationAsync(InvitationInfo invitation)
     {
         ArgumentNullException.ThrowIfNull(invitation);
         if (_bridge is null)
         {
             StatusMessage = "Bridge unavailable: friends are disabled.";
-            return;
+            return false;
         }
         ISquadBridge bridge = _bridge;
         SquadBridgeError error = await Task.Run(() =>
@@ -137,7 +137,8 @@ public sealed class FriendsViewModel : ViewModelBase
             .ConfigureAwait(true);
         StatusMessage = error.IsOk()
             ? $"Accepted invitation from {invitation.Inviter}."
-            : $"Could not accept invitation: {error.ToErrorText()}.";
+             : $"Could not accept invitation: {error.ToErrorText()}.";
+        return error.IsOk();
     }
 
     private static IReadOnlyList<FriendInfo> ParseFriends(string? json)

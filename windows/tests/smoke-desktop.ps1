@@ -124,11 +124,14 @@ try {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
         $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
         Select-Nav $root 'Party & Friends'
+        Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
         $null = Wait-Until { if ($invite.Current.IsEnabled) { return $true } } 'named party and four loaded friends enable invite'
         $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
         $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
         if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
+        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        $null = Wait-Until { Visible-Name $root 'Enable mic' } 'explicit microphone control remains available'
         Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
         Resize-Window $hwnd 760 640
         $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'
@@ -146,6 +149,15 @@ try {
         $send.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Until { Visible-Name $root 'Invitations sent to 2 selected friend(s).' } 'fake-only confirmed CSV invite'
         Save-Screenshot $hwnd '08-synthetic-invite-result'
+        Invoke-Name $root 'Show overlay'
+        $desktop = [System.Windows.Automation.AutomationElement]::RootElement
+        $overlay = Wait-Until { Visible-Name $desktop 'SquadDock Party' } 'app-owned overlay'
+        $overlayHwnd = [IntPtr] $overlay.Current.NativeWindowHandle
+        Save-Screenshot $overlayHwnd '09-synthetic-overlay'
+        Invoke-Name $root 'Hide overlay'
+        Select-Nav $root 'Settings'
+        $null = Wait-Until { By-Name $root 'Logs & History' } 'local history section'
+        Save-Screenshot $hwnd '10-synthetic-history'
         Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
         $summary.interactiveUi = 'passed-synthetic-fixture-only'
         $summary | ConvertTo-Json -Compress

@@ -5,6 +5,29 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
         <ResourceDictionary>
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="SquadDockPageBrush" Color="#E9EBF0" />
+                    <SolidColorBrush x:Key="SquadDockCardBrush" Color="#F9FAFC" />
+                    <SolidColorBrush x:Key="SquadDockHeaderBrush" Color="#172D52" />
+                    <SolidColorBrush x:Key="SquadDockHeaderTextBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="SquadDockDividerBrush" Color="#C7D1E2" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="SquadDockPageBrush" Color="#18202D" />
+                    <SolidColorBrush x:Key="SquadDockCardBrush" Color="#222F42" />
+                    <SolidColorBrush x:Key="SquadDockHeaderBrush" Color="#10223E" />
+                    <SolidColorBrush x:Key="SquadDockHeaderTextBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="SquadDockDividerBrush" Color="#41516A" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast">
+                    <SolidColorBrush x:Key="SquadDockPageBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SquadDockCardBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SquadDockHeaderBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="SquadDockHeaderTextBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="SquadDockDividerBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
             <ResourceDictionary.MergedDictionaries>
                 <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
             </ResourceDictionary.MergedDictionaries>

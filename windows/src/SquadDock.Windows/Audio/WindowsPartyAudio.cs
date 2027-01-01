@@ -16,6 +16,7 @@ internal sealed class WindowsPartyAudio : IDisposable
     private WaveOutEvent? _output;
     private BufferedWaveProvider? _buffer;
     private bool _speakerMuted;
+    private float _speakerVolume = 1f;
     private volatile bool _live;
     public bool Capturing => _capture.Active;
     public bool SpeakerOn { get { lock (_playbackGate) return _output is not null; } }
@@ -59,7 +60,7 @@ internal sealed class WindowsPartyAudio : IDisposable
             {
                 _buffer = new BufferedWaveProvider(Format) { BufferDuration = TimeSpan.FromMilliseconds(500), DiscardOnBufferOverflow = true };
                 _output = new WaveOutEvent { DeviceNumber = device, DesiredLatency = 100, NumberOfBuffers = 3 };
-                _output.Init(_buffer); _output.Volume = _speakerMuted ? 0f : 1f; _output.Play(); return true;
+                _output.Init(_buffer); _output.Volume = _speakerMuted ? 0f : _speakerVolume; _output.Play(); return true;
             }
             catch (Exception) { StopSpeaker(); return false; }
         }
@@ -73,12 +74,32 @@ internal sealed class WindowsPartyAudio : IDisposable
             catch (Exception) { }
         }
     }
+    public bool StartUnmutedSpeaker(int device)
+    {
+        if (!_live) return false;
+        lock (_playbackGate)
+        {
+            _speakerMuted = false;
+            if (_output is not null) { try { _output.Volume = _speakerVolume; } catch (Exception) { StopSpeaker(); } }
+            return StartSpeaker(device);
+        }
+    }
+    public void SetSpeakerVolume(double percentage)
+    {
+        if (!double.IsFinite(percentage)) return;
+        lock (_playbackGate)
+        {
+            _speakerVolume = (float)(Math.Clamp(percentage, 0, 100) / 100);
+            try { if (_output is not null) _output.Volume = _speakerMuted ? 0f : _speakerVolume; }
+            catch (Exception) { StopSpeaker(); }
+        }
+    }
     public void ToggleSpeakerMute()
     {
         lock (_playbackGate)
         {
             _speakerMuted = !_speakerMuted;
-            try { _buffer?.ClearBuffer(); if (_output is not null) _output.Volume = _speakerMuted ? 0f : 1f; } catch (Exception) { StopSpeaker(); }
+            try { _buffer?.ClearBuffer(); if (_output is not null) _output.Volume = _speakerMuted ? 0f : _speakerVolume; } catch (Exception) { StopSpeaker(); }
         }
     }
     public void StopSpeaker()

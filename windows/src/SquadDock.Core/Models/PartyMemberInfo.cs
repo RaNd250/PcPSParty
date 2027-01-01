@@ -15,7 +15,10 @@ public sealed record PartyMemberInfo(string AccountId, string OnlineId, bool IsY
 {
     /// <summary>Single-property display text for a WinUI ListView's DisplayMemberPath.</summary>
     public bool IsTalking { get; init; }
-    public string ActivityLabel => IsMuted ? "Muted" : IsTalking ? "Speaking" : "";
+    public string ActivityLabel => IsMuted ? "" : IsTalking ? "Speaking" : "Not speaking";
+    // Provider-reported self-mute status, never a claim of per-peer local mute.
+    public string MicStateLabel => IsMuted ? "Mic muted (reported)" : "Mic on (reported)";
+    public string MicGlyph => IsMuted ? "\uF781" : "\uE720";
     public Uri? AvatarUrl { get; init; }
     public string Initials => string.IsNullOrWhiteSpace(OnlineId) ? "?" : OnlineId[..Math.Min(2, OnlineId.Length)].ToUpperInvariant();
     public string Summary => $"{OnlineId}{(IsYou ? " (you)" : string.Empty)}{(IsMuted ? " — muted" : string.Empty)}";

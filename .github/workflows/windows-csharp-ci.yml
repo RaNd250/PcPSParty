@@ -108,6 +108,26 @@ jobs:
           Copy-Item -LiteralPath (Join-Path $bridge.DirectoryName 'BUNDLE-INFO.txt') -Destination (Join-Path $out 'BRIDGE-BUNDLE-INFO.txt')
           Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md' -Destination $out
           Copy-Item -LiteralPath 'windows/legal/NAudio-LICENSE.txt' -Destination $out
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $out 'LICENSE')
+          Copy-Item -LiteralPath 'LICENSES/MIT.txt' -Destination (Join-Path $out 'SquadDock-historical-MIT.txt')
+          Copy-Item -LiteralPath 'CHANGELOG.md' -Destination $out
+          # Actual resolved package license notices only; no extra binaries.
+          $assets = Get-Content 'windows/src/SquadDock.Windows/obj/project.assets.json' -Raw | ConvertFrom-Json
+          $notices = Join-Path $out 'RuntimeNotices'
+          foreach ($item in $assets.libraries.PSObject.Properties) {
+            if ($item.Value.type -ne 'package' -or !$item.Value.path) { continue }
+            foreach ($folder in $assets.packageFolders.PSObject.Properties.Name) {
+              $pkg = Join-Path $folder $item.Value.path
+              if (!(Test-Path -LiteralPath $pkg)) { continue }
+              $files = Get-ChildItem -LiteralPath $pkg -File | Where-Object { $_.Name -match '^(LICENSE|LICENCE|THIRD.?PARTY.?NOTICES|NOTICE)([._-]|$)' }
+              foreach ($file in $files) {
+                $target = Join-Path $notices ($item.Name.Replace('/', '-'))
+                New-Item -ItemType Directory -Force -Path $target | Out-Null
+                Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+              }
+              break
+            }
+          }
 
       - name: Native bridge load and signed-out status smoke (offline)
         shell: pwsh

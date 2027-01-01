@@ -26,3 +26,10 @@ Optional Windows local level test: uses the operating-system WinMM.dll through P
 ### NAudio.WinMM / NAudio.Core (2.2.1)
 
 Windows audio backend for the WinUI client, pinned to the .NET 8-compatible 2.x packages. NAudio is MIT-licensed by Mark Heath and contributors. Official source and license: https://github.com/naudio/NAudio/tree/v2.2.1 ; package: https://www.nuget.org/packages/NAudio.WinMM/2.2.1.
+
+
+### Windows WinUI 3 portable QA package (single intended Windows client)
+
+The native research bundle is pinned by archive SHA-256 `e3ae0472b1bd38192da68255b836729a5f392c36f58bc0ad6b58bf2b59377672` and matching source tree `ce1b09df3c8da9bede634c4ad83c1135b4a7044e` in the WinUI CI workflow. Its actual redistributable closure is enumerated by that workflow and recorded in BRIDGE-BUNDLE-INFO.txt; the actual published Windows QA includes the pinned native bridge, libjuice, libopus, libcurl, libcrypto, libssl, libpsl, zlib, and MinGW runtime DLLs. The older Python QA notices above describe its historical bundle, not this WinUI package. Upstream chiaki-ng-core exact pinned source and associated license terms are linked above; see also the [chiaki-ng project](https://github.com/chiaki-ng/chiaki-ng). We use no proprietary PS App source or artwork.
+
+The self-contained Windows application includes [.NET 8 runtime](https://github.com/dotnet/runtime) (MIT and distribution notices), [Windows App SDK 1.6.250108002](https://www.nuget.org/packages/Microsoft.WindowsAppSDK/1.6.250108002) (package and redistributable runtime terms; [open-source project](https://github.com/microsoft/WindowsAppSDK)), NAudio.WinMM/Core 2.2.1 (MIT text included), and resolved NuGet/runtime dependencies. Package-provided license/notice files, where available locally in the CI restore, are copied into RuntimeNotices alongside SquadDock's LICENSE, historical MIT notice, changelog, and this document. A complete distribution-license audit and corresponding-source availability remain prerequisites for any public release; this unsigned artifact is user QA only.

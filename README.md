@@ -21,7 +21,13 @@ See [research milestones](docs/research.md).
 
 SquadDock is distributed under the GNU Affero General Public License, version 3 or (at your option) any later version (AGPL-3.0-or-later). See [LICENSE](LICENSE). Earlier MIT-licensed material retains its existing permissions and notice in [LICENSES/MIT.txt](LICENSES/MIT.txt). Third-party products and trademarks belong to their respective owners. No chiaki-ng-core source is included in this repository; the unsigned QA package carries a research bridge binary built by CI from the pinned upstream sources, with the corresponding-source and AGPL obligations detailed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-## Run the desktop client
+## Run the Windows client
+
+Download the versioned **SquadDock-Windows-x64-UNSIGNED-QA** artifact from the draft WinUI CI run, extract the complete ZIP and launch `SquadDock.Windows.exe`. No Python installation or separate Python GUI is needed. See [CHANGELOG](CHANGELOG.md), [WinUI architecture and limits](docs/csharp-port.md) and [third-party credits and licenses](THIRD_PARTY_NOTICES.md).
+
+User live-tested version 2027.1.5.0: login, party creation, send/receive invitation and voice in both joined parties. Version 2027.1.6.0 remains a draft QA candidate with safer default local playback, updated party UI, member actions, overlay and local history. Individual peer volume/mute, provider aliases, direct chat and session persistence are not available in the pinned bridge. No sanctioned integration, signed release or Sony affiliation.
+
+## Legacy Python reference (development only)
 
 Requires Python 3.11+ with Tkinter (included in the standard Windows Python installer when Tcl/Tk is selected). No pip dependencies, console or emulator is required for the UI. Party features need the native research bridge (see below).
 
