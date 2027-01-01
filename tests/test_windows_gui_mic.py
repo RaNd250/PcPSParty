@@ -4,7 +4,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-from pcpsparty.feature_gates import live_capabilities
 from pcpsparty.mic_meter import MicUnavailable
 
 
@@ -69,19 +68,19 @@ class WindowsMicGuiTests(unittest.TestCase):
         self.assertIn("Synthetic input", diagnostic.device.get())
         self.assertIn("MICROPHONE ON", diagnostic.status.get())
         self.assertIsNotNone(diagnostic.timer)
-        self.assertEqual(live_capabilities(), frozenset())
         return diagnostic
 
     def wait(self, cond):
         deadline = time.monotonic() + 2
         while not cond() and time.monotonic() < deadline:
             self.root.update()
+            self.root.update_idletasks()
             time.sleep(.015)
         self.assertTrue(cond(), "Tk timer did not reach expected state")
 
     def test_start_required_and_local_level_then_stop(self):
-        self.app.rooms.selection_set(0)
-        self.app.join()
+        # The local microphone test needs no party session: it is an
+        # explicit, local-only diagnostic.
         diagnostic = self.open()
         self.assertEqual(self.created, [])
         self.assertEqual(str(diagnostic.stop_button["state"]), "disabled")
@@ -93,28 +92,11 @@ class WindowsMicGuiTests(unittest.TestCase):
         self.assertIsNone(diagnostic.timer)
         self.assertIsNone(diagnostic.backend)
         self.assertEqual(len(self.created), 1)
-        self.assertEqual(live_capabilities(), frozenset())
 
-    def test_party_mute_stops_and_unmute_never_restarts(self):
-        diagnostic = self.start()
-        self.app.toggle_mute()
-        self.assertTrue(self.created[0].closed)
-        self.assertIsNone(diagnostic.timer)
-        self.assertEqual(str(diagnostic.start_button["state"]), "disabled")
-        self.app.toggle_mute()
-        self.assertEqual(len(self.created), 1)
-        diagnostic.start_button.invoke()
-        self.assertEqual(len(self.created), 2)
-        self.assertFalse(self.created[-1].closed)
-
-    def test_dialog_close_and_room_leave_close_device(self):
+    def test_dialog_close_closes_device(self):
         diagnostic = self.start()
         diagnostic.close()
         self.assertTrue(self.created[0].closed)
-        self.assertIsNone(self.app.mic_diagnostic)
-        self.start()
-        self.app.leave()
-        self.assertTrue(self.created[-1].closed)
         self.assertIsNone(self.app.mic_diagnostic)
 
     def test_main_hidden_stops_device(self):

@@ -15,26 +15,17 @@ class TrayLifecycleTests(unittest.TestCase):
         app.root = Mock()
         app.icon_path = "icon.ico"
         app.tray = None
-        app.psn = Mock()
-        app.psn_timer = None
         app.exiting = False
-        # exit_app() -> _close_party() touches these; the fixture predates
-        # them being set in __init__ (CI runners without Tk skip this file).
-        app.party_timer = None
-        app.party_capture = None
-        app.party_speaker = None
-        app.party_bridge = None
-        app.party_busy = False
+        # exit_app() -> _close_mic()/_close_party() touch these; the fixture
+        # predates them being set in __init__ (CI runners without Tk skip
+        # this file).
         app.mic_diagnostic = None
         app.party_timer = None
         app.party_capture = None
         app.party_speaker = None
         app.party_bridge = None
         app.party_busy = False
-        app.on_focus_lost = Mock()
-        app.party = Mock()
         app.overlay = Mock(visible=False, click_through=True)
-        app.disable_controller = Mock()
         app.toggle_overlay = Mock()
         return app
 
@@ -48,18 +39,15 @@ class TrayLifecycleTests(unittest.TestCase):
         tray_cls.assert_called_once()
         app.root.withdraw.assert_called()
         app.root.destroy.assert_not_called()
-        app.disable_controller.assert_not_called()
         app.overlay.hide.assert_not_called()
-        app.on_focus_lost.assert_called()
         app.restore_window()
         app.root.deiconify.assert_called_once()
         app.root.lift.assert_called_once()
         app.exit_app()
         app.exit_app()
-        app.psn.sign_out.assert_called_once()  # exit clears PSN token material
         tray_cls.return_value.close.assert_called_once()
         app.root.destroy.assert_called_once()
-        app.disable_controller.assert_called_once()
+        app.overlay.hide.assert_called_once()
 
     @patch("pcpsparty.gui.sys.platform", "win32")
     @patch("pcpsparty.gui.WindowsTray", side_effect=OSError("no Explorer"))

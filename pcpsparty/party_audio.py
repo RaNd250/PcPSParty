@@ -188,6 +188,9 @@ class SpeakerSink:
         self.written_frames = 0
         self.dropped_frames = 0
         self.error: str | None = None
+        # Local speaker mute: while set, the writer emits silence so the
+        # queue keeps draining and unmute resumes with fresh audio.
+        self.muted = False
 
     @property
     def stopping(self) -> bool:
@@ -223,6 +226,8 @@ class SpeakerSink:
                         continue
                     chunk = b"".join(self._queue)
                     self._queue.clear()
+                if self.muted:
+                    chunk = bytes(len(chunk))
                 self._backend.write(chunk)
                 self.written_frames += len(chunk) // FRAME_BYTES
         except Exception as exc:
@@ -267,6 +272,7 @@ def _load_winmm(names: dict) -> object:
 _CAPTURE_API = {
     "waveInOpen": ([c.POINTER(c.c_void_p), c.c_uint32, c.POINTER(WaveFormat),
                     c.c_size_t, c.c_size_t, c.c_uint32], None),
+    "waveInGetNumDevs": ([], None),
     "waveInGetDevCapsW": ([c.c_size_t, c.POINTER(WaveInCaps), c.c_uint32], None),
     "waveInPrepareHeader": ([c.c_void_p, c.POINTER(WaveHeader), c.c_uint32], None),
     "waveInAddBuffer": ([c.c_void_p, c.POINTER(WaveHeader), c.c_uint32], None),
@@ -280,6 +286,7 @@ _CAPTURE_API = {
 _SPEAKER_API = {
     "waveOutOpen": ([c.POINTER(c.c_void_p), c.c_uint32, c.POINTER(WaveFormat),
                      c.c_size_t, c.c_size_t, c.c_uint32], None),
+    "waveOutGetNumDevs": ([], None),
     "waveOutGetDevCapsW": ([c.c_size_t, c.POINTER(WaveInCaps), c.c_uint32], None),
     "waveOutPrepareHeader": ([c.c_void_p, c.POINTER(WaveHeader), c.c_uint32], None),
     "waveOutUnprepareHeader": ([c.c_void_p, c.POINTER(WaveHeader), c.c_uint32], None),
@@ -300,6 +307,45 @@ def _device_name(api, caps_fn: str, handle) -> str:
     return name or "Windows-selected audio device"
 
 
+_DEVICE_ENUM_API = {
+    "waveInGetNumDevs": ([], None),
+    "waveOutGetNumDevs": ([], None),
+    "waveInGetDevCapsW": ([c.c_size_t, c.POINTER(WaveInCaps), c.c_uint32], None),
+    "waveOutGetDevCapsW": ([c.c_size_t, c.POINTER(WaveInCaps), c.c_uint32], None),
+}
+
+
+def _enumerate_devices(caps_fn: str, num_fn: str) -> list[tuple[int, str]]:
+    """MME device list as (device_id, name), in winmm order.
+
+    Raises PartyAudioUnavailable off Windows or when the API is unusable;
+    callers treat that as "no device choice" rather than a failure. A
+    selection that goes stale (device unplugged) simply fails to open and
+    surfaces its error like any other driver refusal.
+    """
+    api = _load_winmm(_DEVICE_ENUM_API)
+    out: list[tuple[int, str]] = []
+    for device_id in range(getattr(api, num_fn)()):
+        caps = WaveInCaps()
+        if getattr(api, caps_fn)(device_id, c.byref(caps), c.sizeof(caps)):
+            continue
+        name = bytes(caps.szPname).decode("utf-16-le", errors="replace")
+        name = name.split("\x00", 1)[0].strip()
+        if name:
+            out.append((device_id, name))
+    return out
+
+
+def enumerate_mic_devices() -> list[tuple[int, str]]:
+    """Every MME capture device the user can pick as the party microphone."""
+    return _enumerate_devices("waveInGetDevCapsW", "waveInGetNumDevs")
+
+
+def enumerate_speaker_devices() -> list[tuple[int, str]]:
+    """Every MME playback device the user can pick as the party speaker."""
+    return _enumerate_devices("waveOutGetDevCapsW", "waveOutGetNumDevs")
+
+
 class _Buffer:
     __slots__ = ("samples", "header", "prepared", "written")
 
@@ -318,8 +364,9 @@ class WindowsMicCaptureBackend:
     buffers, so it must never be reused (the app restarts instead).
     """
 
-    def __init__(self, *, api=None) -> None:
+    def __init__(self, *, api=None, device_id: int | None = None) -> None:
         self.api = api if api is not None else _load_winmm(_CAPTURE_API)
+        self.device_id = device_id  # None: the system default (WAVE_MAPPER)
         self.handle = c.c_void_p()
         self.buffers: list[_Buffer] = []
         self.running = False
@@ -344,7 +391,8 @@ class WindowsMicCaptureBackend:
         try:
             fmt = WaveFormat(1, 1, RATE, RATE * 2, 2, 16, 0)
             # CALLBACK_NULL: the pump polls completed buffers.
-            self._checked("waveInOpen", c.byref(self.handle), WAVE_MAPPER,
+            device = WAVE_MAPPER if self.device_id is None else self.device_id
+            self._checked("waveInOpen", c.byref(self.handle), device,
                           c.byref(fmt), 0, 0, 0)
             name = _device_name(self.api, "waveInGetDevCapsW", self.handle)
             self.buffers = [_Buffer(CAPTURE_BUFFER_SAMPLES)
@@ -424,8 +472,9 @@ class WindowsSpeakerBackend:
     writer thread forever. A failed close marks the backend dead.
     """
 
-    def __init__(self, *, api=None) -> None:
+    def __init__(self, *, api=None, device_id: int | None = None) -> None:
         self.api = api if api is not None else _load_winmm(_SPEAKER_API)
+        self.device_id = device_id  # None: the system default (WAVE_MAPPER)
         self.handle = c.c_void_p()
         self.buffers: list[_Buffer] = []
         self.running = False
@@ -450,7 +499,8 @@ class WindowsSpeakerBackend:
             raise PartyAudioUnavailable("speaker playback already open.")
         try:
             fmt = WaveFormat(1, 1, RATE, RATE * 2, 2, 16, 0)
-            self._checked("waveOutOpen", c.byref(self.handle), WAVE_MAPPER,
+            device = WAVE_MAPPER if self.device_id is None else self.device_id
+            self._checked("waveOutOpen", c.byref(self.handle), device,
                           c.byref(fmt), 0, 0, 0)
             _device_name(self.api, "waveOutGetDevCapsW", self.handle)
             self.buffers = [_Buffer(SPEAKER_BUFFER_SAMPLES)

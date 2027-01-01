@@ -1,19 +1,18 @@
-"""Tk desktop demo with optional local microphone level test; no live voice services."""
+"""Tk desktop client: PSN code sign-in, friends, party and voice via the
+native research bridge. Research build; not a Sony-sanctioned integration."""
 
 import queue
 import threading
 import time
 import tkinter as tk
+import urllib.request
 from pathlib import Path
 import sys
 import webbrowser
-from tkinter import ttk, simpledialog, messagebox
+from tkinter import ttk
 from . import APP_NAME, OFFLINE_NOTICE
 from . import squadbridge
-from .model import Party
-from .controller import SDLDualSense, ControllerEdges
 from .overlay import DesktopOverlay
-from .psn import PsnLogin, PsnLoginError, build_login_url
 from .speaker_test import play_test_tone
 from .tray import WindowsTray
 from .mic_dialog import MicDiagnosticWindow
@@ -21,15 +20,21 @@ from .mic_meter import WindowsMicMeter
 from .party_audio import (
     CapturePump, PartyAudioUnavailable, SpeakerSink,
     WindowsMicCaptureBackend, WindowsSpeakerBackend,
+    enumerate_mic_devices, enumerate_speaker_devices,
 )
+
+FRIENDS_REFRESH_SECONDS = 30
+INVITES_REFRESH_SECONDS = 10
+AVATAR_FETCH_TIMEOUT = 10
+AVATAR_MAX_BYTES = 512 * 1024
 
 
 class PartyWindow:
-    def __init__(self, root: tk.Tk, party: Party | None = None, *, mic_factory=None,
+    def __init__(self, root: tk.Tk, *, mic_factory=None,
                  speaker_player=None, party_capture_factory=None,
-                 party_speaker_factory=None, psn=None) -> None:
-        self.root, self.party = root, party or Party()
-        root.title(f"{APP_NAME} | Offline prototype")
+                 party_speaker_factory=None) -> None:
+        self.root = root
+        root.title(f"{APP_NAME} | Research build")
         icons = Path(__file__).resolve().parent.parent / "assets" / "icons"
         try:
             if sys.platform == "win32":
@@ -43,26 +48,10 @@ class PartyWindow:
         root.geometry("900x780")
         root.minsize(630, 400)
         root.columnconfigure(0, weight=1)
-        root.rowconfigure(2, weight=1)
-        self.status = tk.StringVar(value="Not in a demo room")
-        self.voice = tk.StringVar()
-        self.mic_mode = tk.StringVar(value=self.party.mic_mode)
+        root.rowconfigure(1, weight=1)
         self.error = tk.StringVar()
-        self.controller = None
-        self.controller_edges = ControllerEdges()
-        self.controller_status = tk.StringVar(value="Controller input disabled")
-        self.controller_ptt = tk.BooleanVar(value=False)
-        self.controller_timer = None
-        self.overlay = DesktopOverlay(root, self.party)
+        self.overlay = DesktopOverlay(root, self._overlay_provider)
         self.tray = None
-        # PSN sign-in mirrors chiaki-ng's Remote Play OAuth flow (research
-        # only); the session is injectable so offline tests never hit Sony.
-        # The exchange runs on a worker thread; results are queued and
-        # applied by a Tk timer (the worker never touches Tk itself).
-        self.psn = psn if psn is not None else PsnLogin()
-        self.psn_events: "queue.Queue[tuple]" = queue.Queue()
-        self.psn_timer = None
-        self.psn_in_flight = False
         self.speaker_player = speaker_player
         self.exiting = False
         self.mic_diagnostic = None
@@ -79,145 +68,48 @@ class PartyWindow:
         self.party_capture = None   # CapturePump while a session runs
         self.party_speaker = None   # SpeakerSink while a session runs
         self.icon_path = icons / "squaddock.ico"
+        # Local speaker mute (party_audio.SpeakerSink.muted emits silence);
+        # the party mic mute is the bridge's own Mute button.
+        self.party_speaker_muted = False
+        # Device choices: "System default" plus every MME device winmm
+        # lists. A change applies the next time capture or the party
+        # speaker starts; the backends open their device in start().
+        self.mic_device_var = tk.StringVar(value="System default")
+        self.speaker_device_var = tk.StringVar(value="System default")
+        self._mic_device_ids: dict[str, int] = {}
+        self._speaker_device_ids: dict[str, int] = {}
+        # Overlay avatars: the friends list supplies account_id -> avatar
+        # URL; a worker fetches each URL once, in memory only, for the party
+        # members the overlay shows. Fetch failures keep the initials chip.
+        self._avatar_urls: dict[str, str] = {}
+        self._avatar_bytes: dict[str, bytes] = {}
+        self._avatar_failed: set[str] = set()
+        self._avatar_inflight: set[str] = set()
+        # Periodic refresh deadlines (time.monotonic), armed on sign-in.
+        self._friends_due = 0.0
+        self._invites_due = 0.0
 
         banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
                           pady=10, bg="#184268", fg="white",
                           font=("TkDefaultFont", 11, "bold"), wraplength=560)
         banner.grid(row=0, column=0, sticky="ew")
-        ttk.Label(root, textvariable=self.status, padding=(12, 8)).grid(
-            row=1, column=0, sticky="w")
-        body = ttk.Frame(root, padding=12)
-        body.grid(row=2, column=0, sticky="nsew")
-        body.columnconfigure(1, weight=1)
-        body.rowconfigure(0, weight=1)
-
-        left = ttk.LabelFrame(body, text="Simulated rooms", padding=8)
-        left.grid(row=0, column=0, sticky="ns", padx=(0, 10))
-        left.rowconfigure(0, weight=1)
-        self.rooms = tk.Listbox(left, height=8, width=22, exportselection=False)
-        self.rooms.grid(row=0, column=0, sticky="nsew")
-        self.rooms.bind("<Double-Button-1>", lambda _e: self.join())
-        ttk.Button(left, text="Join selected", command=self.join).grid(
-            row=1, column=0, sticky="ew", pady=(6, 2))
-        ttk.Button(left, text="Create demo room", command=self.create).grid(
-            row=2, column=0, sticky="ew", pady=2)
-        ttk.Button(left, text="Leave room", command=self.leave).grid(
-            row=3, column=0, sticky="ew", pady=2)
-
-        center = ttk.LabelFrame(body, text="Local conversation", padding=8)
-        center.grid(row=0, column=1, sticky="nsew")
-        center.columnconfigure(0, weight=1)
-        center.rowconfigure(0, weight=1)
-        self.messages = tk.Text(center, width=30, wrap="word", state="disabled")
-        self.messages.grid(row=0, column=0, columnspan=2, sticky="nsew")
-        self.entry = ttk.Entry(center)
-        self.entry.grid(row=1, column=0, sticky="ew", pady=(8, 0))
-        self.entry.bind("<Return>", lambda _e: self.send())
-        self.send_button = ttk.Button(center, text="Send locally", command=self.send)
-        self.send_button.grid(row=1, column=1, padx=(5, 0), pady=(8, 0))
-
-        right = ttk.LabelFrame(body, text="Local & simulated peers", padding=8)
-        right.grid(row=0, column=2, sticky="ns", padx=(10, 0))
-        right.rowconfigure(0, weight=1)
-        self.roster = tk.Listbox(right, height=8, width=20, takefocus=False)
-        self.roster.grid(row=0, column=0, sticky="nsew")
-        self.mute = ttk.Button(right, text="Mute demo", command=self.toggle_mute)
-        self.mute.grid(row=1, column=0, sticky="ew", pady=(6, 2))
-        ttk.Radiobutton(right, text="Open Mic (demo)", variable=self.mic_mode,
-                        value="open", command=self.change_mode).grid(
-            row=2, column=0, sticky="w")
-        ttk.Radiobutton(right, text="Push to Talk", variable=self.mic_mode,
-                        value="ptt", command=self.change_mode).grid(
-            row=3, column=0, sticky="w")
-        self.ptt = ttk.Button(right, text="Hold to simulate PTT")
-        self.ptt.grid(row=4, column=0, sticky="ew", pady=2)
-        self.ptt.bind("<ButtonPress-1>", self.press)
-        self.ptt.bind("<KeyPress-space>", self.press)
-        self.ptt.bind("<KeyRelease-space>", self.release)
-        self.ptt.bind("<Leave>", self.release)
-        ttk.Label(right, textvariable=self.voice, wraplength=155).grid(
-            row=5, column=0, sticky="w", pady=6)
-        ttk.Button(right, text="Local microphone test", command=self.open_local_mic).grid(
-            row=6, column=0, sticky="ew", pady=2)
-        self.speaker_button = ttk.Button(right, text="Play local test tone", command=self.test_speaker,
-                                         state="normal" if sys.platform == "win32" or speaker_player is not None else "disabled")
-        self.speaker_button.grid(row=7, column=0, sticky="ew", pady=2)
-        ttk.Label(root, textvariable=self.error, foreground="#B00020",
-                  padding=(12, 2)).grid(row=3, column=0, sticky="w")
-        ttk.Label(root, text="Open Mic is default in joined demo rooms. Mute or leave to stop the indicator. PTT is optional; Esc releases it.",
-                  padding=(12, 6), wraplength=650).grid(row=4, column=0, sticky="w")
-
-        controls = ttk.LabelFrame(root, text="Optional DualSense input — foreground only", padding=8)
-        controls.grid(row=5, column=0, sticky="ew", padx=12, pady=(0, 8))
-        ttk.Button(controls, text="Enable / select controller", command=self.enable_controller).grid(row=0, column=0, padx=4)
-        ttk.Button(controls, text="Disable", command=self.disable_controller).grid(row=0, column=1, padx=4)
-        self.controller_ptt_check = ttk.Checkbutton(controls, text="R1 for PTT (optional)", variable=self.controller_ptt,
-                                                   command=self.reset_controller_edges, state="disabled")
-        self.controller_ptt_check.grid(row=0, column=2, padx=4)
-        ttk.Label(controls, textvariable=self.controller_status, wraplength=680).grid(
-            row=1, column=0, columnspan=3, sticky="w", pady=(5, 0))
-
-        overlay_controls = ttk.LabelFrame(root, text="Optional desktop overlay (offline)", padding=8)
-        overlay_controls.grid(row=6, column=0, sticky="ew", padx=12, pady=(0, 8))
-        self.overlay_button = ttk.Button(overlay_controls, text="Show overlay", command=self.toggle_overlay)
-        self.overlay_button.grid(row=0, column=0, padx=4)
-        self.overlay_corner = tk.StringVar(value="top-right")
-        corners = ttk.Combobox(overlay_controls, textvariable=self.overlay_corner,
-                               values=("top-right", "top-left", "bottom-right", "bottom-left"),
-                               state="readonly", width=14)
-        corners.grid(row=0, column=1, padx=4)
-        corners.bind("<<ComboboxSelected>>", lambda _e: self.overlay.set_corner(self.overlay_corner.get()))
-        self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
-        ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
-
-        account = ttk.LabelFrame(root, text="PlayStation account — research sign-in", padding=8)
-        account.grid(row=7, column=0, sticky="ew", padx=12, pady=(0, 8))
-        account.columnconfigure(0, weight=1)
-        psn_controls = ttk.Frame(account)
-        psn_controls.grid(row=0, column=0, sticky="w")
-        self.psn_signin_button = ttk.Button(psn_controls, text="PSN sign-in (research)",
-                                            command=self.psn_signin)
-        self.psn_signin_button.pack(side="left", padx=4)
-        self.psn_paste_button = ttk.Button(psn_controls, text="Paste PSN redirect URL",
-                                           command=self.paste_psn_redirect, state="disabled")
-        self.psn_paste_button.pack(side="left", padx=4)
-        self.psn_signout_button = ttk.Button(psn_controls, text="PSN sign out",
-                                             command=self.psn_signout, state="disabled")
-        self.psn_signout_button.pack(side="left", padx=4)
-        self.psn_status = tk.StringVar(
-            value="Not signed in. Sign-in mirrors chiaki-ng: Sony's authorize page with "
-                  "the public Remote Play client identity; Remote Play scopes only, no "
-                  "party access, not Sony-approved.")
-        ttk.Label(account, textvariable=self.psn_status, wraplength=820).grid(
-            row=1, column=0, sticky="w", padx=4, pady=(5, 0))
-        ttk.Label(
-            account,
-            text="Research build: sign in with PlayStation in your browser, then paste "
-                 "the redirect URL (remoteplay.dl.playstation.net/remoteplay/redirect?"
-                 "code=...) back here. Tokens stay in memory only — never logged, saved "
-                 "or exported — and clear on sign out or exit. Not a Sony-sanctioned "
-                 "integration.",
-            wraplength=820).grid(row=2, column=0, sticky="w", padx=4, pady=(2, 0))
 
         party_frame = ttk.LabelFrame(
             root, text="Party — research (native bridge; voice on Windows)", padding=8)
-        party_frame.grid(row=8, column=0, sticky="ew", padx=12, pady=(0, 8))
+        party_frame.grid(row=1, column=0, sticky="nsew", padx=12, pady=(8, 8))
         party_frame.columnconfigure(0, weight=1)
-        npsso_row = ttk.Frame(party_frame)
-        npsso_row.grid(row=0, column=0, sticky="ew")
-        ttk.Label(npsso_row, text="NPSSO:").pack(side="left")
-        self.party_npsso = tk.Entry(npsso_row, show="\u2022", width=48)
-        self.party_npsso.pack(side="left", padx=4)
-        self.party_signin = ttk.Button(npsso_row, text="Sign in",
-                                       command=self.party_sign_in, state="disabled")
-        self.party_signin.pack(side="left", padx=4)
-        self.party_qr_signin = ttk.Button(npsso_row, text="Sign in (code)",
+        signin_row = ttk.Frame(party_frame)
+        signin_row.grid(row=0, column=0, sticky="ew")
+        self.party_qr_signin = ttk.Button(signin_row, text="Sign in (code)",
                                           command=self.party_qr_sign_in_clicked,
                                           state="disabled")
         self.party_qr_signin.pack(side="left", padx=4)
-        self.party_signout = ttk.Button(npsso_row, text="Sign out",
+        self.party_signout = ttk.Button(signin_row, text="Sign out",
                                         command=self.party_sign_out, state="disabled")
         self.party_signout.pack(side="left", padx=4)
+        ttk.Label(signin_row, text="A six-digit code is approved on your phone "
+                  "or the PlayStation App — no password involved.",
+                  wraplength=420).pack(side="left", padx=8)
         # QR/code-approval sign-in panel: hidden until an exchange runs. The
         # code and approval URL are secrets shown to the signer only; they
         # are never logged or persisted.
@@ -285,6 +177,10 @@ class PartyWindow:
             mic_row, text="Party speaker: off",
             command=self.party_speaker_clicked, state="disabled")
         self.party_speaker_button.pack(side="left", padx=4)
+        self.party_speaker_mute = ttk.Button(
+            mic_row, text="Speaker mute: off",
+            command=self.party_speaker_mute_clicked, state="disabled")
+        self.party_speaker_mute.pack(side="left", padx=4)
         friends_frame = ttk.LabelFrame(party_frame, text="PSN friends & invites",
                                        padding=4)
         friends_frame.grid(row=4, column=0, sticky="ew", pady=(6, 0))
@@ -303,7 +199,9 @@ class PartyWindow:
             friends_buttons, text="Refresh invites",
             command=self.party_refresh_invites_clicked, state="disabled")
         self.party_refresh_invites.pack(side="left", padx=4)
-        self.friends_note = tk.StringVar(value="Load the friends list after signing in.")
+        self.friends_note = tk.StringVar(
+            value="Friends load automatically after signing in "
+                  f"(every {FRIENDS_REFRESH_SECONDS} s).")
         ttk.Label(friends_buttons, textvariable=self.friends_note,
                   wraplength=560).pack(side="left", padx=8)
         self.friends_tree = ttk.Treeview(
@@ -325,7 +223,8 @@ class PartyWindow:
             command=self.party_accept_invite_clicked, state="disabled")
         self.party_accept_invite.pack(side="left", padx=4)
         self.invites_note = tk.StringVar(
-            value="Load incoming invites after signing in.")
+            value="Invites refresh automatically after signing in "
+                  f"(every {INVITES_REFRESH_SECONDS} s).")
         ttk.Label(invites_buttons, textvariable=self.invites_note,
                   wraplength=560).pack(side="left", padx=8)
         self.invites_tree = ttk.Treeview(
@@ -352,34 +251,71 @@ class PartyWindow:
                   wraplength=820).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
         ttk.Label(
             party_frame,
-            text="Research build: sign in with a six-digit code approved on your phone "
-                 "(no password), or paste an NPSSO from playstation.net (Sign-in Security "
-                 "\u2192 Generate). Both are held in memory only, never logged or saved. "
-                 "Not a Sony-sanctioned integration. Microphone capture runs only "
-                 "after Enable mic and stops on Mute/Leave; party audio plays only "
-                 "while the speaker is on. Friends and invites are fetched live from "
-                 "PSN and shown in memory only.",
+            text="Research build: sign in with a six-digit code approved on your "
+                 "phone or the PlayStation App (no password). The code and "
+                 "approval URL are shown to the signer only, never logged. "
+                 "Friends and invites refresh automatically and stay in memory "
+                 "only; party avatars are fetched from PSN for the overlay only. "
+                 "Not a Sony-sanctioned integration. Microphone capture runs "
+                 "only after Enable mic and stops on Mute/Leave; party audio "
+                 "plays only while the speaker is on.",
             wraplength=820).grid(row=7, column=0, sticky="w", padx=4, pady=(2, 0))
         self.party_bridge = None
         self.party_busy = False
         self.party_note = ""
         self.party_last_status = None
-        # One automatic friends load per sign-in session (see
+        # One arming of the periodic refresh per sign-in session (see
         # _auto_friends_after_signin); resets when the bridge signs out.
         self._auto_friends_started = False
         self.party_events: "queue.Queue[tuple]" = queue.Queue()
         self.party_timer = None
+
+        sound = ttk.LabelFrame(root, text="Sound — devices & local checks", padding=8)
+        sound.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
+        sound.columnconfigure(1, weight=1)
+        ttk.Label(sound, text="Microphone:").grid(row=0, column=0, sticky="w", padx=4, pady=2)
+        self.mic_device_box = ttk.Combobox(sound, textvariable=self.mic_device_var,
+                                           state="readonly", width=48)
+        self.mic_device_box.grid(row=0, column=1, sticky="w", padx=4, pady=2)
+        ttk.Label(sound, text="Speaker:").grid(row=1, column=0, sticky="w", padx=4, pady=2)
+        self.speaker_device_box = ttk.Combobox(sound, textvariable=self.speaker_device_var,
+                                               state="readonly", width=48)
+        self.speaker_device_box.grid(row=1, column=1, sticky="w", padx=4, pady=2)
+        ttk.Label(sound, text="A device change applies the next time capture or "
+                  "the party speaker starts.", wraplength=560).grid(
+            row=2, column=1, sticky="w", padx=4)
+        checks = ttk.Frame(sound)
+        checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        ttk.Button(checks, text="Microphone test",
+                   command=self.open_local_mic).pack(side="left", padx=4)
+        self.speaker_button = ttk.Button(checks, text="Play test tone", command=self.test_speaker,
+                                         state="normal" if sys.platform == "win32" or speaker_player is not None else "disabled")
+        self.speaker_button.pack(side="left", padx=4)
+        ttk.Label(sound, textvariable=self.error, foreground="#B00020",
+                  wraplength=560).grid(row=4, column=0, columnspan=2, sticky="w", padx=4)
+
+        overlay_controls = ttk.LabelFrame(root, text="Optional desktop overlay (live party)", padding=8)
+        overlay_controls.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
+        self.overlay_button = ttk.Button(overlay_controls, text="Show overlay", command=self.toggle_overlay)
+        self.overlay_button.grid(row=0, column=0, padx=4)
+        self.overlay_corner = tk.StringVar(value="top-right")
+        corners = ttk.Combobox(overlay_controls, textvariable=self.overlay_corner,
+                               values=("top-right", "top-left", "bottom-right", "bottom-left"),
+                               state="readonly", width=14)
+        corners.grid(row=0, column=1, padx=4)
+        corners.bind("<<ComboboxSelected>>", lambda _e: self.overlay.set_corner(self.overlay_corner.get()))
+        self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
+        ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
+
         # The party section is identical frozen and unfrozen: a packaged
         # client discovers only the research bridge bundle shipped in its
         # own bridge/ folder (squadbridge.find_library), source runs search
         # the usual build locations. Either way a missing bridge degrades
         # to a status reason, never a crash.
+        self._populate_device_choices()
         self._load_party_bridge()
         self.party_timer = self.root.after(300, self._poll_party)
 
-        root.bind_all("<ButtonRelease-1>", self.release, add="+")
-        root.bind_all("<FocusOut>", self.on_focus_lost, add="+")
-        root.bind("<Escape>", self.release)
         root.bind("<Unmap>", self._main_unmap, add="+")
         root.protocol("WM_DELETE_WINDOW", self.close)
         menu = tk.Menu(root)
@@ -387,222 +323,49 @@ class PartyWindow:
         file_menu.add_command(label="Exit", command=self.exit_app)
         menu.add_cascade(label="File", menu=file_menu)
         root.config(menu=menu)
-        self.refresh()
 
-    def selected(self) -> str | None:
-        ix = self.rooms.curselection()
-        return self.rooms.get(ix[0]) if ix else None
-
-    def run(self, action) -> None:
-        self.error.set("")
-        try:
-            action()
-        except ValueError as exc:
-            self.error.set(str(exc))
-        self.refresh()
-
-    def create(self) -> None:
-        name = simpledialog.askstring("Create local room", "Demo room name:", parent=self.root)
-        if name is not None:
-            self._close_mic()
-            if self.exiting:
-                return
-            self.reset_controller_edges()
-            self.run(lambda: self.party.join(self.party.create(name)))
-
-    def join(self) -> None:
-        name = self.selected()
-        if name is None:
-            self.error.set("Choose a demo room.")
-        else:
-            self._close_mic()
-            if self.exiting:
-                return
-            self.reset_controller_edges()
-            self.run(lambda: self.party.join(name))
-
-    def leave(self) -> None:
-        self._close_mic()
-        if self.exiting:
-            return
-        self.reset_controller_edges()
-        self.run(self.party.leave)
-
-    def send(self) -> None:
-        def action():
-            self.party.send(self.entry.get())
-            self.entry.delete(0, tk.END)
-        self.run(action)
-
-    def toggle_mute(self) -> None:
-        self.run(self.party.toggle_mute)
-
-    def change_mode(self) -> None:
-        self.reset_controller_edges()
-        self.run(lambda: self.party.select_mic_mode(self.mic_mode.get()))
-
-    def press(self, _event=None):
-        self.party.press_ptt()
-        self.refresh_voice()
-        return "break"
-
-    def release(self, _event=None):
-        self.party.release_ptt()
-        self.refresh_voice()
-
-    def on_focus_lost(self, _event=None):
-        self.party.focus_lost()
-        self.reset_controller_edges()
-        self.refresh_voice()
-
-    def reset_controller_edges(self):
-        self.controller_edges.reset(self.party)
-        self.refresh_voice()
-
-    def enable_controller(self):
-        self.disable_controller()
-        try:
-            self.controller = SDLDualSense()
-            devices = self.controller.devices()
-            if not devices:
-                raise RuntimeError("No SDL2 PS5 controller detected. Connect it, then select again.")
-            labels = "\n".join(f"{i+1}: {d.name}" for i, d in enumerate(devices))
-            index = simpledialog.askinteger("Select DualSense", "Choose a detected controller:\n"+labels,
-                                            minvalue=1, maxvalue=len(devices), parent=self.root)
-            if index is None:
-                self.disable_controller()
-                return
-            self.controller.open(devices[index-1])
-            mute = "mic button: local mute toggle" if self.controller.has_mute else "mic button unavailable in SDL mapping"
-            ptt = "R1 optional" if self.controller.has_ptt else "R1 unavailable"
-            self.controller_status.set(f"{mute}; {ptt}. Active only while this app has focus.")
-            self.controller_ptt_check.configure(state="normal" if self.controller.has_ptt else "disabled")
-            self.reset_controller_edges()
-            self.controller_timer = self.root.after(40, self.poll_controller)
-        except RuntimeError as exc:
-            self.disable_controller()
-            self.controller_status.set(str(exc))
-
-    def poll_controller(self):
-        self.controller_timer = None
-        if not self.controller:
-            return
-        buttons = self.controller.poll()
-        if buttons is None:
-            self.disable_controller()
-            self.controller_status.set("Controller disconnected. Select it again to enable input.")
-            return
-        self.controller_edges.update(
-            self.party, active=self.root.focus_displayof() is not None,
-            mute_down=buttons[0], ptt_down=buttons[1],
-            ptt_enabled=self.controller_ptt.get())
-        self.refresh_voice()
-        if not self.exiting:
-            self.controller_timer = self.root.after(40, self.poll_controller)
-
-    def disable_controller(self):
-        if self.controller_timer is not None:
-            self.root.after_cancel(self.controller_timer)
-            self.controller_timer = None
-        self.reset_controller_edges()
-        if self.controller:
-            self.controller.close()
-            self.controller = None
-        self.controller_ptt.set(False)
-        self.controller_ptt_check.configure(state="disabled")
-        self.controller_status.set("Controller input disabled")
-
-    # --- PSN research sign-in (chiaki-ng parity; see pcpsparty/psn.py) ---
-
-    def psn_signin(self, opener=None):
-        if not messagebox.askyesno(
-                "PSN research sign-in",
-                "This opens Sony's live PlayStation sign-in page using the public\n"
-                "Remote Play client identity from chiaki-ng. It is not a Sony-approved\n"
-                "integration, may violate Sony's terms, and grants Remote Play scopes\n"
-                "only — no party access. Tokens stay in memory and are never logged.\n\n"
-                "Continue?", parent=self.root):
-            return
-        url = build_login_url()
-        try:
-            opened = bool((opener or webbrowser.open)(url, new=2))
-        except (OSError, webbrowser.Error):
-            opened = False
-        if opened:
-            self.psn_status.set(
-                "Sign in with PlayStation. When the browser ends on "
-                "remoteplay.dl.playstation.net/remoteplay/redirect?code=..., copy that "
-                "URL from the address bar and click 'Paste PSN redirect URL'.")
-        else:
+    def _populate_device_choices(self):
+        """Fill the device dropdowns; an unusable audio API degrades to
+        'System default' only (the backends would fail to open anyway)."""
+        for box, var, enumerate_fn, ids in (
+                (self.mic_device_box, self.mic_device_var,
+                 enumerate_mic_devices, self._mic_device_ids),
+                (self.speaker_device_box, self.speaker_device_var,
+                 enumerate_speaker_devices, self._speaker_device_ids)):
             try:
-                self.root.clipboard_clear()
-                self.root.clipboard_append(url)
-                self.psn_status.set("Browser unavailable — sign-in URL copied to the "
-                                    "clipboard. Open it manually, then paste the redirect URL.")
-            except tk.TclError:
-                self.psn_status.set("Could not open a browser for PSN sign-in.")
-                return
-        self.psn_paste_button.configure(state="normal")
+                devices = enumerate_fn()
+            except PartyAudioUnavailable:
+                devices = []
+            labels = ["System default"]
+            ids.clear()
+            for device_id, name in devices:
+                # The id suffix keeps labels unique even when two devices
+                # report the same product name.
+                label = f"{name} (#{device_id})"
+                ids[label] = device_id
+                labels.append(label)
+            box["values"] = labels
+            var.set("System default")
 
-    def paste_psn_redirect(self):
-        value = simpledialog.askstring(
-            "PSN redirect URL",
-            "Paste the URL the browser ended on:\n"
-            "https://remoteplay.dl.playstation.net/remoteplay/redirect?code=...",
-            parent=self.root)
-        if value is None:
-            return
-        self.psn_signin_button.configure(state="disabled")
-        self.psn_paste_button.configure(state="disabled")
-        self.psn_status.set("Exchanging the authorization code with PlayStation…")
-        self.psn_in_flight = True
-        threading.Thread(target=self._psn_worker, args=(value,), daemon=True).start()
-        if self.psn_timer is None:
-            self.psn_timer = self.root.after(150, self._poll_psn)
+    def _selected_mic_device_id(self):
+        """device_id for the dropdown choice; None means the system default."""
+        return self._mic_device_ids.get(self.mic_device_var.get())
 
-    def _psn_worker(self, pasted_url):
-        try:
-            account_id = self.psn.complete_login(pasted_url)
-            self.psn_events.put((True, account_id))
-        except PsnLoginError as exc:
-            self.psn_events.put((False, str(exc)))
-        except OSError:
-            self.psn_events.put((False, "network error during PSN sign-in."))
+    def _selected_speaker_device_id(self):
+        return self._speaker_device_ids.get(self.speaker_device_var.get())
 
-    def _poll_psn(self):
-        self.psn_timer = None
-        while True:
-            try:
-                ok, detail = self.psn_events.get_nowait()
-            except queue.Empty:
-                break
-            self._psn_done(ok, detail)
-        if self.psn_in_flight:
-            self.psn_timer = self.root.after(150, self._poll_psn)
-
-    def _psn_done(self, ok, detail):
-        self.psn_in_flight = False
-        self.psn_signin_button.configure(state="normal")
-        if ok:
-            expiry = time.strftime("%H:%M:%S", time.localtime(self.psn.expires_at))
-            self.psn_status.set(
-                f"Research sign-in complete — account {detail}; access token expires "
-                f"{expiry} (Remote Play scopes only; no party access).")
-            self.psn_signout_button.configure(state="normal")
-        else:
-            self.psn_status.set("PSN sign-in failed: " + detail)
-            if self.psn.signed_in:
-                self.psn_signout_button.configure(state="normal")
-            else:
-                self.psn_paste_button.configure(state="normal")
-
-    def psn_signout(self):
-        self.psn.sign_out()
-        self.psn_signout_button.configure(state="disabled")
-        self.psn_paste_button.configure(state="disabled")
-        self.psn_signin_button.configure(state="normal")
-        self.psn_status.set("Signed out of the PSN research session; token material "
-                            "cleared from memory.")
+    def _overlay_provider(self):
+        """(bridge status snapshot, party members with cached avatar bytes)
+        for the overlay; read through by DesktopOverlay.refresh only."""
+        status = self.party_last_status
+        members = []
+        for member in ((status or {}).get("party") or {}).get("members") or []:
+            if isinstance(member, dict):
+                row = dict(member)
+                row["avatar_bytes"] = self._avatar_bytes.get(
+                    str(member.get("account_id") or ""))
+                members.append(row)
+        return status, members
 
     # --- Party (research): native squadbridge section -------------------
     # The section is fail-closed: without the native library every control
@@ -619,8 +382,7 @@ class PartyWindow:
         if self.party_bridge is None:
             self.party_status.set(f"Native bridge unavailable — {reason}")
             return
-        self.party_status.set("Native bridge loaded. Sign in with a code or an "
-                              "NPSSO to start.")
+        self.party_status.set("Native bridge loaded. Sign in with a code to start.")
 
     def _party_playback(self, data: bytes) -> None:
         """Native playback thread -> speaker sink; never touches the bridge."""
@@ -685,6 +447,8 @@ class PartyWindow:
         except queue.Empty:
             pass
         self._poll_qr_state()
+        self._periodic_refresh()
+        self._poll_avatars()
         cap = self.party_capture
         if cap is not None and not cap.running and cap.error and not self.party_note:
             self.party_note = f"capture stopped — {cap.error}"
@@ -703,8 +467,29 @@ class PartyWindow:
                 self.party_status.set(squadbridge.format_status(self.party_last_status))
         self.party_audio_status.set(self._audio_state_text())
         self._refresh_party_buttons()
+        if self.overlay.visible:
+            self.overlay.refresh()
         if not self.exiting:
             self.party_timer = self.root.after(300, self._poll_party)
+
+    def _periodic_refresh(self):
+        """Friends every 30 s and invites every 10 s while signed in.
+
+        Deadlines are armed on the sign-in transition; a busy bridge delays
+        a refresh to the next idle tick without skipping its period (the
+        deadline only advances when the refresh actually starts)."""
+        if self.party_busy or self.party_bridge is None or self.exiting:
+            return
+        if not (self.party_last_status or {}).get("signed_in"):
+            return
+        now = time.monotonic()
+        if now >= self._friends_due:
+            self._friends_due = now + FRIENDS_REFRESH_SECONDS
+            self.party_refresh_friends_clicked()
+        now = time.monotonic()
+        if now >= self._invites_due and not self.party_busy:
+            self._invites_due = now + INVITES_REFRESH_SECONDS
+            self.party_refresh_invites_clicked()
 
     def _refresh_party_buttons(self):
         if self.party_bridge is None:
@@ -715,11 +500,9 @@ class PartyWindow:
         party = status.get("party") or {}
         live = party.get("stage") == "live"
         mic_on = live and not party.get("microphone_muted", True)
-        # NPSSO sign-in is only offered while signed out; the code-approval
-        # sign-in may start any time (it replaces the session on success),
-        # but never while another call holds the bridge or one is running.
-        self.party_signin.configure(
-            state="normal" if not signed_in and not busy else "disabled")
+        # The code-approval sign-in may start any time (it replaces the
+        # session on success), but never while another call holds the bridge
+        # or one is running.
         self.party_qr_signin.configure(
             state="normal" if not busy and not self.party_qr_active else "disabled")
         self.party_signout.configure(
@@ -751,6 +534,9 @@ class PartyWindow:
             text=("Retry speaker stop" if speaker_stopping else
                   "Party speaker: on" if speaker_on else "Party speaker: off"),
             state="normal" if (live or speaker_on) and not busy else "disabled")
+        self.party_speaker_mute.configure(
+            text=("Speaker mute: on" if self.party_speaker_muted else "Speaker mute: off"),
+            state="normal" if signed_in and not busy else "disabled")
 
     # --- QR / code-approval sign-in -------------------------------------
     # The native bridge runs the blocking exchange on its own worker thread;
@@ -869,18 +655,6 @@ class PartyWindow:
         self.party_qr_copy.configure(state="normal" if awaiting else "disabled")
         self.party_qr_cancel.configure(state="normal")
 
-    def party_sign_in(self):
-        npsso = self.party_npsso.get().strip()
-        self.party_npsso.delete(0, tk.END)  # in memory only; never persisted
-        if not npsso:
-            self.party_note = ("Paste an NPSSO first (playstation.net → Sign-in "
-                               "Security → Generate), or use 'Sign in (code)' "
-                               "and approve the code on your phone.")
-            return
-        self.party_last_status = None
-        bridge = self.party_bridge
-        self._party_call(lambda: bridge.sign_in_npsso(npsso))
-
     def party_sign_out(self):
         self.party_last_status = None
         self.friends_tree.delete(*self.friends_tree.get_children())
@@ -902,6 +676,12 @@ class PartyWindow:
         self.party_qr_cancel.configure(state="disabled")
         self._stop_party_capture()
         self._stop_party_speaker()
+        # Session data (friend avatar URLs, fetched bytes) clears with sign-out.
+        self._avatar_urls.clear()
+        self._avatar_bytes.clear()
+        self._avatar_failed.clear()
+        self._avatar_inflight.clear()
+        self.party_speaker_muted = False
         bridge = self.party_bridge
         self._party_call(bridge.sign_out)
 
@@ -932,23 +712,27 @@ class PartyWindow:
         self._party_call(lambda: bridge.send_microphone_frame(squadbridge.silence_frame()))
 
     def _auto_friends_after_signin(self):
-        """Load the friends list automatically once per sign-in session.
+        """Arm the periodic friends/invites refresh on the sign-in transition.
 
-        Both sign-in paths (NPSSO and code approval) end with the bridge
-        reporting signed_in, and _poll_party re-reads that status here while
-        idle, so this single transition check covers both completions without
-        hooking each one. One attempt per session; if it fails, the manual
-        "Load friends" button stays available (no hot retry loop).
+        The code-approval exchange ends with the bridge reporting signed_in,
+        and _poll_party re-reads that status here while idle, so this single
+        transition check arms both refresh cycles without hooking the
+        exchange itself. _periodic_refresh then keeps the lists fresh for as
+        long as the session stays signed in; signing out disarms them.
         """
         signed_in = bool((self.party_last_status or {}).get("signed_in"))
         if not signed_in:
             self._auto_friends_started = False
+            self._friends_due = 0.0
+            self._invites_due = 0.0
             return
         if (self._auto_friends_started or self.party_busy
                 or self.party_bridge is None or self.exiting):
             return
         self._auto_friends_started = True
-        self.party_refresh_friends_clicked()
+        now = time.monotonic()
+        self._friends_due = now
+        self._invites_due = now
 
     def party_refresh_friends_clicked(self):
         bridge = self.party_bridge
@@ -964,6 +748,9 @@ class PartyWindow:
             account_id = str(friend.get("account_id", ""))
             if not account_id:
                 continue
+            avatar_url = str(friend.get("avatar_url") or "")
+            if avatar_url:
+                self._avatar_urls[account_id] = avatar_url
             status = "online" if friend.get("online") else "offline"
             iid = self.friends_tree.insert(
                 "", tk.END,
@@ -1055,7 +842,8 @@ class PartyWindow:
                 "microphone capture is not available on this platform")
         self._stop_party_capture()
         bridge = self.party_bridge
-        pump = CapturePump(factory(), bridge.send_microphone_frame)
+        pump = CapturePump(factory(device_id=self._selected_mic_device_id()),
+                           bridge.send_microphone_frame)
         pump.start()
         self.party_capture = pump
 
@@ -1076,7 +864,8 @@ class PartyWindow:
         if factory is None:
             self.party_note = "speaker output is not available on this platform"
             return
-        sink = SpeakerSink(factory())
+        sink = SpeakerSink(factory(device_id=self._selected_speaker_device_id()))
+        sink.muted = self.party_speaker_muted
         try:
             sink.start()
         except PartyAudioUnavailable as exc:
@@ -1084,6 +873,13 @@ class PartyWindow:
             self.party_note = f"party speaker failed — {exc}"
             return
         self.party_speaker = sink
+
+    def party_speaker_mute_clicked(self):
+        """Mute/unmute party speaker output locally (silence, never silence
+        plus stop); the party mic mute is the bridge's own Mute button."""
+        self.party_speaker_muted = not self.party_speaker_muted
+        if self.party_speaker is not None:
+            self.party_speaker.muted = self.party_speaker_muted
 
     def _stop_party_speaker(self):
         sink = self.party_speaker
@@ -1114,7 +910,8 @@ class PartyWindow:
         elif sink.stopping:
             speaker = "speaker stop pending — retry or restart"
         else:
-            speaker = f"speaker on — {sink.written_frames} frames played"
+            state = "muted (silence)" if sink.muted else "on"
+            speaker = f"speaker {state} — {sink.written_frames} frames played"
             if sink.dropped_frames:
                 speaker += f", {sink.dropped_frames} dropped"
             if sink.error:
@@ -1156,6 +953,43 @@ class PartyWindow:
             self.overlay_button.configure(text="Hide overlay")
             self.overlay_status.set("Visible • click-through" if click else "Visible • not click-through; hide to avoid intercepting clicks")
 
+    # --- Party member avatars (overlay rows) ----------------------------
+    # The friends list supplies each account's avatar URL; party members'
+    # avatars are fetched once in the background and shown by the overlay in
+    # memory only. URLs come from PSN via the bridge (not user input); only
+    # https is accepted, bytes are size-capped, and a failure keeps the
+    # initials chip with no retry loop.
+
+    def _poll_avatars(self):
+        if not self._avatar_urls:
+            return
+        status = self.party_last_status or {}
+        for member in ((status.get("party") or {}).get("members")) or []:
+            if not isinstance(member, dict):
+                continue
+            account_id = str(member.get("account_id") or "")
+            url = self._avatar_urls.get(account_id)
+            if not url or account_id in self._avatar_bytes \
+                    or account_id in self._avatar_failed \
+                    or account_id in self._avatar_inflight:
+                continue
+            self._avatar_inflight.add(account_id)
+            threading.Thread(target=self._fetch_avatar,
+                             args=(account_id, url), daemon=True).start()
+
+    def _fetch_avatar(self, account_id: str, url: str) -> None:
+        try:
+            if not url.startswith("https://"):
+                raise ValueError("non-HTTPS avatar URL")
+            request = urllib.request.Request(url, headers={"User-Agent": APP_NAME})
+            with urllib.request.urlopen(request, timeout=AVATAR_FETCH_TIMEOUT) as response:
+                data = response.read(AVATAR_MAX_BYTES)
+            self._avatar_bytes[account_id] = data
+        except Exception:
+            self._avatar_failed.add(account_id)
+        finally:
+            self._avatar_inflight.discard(account_id)
+
     def open_local_mic(self):
         if self.mic_diagnostic is not None:
             self.mic_diagnostic.window.deiconify()
@@ -1163,7 +997,6 @@ class PartyWindow:
             return
         self.mic_diagnostic = MicDiagnosticWindow(
             self.root, factory=self.mic_factory, supported=self.mic_supported,
-            can_start=lambda: not self.party.muted,
             on_close=lambda: setattr(self, "mic_diagnostic", None),
             fatal=self.exit_app,
         )
@@ -1184,9 +1017,6 @@ class PartyWindow:
         if sys.platform != "win32":
             self.exit_app()
             return
-        if self.exiting:
-            return
-        self.on_focus_lost()
         try:
             if self.tray is None:
                 self.tray = WindowsTray(self.root, self.icon_path, self.restore_window, self.exit_app)
@@ -1212,60 +1042,9 @@ class PartyWindow:
             return
         self.exiting = True
         self._close_mic()
-        self.psn.sign_out()
-        if self.psn_timer is not None:
-            self.root.after_cancel(self.psn_timer)
-            self.psn_timer = None
         self._close_party()
         if self.tray is not None:
             self.tray.close()
             self.tray = None
         self.overlay.hide()
-        self.disable_controller()
-        self.party.focus_lost()
         self.root.destroy()
-
-    def refresh_voice(self) -> None:
-        if self.mic_diagnostic is not None:
-            self.mic_diagnostic.update_mute()
-        if self.exiting:
-            return
-        if not self.party.room:
-            description = "Join a demo room"
-        elif self.party.muted:
-            description = "Demo muted"
-        elif self.party.mic_mode == "open":
-            description = "Open Mic active (simulated; no audio)"
-        elif self.party.ptt_held:
-            description = "PTT held (simulated; no audio)"
-        else:
-            description = "PTT idle (no audio)"
-        self.voice.set(description)
-        self.mute.configure(text="Unmute demo" if self.party.muted else "Mute demo")
-        self.ptt.configure(state="normal" if self.party.room and not self.party.muted
-                           and self.party.mic_mode == "ptt" else "disabled")
-        self.overlay.refresh()
-
-    def refresh(self) -> None:
-        selection = self.selected() or self.party.current
-        self.rooms.delete(0, tk.END)
-        for i, name in enumerate(self.party.rooms):
-            self.rooms.insert(tk.END, name)
-            if name == selection:
-                self.rooms.selection_set(i)
-        self.roster.delete(0, tk.END)
-        for peer in self.party.participants:
-            self.roster.insert(tk.END, peer)
-        self.status.set(f"Demo room: {self.party.current}" if self.party.room else "Not in a demo room")
-        self.messages.configure(state="normal")
-        self.messages.delete("1.0", tk.END)
-        if self.party.room:
-            for msg in self.party.room.messages:
-                self.messages.insert(tk.END, f"{msg.author}: {msg.text}\n")
-        else:
-            self.messages.insert(tk.END, "Select a simulated room. All messages stay local.")
-        self.messages.see(tk.END)
-        self.messages.configure(state="disabled")
-        self.entry.configure(state="normal" if self.party.room else "disabled")
-        self.send_button.configure(state="normal" if self.party.room else "disabled")
-        self.refresh_voice()

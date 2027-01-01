@@ -10,8 +10,11 @@ $shortcut = Join-Path $programs 'SquadDock.lnk'
 $legacyShortcut = Join-Path $programs 'PcPSParty.lnk'
 $marker = 'PcPSParty offline source install v1'
 $files = @(
-    'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
-    'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/oauth_demo.py', 'pcpsparty/feature_gates.py', 'pcpsparty/tray.py',
+    'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/gui.py',
+    'pcpsparty/squadbridge.py', 'pcpsparty/overlay.py', 'pcpsparty/tray.py',
+    'pcpsparty/mic_dialog.py', 'pcpsparty/mic_meter.py', 'pcpsparty/mic_smoke.py',
+    'pcpsparty/speaker_test.py', 'pcpsparty/party_audio.py', 'pcpsparty/party_audio_smoke.py',
+    'pcpsparty/party_qa.py',
     'assets/icons/squaddock.svg', 'assets/icons/squaddock-512.png',
     'assets/icons/squaddock.ico', 'README.md', 'LICENSE', 'LICENSES/MIT.txt',
     'THIRD_PARTY_NOTICES.md', 'scripts/uninstall.ps1'
@@ -62,7 +65,7 @@ try {
     $lnk.Arguments = '-B -m pcpsparty'
     $lnk.WorkingDirectory = $install
     $lnk.IconLocation = (Join-Path $install 'assets/icons/squaddock.ico')
-    $lnk.Description = 'SquadDock offline demo - no PSN or audio'
+    $lnk.Description = 'SquadDock research build - PSN party chat (not Sony-sanctioned)'
     $lnk.Save()
     $createdShortcut = $true
     Write-Output "Installed locally: $install"

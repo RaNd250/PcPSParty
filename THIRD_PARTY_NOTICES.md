@@ -6,11 +6,11 @@ The Windows source installer copies only the original SquadDock files. It does n
 
 Required host runtime: a separately installed Python 3.11+ with Tkinter. Runtime licenses and notices are supplied by the Python distributor; see [Python license](https://docs.python.org/3/license.html) and [Tcl/Tk license](https://www.tcl.tk/software/tcltk/license.html).
 
-Optional host runtime: SDL2 2.0.14+ for DualSense controller buttons, separately obtained from the official SDL project; see [SDL2 license](https://github.com/libsdl-org/SDL/blob/SDL2/LICENSE.txt). No DLL or native library is included in this repository or installer.
+Bundled in the unsigned QA executable (not in this repository or the source installer): Pillow 13.0.0, the image library used for in-memory party avatar decoding, under the MIT-CMU license (copyright Secret Labs AB, Fredrik Lundh and contributors, and Jeffrey 'Alex' Clark and contributors; the file also carries the notices of its own bundled dependencies) — the full text shipped in the package is [LICENSES/Pillow-MIT-CMU.txt](LICENSES/Pillow-MIT-CMU.txt). Its wheel SHA-256 is pinned in packaging/windows/requirements-win-amd64.txt; PyInstaller embeds it in the package, and it is never installed on the target machine.
 
 If a future binary installer bundles runtimes or packaging tools, inventory the actual files and their versions and include their applicable license notices in that artifact before distribution. The current source installer does not claim to be a self-contained executable.
 
-PlayStation is a trademark of Sony Interactive Entertainment. SquadDock is an independent, unofficial research project. No affiliation, endorsement or live PSN integration is implied.
+PlayStation is a trademark of Sony Interactive Entertainment. SquadDock is an independent, unofficial research project. No affiliation, endorsement or sanctioned integration is implied.
 
 Bundled in the unsigned QA executable (`bridge/` folder beside the executable): [chiaki-ng-core](https://github.com/chiaki-ng/chiaki-ng-core), AGPL-3.0-or-later, pinned at commit [cfbb8b2f98717cd20aa5af44c2c8930889b4021c](https://github.com/chiaki-ng/chiaki-ng-core/tree/cfbb8b2f98717cd20aa5af44c2c8930889b4021c), compiled into the research party bridge DLL together with its peer-connection stack. The corresponding source for the combined work is this repository at the recorded source revision plus the pinned upstream checkouts linked here and in `.github/workflows/pc-test-build.yml`. Retain upstream copyright and license notices and comply with the AGPL-3.0 source distribution requirements for the combined work. Do not assume additional app-store distribution permissions granted specifically to the upstream maintainers apply to SquadDock.
 

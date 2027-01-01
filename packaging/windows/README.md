@@ -23,8 +23,8 @@ requirements-win-amd64.txt (SHA-256 hashes checked against PyPI metadata):
 libjuice.dll + runtime closure); the CI build-party-bridge job produces it.
 The script verifies the PE product name, both four-part version strings,
 unsigned Authenticode state, icon, that bridge/peer-stack DLLs appear only
-inside `bridge/`, package self-tests (model, bundled bridge load, actual Tk
-initialization) and the negative release signature gate. It copies project and runtime licensing, including the
+inside `bridge/`, package self-tests (offline sanity, bundled bridge load,
+actual Tk initialization) and the negative release signature gate. It copies project and runtime licensing, including the
 Tcl/Tk files from the exact [Tcl 9.0.5 CPython source dependency](https://github.com/python/cpython-source-deps/tree/a7144f0b3525a821be299017d4638be091abdef3) and [Tk 9.0.5 CPython source dependency](https://github.com/python/cpython-source-deps/tree/98c29e52c0bd704719c0772d9c1353c234e404b0) used by [CPython 3.14.11](https://github.com/python/cpython/blob/v3.14.11/PCbuild/get_externals.bat).
 It records the source revision, runtime versions and all output hashes. PyInstaller
 [license](https://pyinstaller.org/en/stable/license.html) permits redistribution
@@ -32,10 +32,12 @@ of generated applications subject to their own dependencies' licenses.
 
 The build runs on a standard public-repository GitHub-hosted Windows
 runner. Its directory is ephemeral and there is no artifact publication.
-Actual user-desktop/browser interaction and physical controllers are not proven by
-CI. The local microphone diagnostic uses only the Windows system WinMM library and is not started by smoke tests; fake-meter tests do not prove physical microphone compatibility. A synthetic browser callback never grants any live account/peer capability.
+Actual user-desktop interaction and physical microphone/speaker compatibility
+are not proven by CI. The local microphone diagnostic uses only the Windows
+system WinMM library and is not started by smoke tests; fake-meter tests do
+not prove physical microphone compatibility.
 Before any approved binary release, verify complete redistributable runtime
 licenses (including Microsoft runtime DLLs), corresponding source availability,
 supported clean Windows hosts, signature authority and the proper release gate.
 
-Combined QA candidate: frozen executables load the bundled research bridge from `bridge/` and fail closed (party section disabled with a reason) when it is missing or unloadable; `--self-test-bridge` verifies the load without Tk. Account-token controls stay in the research-only NPSSO flow. The additional --self-test-party-audio uses only synthetic frame/cancellation checks; no device or network. A signed production client and an authorized live Party provider are still required.
+Combined QA candidate: frozen executables load the bundled research bridge from `bridge/` and fail closed (party section disabled with a reason) when it is missing or unloadable; `--self-test-bridge` verifies the load without Tk. Account sign-in is the research-only code-approval flow (six-digit code approved on the phone or PlayStation App; no password, memory only). The additional --self-test-party-audio uses only synthetic frame/cancellation checks; no device or network. A signed production client and an authorized live Party provider are still required.

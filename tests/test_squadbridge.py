@@ -314,20 +314,23 @@ class WindowsPartyGuiTests(unittest.TestCase):
                 app = PartyWindow(root)
             root.update_idletasks()
             self.assertIsNone(app.party_bridge)
-            buttons = (app.party_signin, app.party_signout, app.party_join,
+            buttons = (app.party_signout, app.party_join,
                        app.party_leave, app.party_mic, app.party_mute,
                        app.party_silence, app.party_create,
                        app.party_refresh_friends, app.party_invite,
                        app.party_refresh_invites, app.party_qr_signin,
                        app.party_qr_cancel, app.party_qr_open,
-                       app.party_qr_copy, app.party_accept_invite)
+                       app.party_qr_copy, app.party_accept_invite,
+                       app.party_speaker_button, app.party_speaker_mute)
             for button in buttons:
                 self.assertEqual(str(button["state"]), "disabled")
             self.assertIn("Native bridge", app.party_status.get())
-            # The QR panel stays grid-removed (hidden) without a bridge.
+            # The QR panel stays grid-removed (hidden) without a bridge,
+            # and the sign-in entry point is a no-op (fail-closed).
             self.assertEqual(app.party_qr_frame.winfo_manager(), "")
-            app.party_sign_in()
-            self.assertIn("NPSSO", app.party_status.get() + app.party_note)
+            app.party_qr_sign_in_clicked()
+            self.assertEqual(app.party_qr_frame.winfo_manager(), "")
+            self.assertEqual(app.party_note, "")
         finally:
             try:
                 if app is not None:

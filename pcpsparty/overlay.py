@@ -1,4 +1,8 @@
-"""Opt-in desktop overlay; no game interaction, hooks, audio or capture."""
+"""Opt-in desktop overlay showing the live party; no game interaction,
+hooks, audio or capture. Header lines come from the bridge status snapshot;
+member rows show nickname, talking/muted state and, when the friends list
+supplied one, the member's PSN avatar (Pillow decodes it; without Pillow or
+when the fetch failed, an initials chip stands in)."""
 
 import ctypes
 import os
@@ -9,19 +13,74 @@ WS_EX_LAYERED = 0x80000
 WS_EX_NOACTIVATE = 0x08000000
 REQUIRED_STYLE = WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE
 
+AVATAR_SIZE = 28  # square pixels for the decoded avatar image
+_CHIP_COLORS = ("#3d5a80", "#5a3d80", "#803d5a", "#3d805a",
+                "#80693d", "#4a3d80", "#80493d", "#3d8079")
 
-def overlay_lines(party):
-    """Pure display text. A microphone label is a simulated state, never speech."""
-    if party.room is None:
-        return ("Offline demo • no PSN or audio", "No demo room", "Mic inactive")
-    mode = "Open Mic" if party.mic_mode == "open" else "Push to Talk"
-    state = "muted" if party.muted else "active (simulated)" if party.mic_active else "idle"
-    peers = list(party.participants)
-    roster = ", ".join(peers[:5])
-    if len(peers) > 5:
-        roster += f" +{len(peers)-5}"
-    return ("Offline demo • no PSN or audio", f"Room: {party.current}",
-            f"{mode}: {state}", roster)
+
+def overlay_lines(state: dict | None) -> list[str]:
+    """Header lines from a parsed bridge status snapshot (None: no bridge).
+
+    Pure display text; the microphone label reflects the reported session
+    state, never speech.
+    """
+    if not state or not state.get("signed_in"):
+        return ["Signed out — sign in with a code"]
+    party = state.get("party")
+    if not party:
+        return ["Signed in — not in a party"]
+    party_id = party.get("party_id") or "?"
+    lines = [f"Party {party_id} — {party.get('stage', '?')}"]
+    if state.get("microphone_enabled"):
+        lines.append("Your mic: muted" if party.get("microphone_muted")
+                     else "Your mic: open")
+    return lines
+
+
+def member_label(member: dict) -> tuple[str, str]:
+    """(display name, state marker) for one party member dict."""
+    name = str(member.get("online_id") or "").strip() or "(unknown)"
+    if member.get("you"):
+        name += " (you)"
+    if member.get("talking"):
+        return name, "talking"
+    if member.get("muted"):
+        return name, "muted"
+    return name, ""
+
+
+def initials(member: dict) -> tuple[str, str]:
+    """(initials chip text, background color) for a member without an avatar."""
+    name = str(member.get("online_id") or "?").strip() or "?"
+    text = name[0].upper()
+    try:
+        seed = int(str(member.get("account_id") or name))
+    except ValueError:
+        seed = sum(name.encode("utf-8", "replace"))
+    return text, _CHIP_COLORS[seed % len(_CHIP_COLORS)]
+
+
+def decode_avatar(data: bytes | None, master):
+    """Pillow-decoded Tk image for avatar bytes, or None when not possible.
+
+    Bytes come from the PSN friends list via the bridge; they are shown in
+    memory only, never written to disk. Any decode problem (corrupt data,
+    unsupported format, Pillow missing) degrades to the initials chip.
+    """
+    if not data:
+        return None
+    try:
+        from io import BytesIO
+        from PIL import Image, ImageTk
+    except ImportError:
+        return None
+    try:
+        image = Image.open(BytesIO(data))
+        image.load()
+        image = image.convert("RGBA").resize((AVATAR_SIZE, AVATAR_SIZE))
+        return ImageTk.PhotoImage(image, master=master)
+    except Exception:
+        return None
 
 
 def corner_position(area, size, corner, margin=16):
@@ -85,15 +144,24 @@ def primary_area(root):
 
 
 class DesktopOverlay:
-    """Own-window, opt-in overlay. User controls it from the main app."""
+    """Own-window, opt-in overlay. User controls it from the main app.
 
-    def __init__(self, root, party):
-        self.root, self.party = root, party
+    ``provider`` is a zero-argument callable returning ``(state, members)``:
+    the parsed bridge status snapshot (or None) and the party member dicts
+    (each optionally carrying ``avatar_bytes``). The overlay only reads
+    through it; refreshing is idempotent and cheap when nothing changed.
+    """
+
+    def __init__(self, root, provider):
+        self.root, self._provider = root, provider
         self.window = None
         self.text = None
+        self.members_frame = None
         self.click_through = False
         self.corner = "top-right"
         self._display_key = None
+        self._member_key = None
+        self._photos: dict[str, object] = {}
 
     @property
     def visible(self):
@@ -115,9 +183,11 @@ class DesktopOverlay:
             except tk.TclError:
                 pass
             self.text = tk.Label(window, text="", bg="#17222f", fg="#f4f8ff",
-                                 justify="left", anchor="w", padx=13, pady=10,
+                                 justify="left", anchor="w", padx=13, pady=(10, 4),
                                  font=("TkDefaultFont", 10), wraplength=325)
-            self.text.pack(fill="both", expand=True)
+            self.text.pack(fill="x")
+            self.members_frame = tk.Frame(window, bg="#17222f")
+            self.members_frame.pack(fill="x", padx=9, pady=(0, 8))
             window.update_idletasks()
             self.refresh()
             try:
@@ -136,17 +206,63 @@ class DesktopOverlay:
             self.hide()
             raise
 
+    def _render_members(self, members):
+        import tkinter as tk
+        for child in self.members_frame.winfo_children():
+            child.destroy()
+        for member in members:
+            if not isinstance(member, dict):
+                continue
+            row = tk.Frame(self.members_frame, bg="#17222f")
+            row.pack(fill="x", pady=1)
+            account_id = str(member.get("account_id") or "")
+            photo = None
+            if account_id and account_id in self._photos:
+                photo = self._photos[account_id]
+            elif account_id:
+                # Decode once per member; a None result (no bytes, bad data)
+                # is cached so the chip path stays stable across refreshes.
+                photo = decode_avatar(member.get("avatar_bytes"), self.root)
+                self._photos[account_id] = photo
+            if photo is not None:
+                chip = tk.Label(row, image=photo, bg="#17222f", bd=0)
+            else:
+                text, color = initials(member)
+                chip = tk.Label(row, text=text, bg=color, fg="#f4f8ff",
+                                width=3, font=("TkDefaultFont", 11, "bold"))
+            chip.pack(side="left", padx=(0, 7))
+            name, marker = member_label(member)
+            name_label = tk.Label(row, text=name, bg="#17222f", fg="#f4f8ff",
+                                  anchor="w", font=("TkDefaultFont", 10))
+            name_label.pack(side="left")
+            if marker:
+                color = "#7fd186" if marker == "talking" else "#9aa7b4"
+                tk.Label(row, text=marker, bg="#17222f", fg=color,
+                         font=("TkDefaultFont", 9)).pack(side="left", padx=(6, 0))
+
     def refresh(self):
         if self.window is None or self.text is None:
             return
         status = "Click-through • hide from main app" if self.click_through else "Topmost only • may intercept clicks"
         area = primary_area(self.root)
-        text = "\n".join((*overlay_lines(self.party), status))
+        try:
+            state, members = self._provider()
+        except Exception:
+            state, members = None, []
+        lines = overlay_lines(state)
+        text = "\n".join((*lines, status))
+        member_key = tuple(
+            (str(m.get("account_id", "")), str(m.get("online_id", "")),
+             bool(m.get("you")), bool(m.get("talking")), bool(m.get("muted")),
+             bool(m.get("avatar_bytes")))
+            for m in members if isinstance(m, dict))
         key = (text, area, self.corner)
-        if key == self._display_key:
-            return
-        self._display_key = key
-        self.text.configure(text=text)
+        if key != self._display_key:
+            self._display_key = key
+            self.text.configure(text=text)
+        if member_key != self._member_key:
+            self._member_key = member_key
+            self._render_members(members)
         self.window.update_idletasks()
         w, h = self.window.winfo_reqwidth(), self.window.winfo_reqheight()
         x, y = corner_position(area, (w, h), self.corner)
@@ -161,7 +277,10 @@ class DesktopOverlay:
     def hide(self):
         window, self.window = self.window, None
         self.text = None
+        self.members_frame = None
         self.click_through = False
         self._display_key = None
+        self._member_key = None
+        self._photos = {}
         if window is not None:
             window.destroy()

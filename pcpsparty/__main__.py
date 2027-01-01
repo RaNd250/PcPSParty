@@ -2,15 +2,13 @@
 
 import argparse
 from . import APP_NAME, APP_VERSION, OFFLINE_NOTICE
-from .model import Party
-from .feature_gates import live_capabilities
 
 
 def main():
     parser = argparse.ArgumentParser(description=OFFLINE_NOTICE)
-    parser.add_argument("--self-test", action="store_true", help="Run the local model smoke check without Tk/display")
+    parser.add_argument("--self-test", action="store_true", help="Run offline sanity checks (version shape, bridge text/JSON decoding) without Tk, devices or network")
     parser.add_argument("--version", action="version", version=f"{APP_NAME} {APP_VERSION}")
-    parser.add_argument("--self-test-window", action="store_true", help="Open and close the offline Tk window without any network or audio")
+    parser.add_argument("--self-test-window", action="store_true", help="Open and close the Tk window without any network or audio")
     parser.add_argument("--self-test-mic", action="store_true", help="Run the visible local microphone diagnostic using synthetic levels only")
     parser.add_argument("--self-test-party-audio", action="store_true", help="Run synthetic capture/speaker cancellation checks offline")
     parser.add_argument("--self-test-bridge", action="store_true", help="Load the native party bridge (frozen: only the bundled bridge/ folder) without Tk; exit non-zero when unavailable")
@@ -28,19 +26,33 @@ def main():
         run_party_audio_smoke()
         return
     if args.self_test:
-        assert not live_capabilities()
-        party = Party()
-        party.join(party.create("Smoke test"))
-        assert party.send("Local hello").text == "Local hello"
-        assert party.mic_active
-        party.select_mic_mode("ptt")
-        assert party.press_ptt()
-        party.focus_lost()
-        assert not party.ptt_held
-        party.leave()
-        assert party.room is None
+        # Offline sanity: the release-signature version shape, bridge error
+        # texts and status/friends/invitations JSON decoding, and the silence
+        # frame the send path uses. No Tk, devices or network involved.
+        import re
+        from . import squadbridge
+        assert re.fullmatch(r"\d+\.\d+\.\d+\.\d+", APP_VERSION), APP_VERSION
+        assert OFFLINE_NOTICE
+        assert squadbridge.error_text(squadbridge.SB_ERR_NOT_SIGNED_IN) == "sign in first"
+        assert squadbridge.error_text(squadbridge.SB_ERR_INTERNAL)
+        status = squadbridge.parse_status(
+            '{"signed_in": true, "party": {"party_id": "p1", "stage": "live",'
+            ' "microphone_muted": false,'
+            ' "members": [{"account_id": "7", "online_id": "me", "you": true}]}}')
+        assert status and status["party"]["party_id"] == "p1"
+        assert "p1" in squadbridge.format_status(status)
+        friends = squadbridge.parse_friends(
+            '[{"account_id": "7", "online_id": "me", "avatar_url": "https://x/a.png",'
+            ' "online": true, "playing": ""}]')
+        assert friends and friends[0]["account_id"] == "7"
+        invites = squadbridge.parse_invitations("[]")
+        assert invites == []
+        frame = squadbridge.silence_frame()
+        assert len(frame) == squadbridge.SAMPLES_PER_FRAME * 2  # int16 mono
+        assert set(frame) == {0}
+        assert squadbridge.parse_status("not json") is None
         print(OFFLINE_NOTICE)
-        print("Local model smoke check passed.")
+        print("Offline sanity check passed.")
         return
     try:
         import tkinter as tk
@@ -61,17 +73,15 @@ def main():
             root.update_idletasks()
             root.update()
             assert APP_NAME in root.title()
-            assert not app.psn.signed_in
             assert app.tray is None
             assert app.mic_diagnostic is None
             import sys
             if getattr(sys, "frozen", False):
                 # A packaged client must have loaded the research bridge
                 # bundled beside the executable; the party section is live
-                # in the package (research build; NPSSO stays in memory).
+                # in the package (research build; sessions stay in memory).
                 assert app.party_bridge is not None, "bundled party bridge did not load"
-                assert app.party_timer is not None
-            assert not live_capabilities()
+            assert app.party_timer is not None
         finally:
             app.exit_app()
         return

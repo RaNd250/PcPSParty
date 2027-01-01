@@ -99,7 +99,8 @@ void test_status_json() {
   status.party_id = "42";
   status.microphone_muted = true;
   status.members.push_back(libchiaking::party::VoiceMember{
-      .online_id = "a\"b\\c", .you = true, .talking = false, .muted = false});
+      .account_id = 7, .online_id = "a\"b\\c", .you = true, .talking = false,
+      .muted = false});
   status.problem = libchiaking::party::VoiceChatProblem::join_refused;
   const auto json = squaddock::build_status_json(true, true, status);
   CHECK(json.find("\"signed_in\":true") != std::string::npos);
@@ -110,6 +111,7 @@ void test_status_json() {
   CHECK(json.find("\"problem\":\"join_refused\"") != std::string::npos);
   CHECK(json.find("a\\\"b\\\\c") != std::string::npos);
   CHECK(json.find("\"you\":true") != std::string::npos);
+  CHECK(json.find("\"account_id\":\"7\"") != std::string::npos);
 }
 
 void test_qr_state_json() {

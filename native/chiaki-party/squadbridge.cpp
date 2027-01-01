@@ -232,7 +232,9 @@ std::string build_status_json(bool signed_in, bool microphone_enabled,
   for (const auto& member : status->members) {
     if (!first) json += ',';
     first = false;
-    json += "{\"online_id\":\"";
+    json += "{\"account_id\":\"";
+    json += std::to_string(member.account_id);
+    json += "\",\"online_id\":\"";
     json += escape_json(member.online_id);
     json += "\",\"you\":";
     json += bool_json(member.you);
@@ -549,6 +551,8 @@ std::expected<std::string, int> Bridge::friends_json() {
     json += bool_json(f.online);
     json += ",\"playing\":\"";
     json += escape_json(f.playing);
+    json += "\",\"avatar_url\":\"";
+    json += escape_json(f.avatar_url);
     json += "\"}";
   }
   json += "]";

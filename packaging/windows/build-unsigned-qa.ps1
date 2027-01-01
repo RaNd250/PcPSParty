@@ -54,7 +54,7 @@ try {
     $revision = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Source revision missing.' }
     $version = (& python -c "from pcpsparty import APP_VERSION; print(APP_VERSION)").Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -cne '2027.1.2.0') { throw 'Unexpected app version.' }
+    if ($LASTEXITCODE -ne 0 -or $version -cne '2027.1.3.0') { throw 'Unexpected app version.' }
     $dist = Join-Path $out 'dist'
     $work = Join-Path $out 'work'
     $spec = Join-Path $out 'spec'
@@ -87,7 +87,7 @@ try {
     New-Item -ItemType Directory -Path $targetLicenses | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'LICENSE') -Destination $bundle
     Copy-Item -LiteralPath (Join-Path $repo 'THIRD_PARTY_NOTICES.md') -Destination $bundle
-    foreach ($name in @('MIT.txt','Tcl-9.0.5.txt','Tk-9.0.5.txt')) {
+    foreach ($name in @('MIT.txt','Tcl-9.0.5.txt','Tk-9.0.5.txt','Pillow-MIT-CMU.txt')) {
         Copy-Item -LiteralPath (Join-Path $repo ('LICENSES/' + $name)) -Destination $targetLicenses
     }
     Copy-Item -LiteralPath $runtime.pythonLicense -Destination (Join-Path $targetLicenses 'Python-3.14.11.txt')
