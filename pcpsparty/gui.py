@@ -262,7 +262,7 @@ class PartyWindow:
             friends_frame, columns=("kind", "from", "session", "players", "join"),
             height=4, selectmode="browse")
         self.invites_tree.bind("<Double-Button-1>",
-                               lambda _e: self.party_accept_invite_clicked())
+                               lambda _e: self.party_accept_invite.invoke())
         self.invites_tree.configure(show="headings")
         self.invites_tree.grid(row=3, column=0, sticky="ew", pady=(4, 0))
         self.invites_tree.heading("kind", text="Type")
@@ -332,7 +332,8 @@ class PartyWindow:
         checks = ttk.Frame(sound)
         checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
         ttk.Button(checks, text="Microphone test",
-                   command=self.open_local_mic).pack(side="left", padx=4)
+                   command=self.open_local_mic,
+                   state="normal" if self.mic_supported else "disabled").pack(side="left", padx=4)
         self.speaker_button = ttk.Button(checks, text="Play test tone", command=self.test_speaker,
                                          state="normal" if sys.platform == "win32" or speaker_player is not None else "disabled")
         self.speaker_button.pack(side="left", padx=4)
@@ -369,7 +370,7 @@ class PartyWindow:
         # the usual build locations. Either way a missing bridge degrades
         # to a status reason, never a crash.
         self._populate_device_choices()
-        if not self.mic_supported:
+        if self.party_capture_factory is None:
             self.mic_device_box.configure(state="disabled")
         if self.party_speaker_factory is None:
             self.speaker_device_box.configure(state="disabled")
@@ -617,10 +618,7 @@ class PartyWindow:
         cap = self.party_capture
         if cap is not None and not cap.running and cap.error and not self.party_note:
             self.party_note = f"capture stopped — {cap.error}"
-        if self.party_busy or self.party_bridge is None:
-            if not self.party_busy:
-                self.party_status.set(self.party_note or self.party_status.get())
-        else:
+        if self.party_bridge is not None and not self.party_busy:
             try:
                 self.party_last_status = self.party_bridge.status()
             except Exception:
@@ -633,7 +631,8 @@ class PartyWindow:
         self._render_members()
         audio = self._audio_state_text()
         self.party_audio_status.set(audio)
-        self.summary.set(f"{self.member_count} members • {audio}")
+        noun = "member" if self.member_count == 1 else "members"
+        self.summary.set(f"{self.member_count} {noun} • {audio}")
         self._refresh_party_buttons()
         if self.overlay.visible:
             self.overlay.refresh()
@@ -848,7 +847,8 @@ class PartyWindow:
         self._stop_party_speaker()
         # Session data (friend avatar URLs, fetched bytes) clears with sign-out.
         self._render_members()
-        self.summary.set(self._audio_state_text())
+        self.party_audio_status.set(self._audio_state_text())
+        self.summary.set(self.party_audio_status.get())
         self._avatar_urls.clear()
         self._avatar_bytes.clear()
         self._avatar_failed.clear()
@@ -923,7 +923,8 @@ class PartyWindow:
             avatar_url = str(friend.get("avatar_url") or "")
             if avatar_url:
                 self._avatar_urls[account_id] = avatar_url
-            status = {True: "online", False: "offline"}.get(friend.get("online"), "unknown")
+            online = friend.get("online")
+            status = "online" if online is True else "offline" if online is False else "unknown"
             iid = self.friends_tree.insert(
                 "", tk.END,
                 values=(friend.get("online_id") or "?", status,

@@ -55,10 +55,3 @@ user confirmation before the browser opens.
 - Tests (`tests/test_psn_login.py`, plus the Windows-only Tk lifecycle test
   `tests/test_windows_gui_psn.py`) run entirely against a fake transport; no test
   contacts Sony.
-
-## Running
-
-```
-python -m unittest discover -s tests -v   # offline, includes test_psn_login
-python -m pcpsparty                       # GUI: "PlayStation account" section
-```

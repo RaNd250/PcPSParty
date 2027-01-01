@@ -99,6 +99,20 @@ class DesktopTests(unittest.TestCase):
         app._refresh_party_buttons()
         self.assertTrue(app.party_invite.instate(["disabled"]))
 
+    def test_sign_out_clears_roster_and_cached_avatars(self):
+        app = self.app
+        app.party_bridge = Mock()
+        app.party_last_status = {"signed_in": True, "party": {"members": [
+            {"account_id": "7", "online_id": "Peer"}]}}
+        app._avatar_bytes["7"] = b"invalid image"
+        app._render_members()
+        self.assertEqual(app.member_count, 1)
+        with patch.object(app, "_party_call"):
+            app.party_sign_out()
+        self.assertFalse(app._avatar_bytes)
+        self.assertEqual(app.member_count, 0)
+        self.assertFalse(app._roster_key[1])
+
     def test_local_audio_uses_opened_device(self):
         app = self.app
         app.mic_device_box.current(1)
