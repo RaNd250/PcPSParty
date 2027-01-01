@@ -122,7 +122,7 @@ jobs:
           Write-Host $summary
           if ($proc.ExitCode -ne 0) { throw 'Native bridge offline status smoke failed' }
           $json = $summary | ConvertFrom-Json
-          if ($json.nativeBridge -ne 'ok' -or $json.signedIn -ne $false -or $json.partyAvailable -ne $true) { throw 'Unexpected native bridge readiness' }
+          if ($json.nativeBridge -ne 'ok' -or $json.signedIn -ne $false -or $json.partyAvailable -ne $true -or $json.messagingAvailable -ne $true) { throw 'Unexpected native bridge readiness' }
 
       - name: Run the published executable's headless self-test
         shell: pwsh

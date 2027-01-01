@@ -23,7 +23,11 @@ internal static class NativeBridgeSmoke
                     !document.RootElement.TryGetProperty("signed_in", out JsonElement signedIn) ||
                     signedIn.ValueKind != JsonValueKind.False)
                     return Fail("native status did not confirm signed out");
-                Console.WriteLine(JsonSerializer.Serialize(new { nativeBridge = "ok", signedIn = false, partyAvailable = bridge.PartyAvailable() }));
+                // Verify the exact packaged optional ABI is loadable without signed-in I/O.
+                // The normal client still supports older DLLs with messaging disabled.
+                bool messagingAvailable = bridge is IConversationBridge messaging && messaging.IsMessagingAvailable;
+                if (!messagingAvailable) return Fail("packaged messaging exports unavailable");
+                Console.WriteLine(JsonSerializer.Serialize(new { nativeBridge = "ok", signedIn = false, partyAvailable = bridge.PartyAvailable(), messagingAvailable }));
                 return 0;
             }
         }
