@@ -6,6 +6,7 @@
 #include "squadbridge.h"
 
 #include <libchiaking/chiaki_ng.hpp>
+#include <libchiaking/messages.hpp>
 #include <libchiaking/platform/default_factory.hpp>
 #include <libchiaking/testing/in_memory_console_store.hpp>
 #include <libchiaking/testing/in_memory_credential_store.hpp>
@@ -19,6 +20,8 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <set>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -56,6 +59,9 @@ class EphemeralDatacenters final : public libchiaking::play::DatacenterStore {
 std::string stage_name(party::VoiceChatStage stage);
 std::string problem_name(party::VoiceChatProblem problem);
 std::string escape_json(std::string_view text);
+std::string build_chat_message_json(const cn::messages::ChatMessage& message);
+std::string build_conversations_json(const std::vector<cn::messages::Conversation>& conversations);
+std::string build_chat_thread_json(const cn::messages::ChatThread& thread);
 // Public profile properties already cached on the currently connected PsUser.
 struct CachedAccountIdentity {
   std::string online_id;
@@ -102,6 +108,12 @@ class Bridge final : public party::VoiceChatListener {
   // start_party/invite_friends map to C result codes.
   std::expected<std::string, int> friends_json();
   std::expected<std::string, int> invitations_json();
+  std::expected<std::string, int> conversations_json();
+  std::expected<std::string, int> messages_thread_json(std::string_view group,
+      std::string_view thread, std::string_view before);
+  std::expected<std::string, int> send_text_json(std::string_view group,
+      std::string_view thread, std::string_view text);
+  void messages_cancel();
   int start_party(bool bridge_only);
   int invite_friends(std::string_view account_ids_csv);
 
@@ -137,6 +149,15 @@ class Bridge final : public party::VoiceChatListener {
   void qr_worker(std::shared_ptr<pf::StopSource> stop,
                  users::QrSignInOptions options);
 
+  using MessageOperation = std::function<std::expected<std::string, int>(
+      cn::messages::Messages&, users::PsUser&, const pf::StopToken&)>;
+  std::expected<std::string, int> message_operation(bool list,
+      std::string_view group, std::string_view thread, const MessageOperation&);
+  // Serialize only messaging, not voice capture/playback. Account changes
+  // request cancellation and acquire the operation lock before replacing user.
+  std::mutex messages_operation_mutex_;
+  std::shared_ptr<pf::StopSource> messages_stop_; // guarded by mutex_
+  std::set<std::pair<std::string, std::string>> message_conversations_; // same
   mutable std::mutex mutex_;
   BridgeCallbacks callbacks_;
   std::atomic<bool> microphone_enabled_{false};

@@ -110,3 +110,30 @@ compile-only check.
 - Direct peer links (RUDP) need the OpenSSL 3.2+ secure-datagram binding;
   `bridge_only` joins work through PlayStation's relays without it.
 - Status JSON keys are stable but the format may still change before P2.
+## Text conversations (optional managed consumer, release-gated)
+
+The same pinned core includes its public `Messages` service with existing
+PSN text conversations, thread pages and text send. The additive C ABI
+exports `sb_conversations_json`, `sb_messages_thread_json`,
+`sb_send_text_json` and `sb_messages_cancel`. No new sign-in, service
+scope, or direct HTTP endpoint is introduced.
+
+- The signed-in account selects a returned group/thread pair; voice party
+  session IDs are not message group/thread IDs. The service does not create
+  new conversations. A direct conversation is not a one-to-one voice call.
+- Calls run on a worker; one operation at a time; the bridge requests
+  cancellation after 20 seconds, and sign-out/account replacement cancels
+  and waits. Do not close the native handle with a call outstanding.
+- Upstream validates text (512 UTF-16 code units); a failed or cancelled
+  send has uncertain delivery, so do not automatically replay it.
+- A non-text item is represented as unsupported, not interpreted or fetched.
+  The UI must not log/store personal messages, sender IDs, group/thread IDs,
+  or response bodies. No automatic read receipts; no new chats, background
+  polling, or platform-wide block/report capability is implied.
+- The API is part of an independent open-source client, not evidence of
+  Sony permission. Keep the feature gated until the product's authorized
+  integration and safety validation is complete. Offline fixtures do not
+  contact PlayStation or prove live account permissions.
+
+Public API reference:
+https://github.com/chiaki-ng/chiaki-ng-core/blob/cfbb8b2f98717cd20aa5af44c2c8930889b4021c/include/libchiaking/messages.hpp
