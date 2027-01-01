@@ -146,6 +146,28 @@ try {
         Save-Screenshot $hwnd '00a-approval-steps'
         $null = Wait-Until { $root.Current.Name.Contains('Signed in as QA You') } 'identity restored after synthetic approval'
         Resize-Window $hwnd 1180 820
+        Select-Nav $root 'Conversation'
+        Invoke-Name $root 'Refresh conversations'
+        $direct = Wait-Until { Visible-Name $root 'QA direct' } 'existing direct conversation'
+        $null = Wait-Until { Visible-Name $root 'QA group' } 'existing group conversation'
+        $direct.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-Until { Visible-Name $root 'QA received message' } 'selected thread read only'
+        $pane = Wait-Until { Visible-Name $root 'Conversation content' } 'conversation scroll container'
+        $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1,100); Start-Sleep -Milliseconds 400 }
+        $input = Wait-Until { Visible-Name $root 'Message' } 'explicit message entry'
+        $value = $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $value.SetValue('QA explicit send')
+        Invoke-Name $root 'Send message'
+        $null = Wait-Until { By-Name $root 'Message sent.' } 'confirmed synthetic explicit send'
+        $value.SetValue('QA failed')
+        Invoke-Name $root 'Send message'
+        $null = Wait-Until { By-Name $root 'Send not confirmed. Refresh before sending again.' } 'honest failed send, no automatic retry'
+        Save-Screenshot $hwnd '00b-synthetic-conversation'
+        Select-Nav $root 'Account & Login'
+        Select-Nav $root 'Conversation'
+        if (Visible-Name $root 'QA direct') { throw 'Private conversation remained after leaving view' }
+        if (Visible-Name $root 'QA received message') { throw 'Private message remained after leaving view' }
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'

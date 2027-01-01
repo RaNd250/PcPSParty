@@ -2,6 +2,7 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using SquadDock.Core.Models;
+using SquadDock.Core.SquadBridge;
 using SquadDock.Core.Audio;
 using SquadDock.Core.Storage;
 using SquadDock.Core.Updates;
@@ -17,9 +18,7 @@ namespace SquadDock.Windows;
 /// Milestone 2 shell: Account &amp; Login is the default page, Party &amp;
 /// Friends is one integrated page (two columns when wide, stacked when
 /// narrow), Settings holds the still-disabled Voice &amp; Devices
-/// placeholders, and Conversation stays hidden behind
-/// <see cref="ConversationTabEnabled"/> until the native bridge gains a
-/// text-chat API. Every enabled control is bound, by plain code-behind
+/// controls and foreground-only existing PlayStation conversations. Every enabled control is bound, by plain code-behind
 /// (no x:Bind/Binding: this project cannot be built or previewed on this
 /// contributor's machine, so imperative, fully-typed updates are the safer
 /// choice over relying on the XAML binding engine's exact behavior), to one
@@ -29,13 +28,6 @@ namespace SquadDock.Windows;
 /// </summary>
 public sealed partial class MainWindow : Window
 {
-    /// <summary>
-    /// Single flag gating the Conversation nav item and page: the native
-    /// bridge has no text-chat API (native/chiaki-party/squadbridge.h), so
-    /// this stays off until a later milestone has something to wire it to.
-    /// </summary>
-    private const bool ConversationTabEnabled = false;
-
     private const double TwoColumnWidthThreshold = 720;
     private const int StartupWidthDip = 760, StartupHeightDip = 660;
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -44,6 +36,11 @@ public sealed partial class MainWindow : Window
     private readonly AccountViewModel _accountViewModel;
     private readonly PartyViewModel _partyViewModel;
     private readonly FriendsViewModel _friendsViewModel;
+    private readonly ConversationViewModel _conversationViewModel;
+    private readonly IConversationBridge? _conversationBridge;
+    private long? _visibleConversationSession;
+    private bool _updatingConversationUi;
+    private bool _conversationForeground;
     private readonly WindowsPartyAudio? _audio;
     private readonly PartyPlaybackPolicy _playbackPolicy = new();
     private readonly LocalActionHistory _history;
@@ -72,13 +69,15 @@ public sealed partial class MainWindow : Window
     internal MainWindow(
         AccountViewModel accountViewModel,
         PartyViewModel partyViewModel,
-        FriendsViewModel friendsViewModel,
+        FriendsViewModel friendsViewModel, ConversationViewModel conversationViewModel, IConversationBridge? conversationBridge,
         string? bridgeUnavailableReason, WindowsPartyAudio? audio)
     {
         InitializeComponent();
         _accountViewModel = accountViewModel;
         _partyViewModel = partyViewModel;
         _friendsViewModel = friendsViewModel;
+        _conversationViewModel = conversationViewModel;
+        _conversationBridge = conversationBridge;
         _audio = audio;
 #if SQUADDOCK_QA_FIXTURE
         _history = new LocalActionHistory(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".json"));
@@ -123,11 +122,12 @@ public sealed partial class MainWindow : Window
                 "The native library could not be opened. Party, friends and sign-out controls stay disabled.";
         }
 
-        ConversationNavItem.Visibility = ConversationTabEnabled ? Visibility.Visible : Visibility.Collapsed;
+        ConversationNavItem.Visibility = _conversationViewModel.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
 
         _accountViewModel.PropertyChanged += (_, _) => UpdateAccountUi();
         _partyViewModel.PropertyChanged += (_, _) => UpdatePartyUi();
         _friendsViewModel.PropertyChanged += (_, _) => UpdateFriendsUi();
+        _conversationViewModel.PropertyChanged += (_, _) => UpdateConversationUi();
 
         SetCompactStartupSize();
         UpdateAccountUi();
@@ -145,12 +145,15 @@ public sealed partial class MainWindow : Window
             if (!_reallyClose && _tray?.Available == true)
             {
                 StopVoiceRecording();
+                ClearConversation();
                 e.Cancel = true; AppWindow.Hide();
             }
         };
         Closed += (_, _) =>
         {
             _windowClosed = true;
+            _conversationViewModel.Dispose();
+            ConversationInput.Text = string.Empty;
             _updateLifetime.Cancel();
             _diagnostics.SetEnabled(false);
             _audio?.StopRecording();
@@ -271,6 +274,8 @@ public sealed partial class MainWindow : Window
             return;
         }
 
+        if (tag != "Conversation" && _conversationForeground) ClearConversation();
+        _conversationForeground = tag == "Conversation";
         AccountPanel.Visibility = Visibility.Collapsed;
         PartyFriendsPanel.Visibility = Visibility.Collapsed;
         SettingsPanel.Visibility = Visibility.Collapsed;
@@ -281,12 +286,13 @@ public sealed partial class MainWindow : Window
             "Account" => AccountPanel,
             "PartyFriends" => PartyFriendsPanel,
             "Settings" => SettingsPanel,
-            "Conversation" when ConversationTabEnabled => ConversationPanel,
+            "Conversation" when _conversationViewModel.IsAvailable => ConversationPanel,
             _ => null,
         };
         if (selected is not null)
         {
             selected.Visibility = Visibility.Visible;
+            UpdateConversationUi();
         }
     }
 
@@ -311,6 +317,7 @@ public sealed partial class MainWindow : Window
 
     private async void StartApproval_Click(object sender, RoutedEventArgs e)
     {
+        ClearConversation();
         _approvalNavigation.Begin(_accountViewModel.IsSignedIn);
         _loginTracked = true; Log(HistoryAction.Login, HistoryResult.Started);
         await _accountViewModel.StartQrSignInAsync();
@@ -354,6 +361,7 @@ public sealed partial class MainWindow : Window
 
     private async void SignOutButton_Click(object sender, RoutedEventArgs e)
     {
+        ClearConversation();
         _approvalNavigation.Cancel();
         _playbackPolicy.Cancel(); _audio?.SetLive(false);
         await RunOperation(async () => { await _accountViewModel.SignOutAsync(); Log(HistoryAction.SignOut, HistoryResult.Requested); });
@@ -375,6 +383,7 @@ public sealed partial class MainWindow : Window
     private async void CreateParty_Click(object sender, RoutedEventArgs e) => await EnterPartyAsync(HistoryAction.CreateParty, _partyViewModel.CreateAsync);
     private async void LeaveButton_Click(object sender, RoutedEventArgs e)
     {
+        ClearConversation();
         _playbackPolicy.Cancel(); _audio?.SetLive(false);
         await RunOperation(async () => Log(HistoryAction.LeaveParty, await _partyViewModel.LeaveAsync() ? HistoryResult.Succeeded : HistoryResult.Failed));
     }
@@ -616,7 +625,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) { _accountViewModel.ClearStoredTokens(); Log(HistoryAction.ClearSession, HistoryResult.Requested); }
+    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) { ClearConversation(); _accountViewModel.ClearStoredTokens(); Log(HistoryAction.ClearSession, HistoryResult.Requested); }
     private void Log(HistoryAction action, HistoryResult result, int? count = null)
     {
         _history.Add(action, result, count); RefreshHistoryUi();
@@ -677,6 +686,61 @@ public sealed partial class MainWindow : Window
         Record(ref _lastPartyState, DiagnosticOperation.PartyState, stage);
     }
 
+    private bool CanUseConversation => !_windowClosed && AppWindow.IsVisible && _conversationForeground && _accountViewModel.IsSignedIn && !_accountViewModel.IsQrSignInActive && _conversationViewModel.IsAvailable;
+    private void ClearConversation()
+    {
+        _conversationViewModel.Clear();
+        ConversationInput.Text = string.Empty;
+        UpdateConversationUi();
+    }
+    private void UpdateConversationUi()
+    {
+        if (_conversationViewModel is null || _accountViewModel is null || _updatingConversationUi || _windowClosed) return;
+        _updatingConversationUi = true;
+        try
+        {
+            var vm = _conversationViewModel;
+            if (!ReferenceEquals(ConversationList.ItemsSource, vm.Conversations)) ConversationList.ItemsSource = vm.Conversations;
+            if (!Equals(ConversationList.SelectedItem, vm.Selected)) ConversationList.SelectedItem = vm.Selected;
+            if (!ReferenceEquals(ConversationMessagesList.ItemsSource, vm.Messages)) ConversationMessagesList.ItemsSource = vm.Messages;
+            ConversationStatusText.Text = !_accountViewModel.IsSignedIn ? "Sign in to load existing conversations." : vm.StatusMessage;
+            SelectedConversationText.Text = vm.Selected is { } selected ? $"{(selected.IsGroup ? "Group" : "Direct")} · {selected.DisplayName}" : "Choose a conversation";
+            bool ready = CanUseConversation && !vm.IsBusy;
+            ConversationList.IsEnabled = ready;
+            RefreshConversationsButton.IsEnabled = ready;
+            RefreshThreadButton.IsEnabled = ready && vm.CanSend;
+            OlderMessagesButton.IsEnabled = ready && vm.CanLoadOlder;
+            ConversationInput.IsEnabled = ready && vm.CanSend;
+            SendMessageButton.IsEnabled = ConversationInput.IsEnabled && !string.IsNullOrWhiteSpace(ConversationInput.Text);
+            CancelMessageRequestButton.IsEnabled = CanUseConversation && vm.IsBusy;
+            ConversationList.Visibility = vm.Conversations.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            ConversationMessagesList.Visibility = vm.Messages.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        }
+        finally { _updatingConversationUi = false; }
+    }
+    private async void RefreshConversations_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanUseConversation || _conversationViewModel.IsBusy) return;
+        ConversationInput.Text = string.Empty;
+        await _conversationViewModel.RefreshConversationsAsync();
+    }
+    private async void Conversation_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingConversationUi || !CanUseConversation || _conversationViewModel.IsBusy || ConversationList.SelectedItem is not PsnConversation chosen) return;
+        ConversationInput.Text = string.Empty;
+        await _conversationViewModel.SelectAsync(chosen.Key);
+    }
+    private async void RefreshThread_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) await _conversationViewModel.RefreshSelectedAsync(); }
+    private async void LoadOlder_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) await _conversationViewModel.LoadOlderAsync(); }
+    private void ConversationInput_Changed(object sender, TextChangedEventArgs e) => UpdateConversationUi();
+    private async void SendMessage_Click(object sender, RoutedEventArgs e)
+    {
+        if (!CanUseConversation || !_conversationViewModel.CanSend || string.IsNullOrWhiteSpace(ConversationInput.Text)) return;
+        string text = ConversationInput.Text;
+        if (await _conversationViewModel.SendAsync(text) && ConversationInput.Text == text) ConversationInput.Text = string.Empty;
+    }
+    private void CancelMessageRequest_Click(object sender, RoutedEventArgs e) => _conversationViewModel.Cancel();
+
     private void UpdateAccountUi()
     {
         CaptureDebugState();
@@ -685,6 +749,10 @@ public sealed partial class MainWindow : Window
         else if (_loginTracked && _accountViewModel.QrStep.ToString() == "Failed")
         { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Failed); }
         bool signedIn = _accountViewModel.IsSignedIn;
+        long? session = signedIn && _conversationBridge?.IsMessagingAvailable == true ? _conversationBridge.ConversationSession : null;
+        if (session != _visibleConversationSession) { _visibleConversationSession = session; ClearConversation(); }
+        ConversationNavItem.Visibility = _conversationViewModel.IsAvailable ? Visibility.Visible : Visibility.Collapsed;
+        UpdateConversationUi();
         AccountIdentity? identity = signedIn ? _accountViewModel.Identity : null;
         string identityLabel = identity?.Title ?? (signedIn ? "Signed in · profile unavailable" : "Not signed in");
         SignedInIdentityText.Text = identityLabel;

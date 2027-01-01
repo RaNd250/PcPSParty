@@ -44,8 +44,9 @@ public partial class App : Application
         _accountViewModel = new AccountViewModel(bridge, tokenStore);
         _partyViewModel = new PartyViewModel(bridge);
         var friendsViewModel = new FriendsViewModel(bridge);
+        var conversationViewModel = new ConversationViewModel(bridge);
 
-        _window = new MainWindow(_accountViewModel, _partyViewModel, friendsViewModel, error, _audio);
+        _window = new MainWindow(_accountViewModel, _partyViewModel, friendsViewModel, conversationViewModel, bridge as SquadDock.Core.SquadBridge.IConversationBridge, error, _audio);
         _window.Closed += (_, _) =>
         {
             _audio?.Dispose();

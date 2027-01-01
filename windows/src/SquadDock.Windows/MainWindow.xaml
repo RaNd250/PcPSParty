@@ -293,18 +293,41 @@
                 </StackPanel>
                 </ScrollViewer>
 
-                <!-- Conversation (hidden behind ConversationTabEnabled) -->
-                <StackPanel x:Name="ConversationPanel" Spacing="8" Padding="12" Visibility="Collapsed">
-                    <TextBlock Text="Conversation" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Party text chat is unavailable: the native bridge cannot send or receive text messages." />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Direct messages and one-to-one calls are unavailable." />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBox PlaceholderText="Message" IsEnabled="False" Width="320" />
-                        <Button Content="Send" IsEnabled="False" />
+                <!-- Existing PlayStation conversations only; no inferred voice-party mapping. -->
+                <ScrollViewer x:Name="ConversationPanel" AutomationProperties.Name="Conversation content" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="8" Padding="12">
+                        <TextBlock Text="Conversations" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Existing direct and group messages. Voice parties are separate." TextWrapping="Wrap" />
+                        <TextBlock x:Name="ConversationStatusText" Text="Sign in and refresh existing conversations." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <Button x:Name="RefreshConversationsButton" Content="Refresh conversations" Click="RefreshConversations_Click" IsEnabled="False" />
+                        <ListView x:Name="ConversationList" AutomationProperties.Name="Existing conversations" DisplayMemberPath="DisplayName" MaxHeight="170" SelectionMode="Single" SelectionChanged="Conversation_SelectionChanged" />
+                        <Border Style="{StaticResource PartyCardStyle}">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="SelectedConversationText" Text="Choose a conversation" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="RefreshThreadButton" Content="Refresh messages" IsEnabled="False" Click="RefreshThread_Click" HorizontalAlignment="Stretch" />
+                                    <Button Grid.Column="1" x:Name="OlderMessagesButton" Content="Load older" IsEnabled="False" Click="LoadOlder_Click" HorizontalAlignment="Stretch" />
+                                </Grid>
+                                <ListView x:Name="ConversationMessagesList" AutomationProperties.Name="Conversation messages" SelectionMode="None" MaxHeight="300">
+                                    <ListView.ItemTemplate><DataTemplate>
+                                        <StackPanel Spacing="3" Padding="4,2">
+                                            <TextBlock Text="{Binding SenderOnlineId}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding DisplayText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate></ListView.ItemTemplate>
+                                </ListView>
+                                <TextBox x:Name="ConversationInput" Header="Message" AutomationProperties.Name="Message" PlaceholderText="Write a message" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="512" IsEnabled="False" TextChanged="ConversationInput_Changed" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="SendMessageButton" Content="Send message" IsEnabled="False" Click="SendMessage_Click" HorizontalAlignment="Stretch" />
+                                    <Button Grid.Column="1" x:Name="CancelMessageRequestButton" Content="Cancel request" IsEnabled="False" Click="CancelMessageRequest_Click" />
+                                </Grid>
+                                <TextBlock Text="Messages are not stored by Squadock. Sending is explicit; a failed request is never retried automatically." TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                </StackPanel>
+                </ScrollViewer>
             </Grid>
         </NavigationView>
     </Grid>
