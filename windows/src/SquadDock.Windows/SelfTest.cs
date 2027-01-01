@@ -116,15 +116,16 @@ internal static class SelfTest
     /// Compiled XAML page names (<c>App.xaml</c>/<c>MainWindow.xaml</c> →
     /// <c>App.xbf</c>/<c>MainWindow.xbf</c>, see
     /// SquadDock.Windows/App.xaml and MainWindow.xaml) that a WinUI 3 MRT Core
-    /// resource index stores as resource-map entry names. MRT Core encodes
-    /// every resource name as UTF-16LE (the native <c>WCHAR</c> string type
-    /// the Windows resource APIs use throughout), so these bytes are searched
-    /// for directly rather than parsed out of a resource map schema — the PRI
-    /// binary layout itself is undocumented (see the class remarks on
-    /// <see cref="KnownPriMagicSignatures"/>), but the per-resource name
-    /// strings inside it are plain UTF-16LE text regardless of schema
-    /// version, so this is resilient to schema differences that would break
-    /// a structural parse.
+    /// resource index stores as resource-map entry names. Verified against a
+    /// real published <c>resources.pri</c> (CI run 53149587439): the name
+    /// strings are stored as 8-bit (ASCII/UTF-8) text, not UTF-16LE, so
+    /// <see cref="ContainsByteString"/> searches for the ASCII/UTF-8 encoding
+    /// (it also accepts a UTF-16LE match, in case a future schema version
+    /// switches encodings) — the PRI binary layout itself is undocumented
+    /// (see the class remarks on <see cref="KnownPriMagicSignatures"/>), so
+    /// this searches for the raw name bytes directly rather than parsing them
+    /// out of a resource map schema, which makes it resilient to schema
+    /// differences that would break a structural parse.
     /// </summary>
     private static readonly string[] RequiredXamlResourceNames = { "App.xbf", "MainWindow.xbf" };
 
@@ -135,8 +136,8 @@ internal static class SelfTest
     /// legitimate size variation across SDK/config changes without ever
     /// being satisfiable by a truncated or hand-crafted file that merely
     /// keeps a valid 8-byte magic. A file this small cannot contain both a
-    /// resource map and the two required UTF-16LE resource name strings
-    /// below by chance.
+    /// resource map and the two required resource name strings below by
+    /// chance.
     /// </summary>
     private const long MinimumPlausiblePriSizeBytes = 8192;
 
@@ -150,7 +151,7 @@ internal static class SelfTest
     /// (<c>*.xbf</c>) is embedded inside it rather than published as loose
     /// files. Passing requires all of: resources.pri exists, starts with a
     /// known PRI magic signature, is at least <see cref="MinimumPlausiblePriSizeBytes"/>
-    /// bytes, and contains the UTF-16LE resource names in
+    /// bytes, and contains the resource names in
     /// <see cref="RequiredXamlResourceNames"/>. Together these reject an
     /// index that is missing, deleted, replaced with garbage, or truncated
     /// after a valid magic (all of which CI verifies with dedicated negative
@@ -190,7 +191,7 @@ internal static class SelfTest
             }
 
             string[] missing = RequiredXamlResourceNames
-                .Where(name => !ContainsUtf16LeString(bytes, name))
+                .Where(name => !ContainsByteString(bytes, name))
                 .ToArray();
             if (missing.Length > 0)
             {
@@ -208,10 +209,19 @@ internal static class SelfTest
         }
     }
 
-    /// <summary>Byte-level substring search for <paramref name="value"/> encoded as UTF-16LE within <paramref name="haystack"/>.</summary>
-    private static bool ContainsUtf16LeString(byte[] haystack, string value)
+    /// <summary>
+    /// Byte-level substring search for <paramref name="value"/> within
+    /// <paramref name="haystack"/>, checked as both ASCII/UTF-8 (how a real
+    /// published <c>resources.pri</c> actually stores resource-map entry
+    /// names — verified against CI run 53149587439's artifact) and UTF-16LE
+    /// (accepted too, in case a future schema version switches encodings).
+    /// </summary>
+    private static bool ContainsByteString(byte[] haystack, string value) =>
+        ContainsBytes(haystack, Encoding.UTF8.GetBytes(value)) ||
+        ContainsBytes(haystack, Encoding.Unicode.GetBytes(value));
+
+    private static bool ContainsBytes(byte[] haystack, byte[] needle)
     {
-        byte[] needle = Encoding.Unicode.GetBytes(value);
         if (needle.Length == 0 || haystack.Length < needle.Length)
         {
             return false;
