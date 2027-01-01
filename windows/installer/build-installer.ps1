@@ -31,9 +31,17 @@ $process = Start-Process -FilePath $compilerPackage -ArgumentList @('/VERYSILENT
 if ($process.ExitCode -ne 0) { throw "Pinned Inno compiler install failed: $($process.ExitCode)" }
 $compiler = Join-Path $compilerRoot 'ISCC.exe'
 if (!(Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Pinned compiler not found.' }
-if ((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion -notmatch '^6\.7\.4(?:\.0)?$') { throw 'Unexpected compiler file version.' }
-& $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'SquadDock.iss')
-if ($LASTEXITCODE -ne 0) { throw 'Installer compiler failed.' }
+# The official ISCC resource may have a non-release file-version string.
+# Its signed-tag Projects/ISCC.dpr emits the actual loaded engine version
+# as "Compiler engine version: ..."; require that exact release identity.
+Write-Host "Compiler executable PE metadata: $((Get-Item -LiteralPath $compiler).VersionInfo.FileVersion)"
+$compilerLog = & $compiler "/DAppVersion=$Version" "/DPublishDir=$publish" "/DOutputDir=$out" (Join-Path $PSScriptRoot 'SquadDock.iss') 2>&1
+$compilerExit = $LASTEXITCODE
+$compilerLog | ForEach-Object { Write-Host $_ }
+if ($compilerExit -ne 0) { throw 'Installer compiler failed.' }
+if (!($compilerLog | Where-Object { [string]$_ -match '^Compiler engine version:.*\b6\.7\.4(?=[^0-9.]|$)' })) {
+    throw 'Unexpected compiler engine version; refusing installer artifact.'
+}
 $setupName = "SquadDock-$Version-Windows-x64-UNSIGNED-BETA-Setup.exe"
 $setup = Join-Path $out $setupName
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Versioned installer missing.' }
