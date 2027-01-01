@@ -2,6 +2,8 @@
 
 ## 2027.1.7.0 — Windows QA (draft, unsigned)
 
+- Optional per-session debug diagnostics (default off) record typed local action outcomes, bridge/account/party state changes and sanitized errors. Rotate the active JSON-lines log before 10 MiB and retain at most three ZIP archives; manual clear and no uploads.
+
 - Settings offers a read-only GitHub stable release check and optional local startup check, disabled by default. No PSN data is sent and no installer is downloaded or run.
 - Update staging foundation requires an independently signed manifest, verified installer hash, pinned publisher/AuthentiCode trust and explicit consent. Installation remains disabled pending signing and Windows restart/rollback QA.
 

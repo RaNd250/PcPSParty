@@ -44,6 +44,8 @@ public sealed partial class MainWindow : Window
     private readonly WindowsPartyAudio? _audio;
     private readonly PartyPlaybackPolicy _playbackPolicy = new();
     private readonly LocalActionHistory _history;
+    private readonly LocalDiagnostics _diagnostics;
+    private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
     private readonly CancellationTokenSource _updateLifetime = new();
     private readonly string _runningVersion;
@@ -74,8 +76,10 @@ public sealed partial class MainWindow : Window
         _audio = audio;
 #if SQUADDOCK_QA_FIXTURE
         _history = new LocalActionHistory(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".json"));
+        _diagnostics = new LocalDiagnostics(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-diagnostics-" + Guid.NewGuid().ToString("N")));
 #else
         _history = new LocalActionHistory(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "action-history.json"));
+        _diagnostics = new LocalDiagnostics(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SquadDock", "Diagnostics"));
 #endif
         RefreshHistoryUi();
 #if SQUADDOCK_QA_FIXTURE
@@ -132,10 +136,12 @@ public sealed partial class MainWindow : Window
         {
             _windowClosed = true;
             _updateLifetime.Cancel();
+            _diagnostics.SetEnabled(false);
             _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
             _tray?.Dispose(); _overlay?.Close(); _overlay = null;
 #if SQUADDOCK_QA_FIXTURE
             _history.Clear();
+            _diagnostics.Clear();
             _updatePreference.TrySet(false);
 #endif
         };
@@ -161,6 +167,7 @@ public sealed partial class MainWindow : Window
         _checkingUpdate = true;
         CheckUpdatesButton.IsEnabled = false;
         UpdateStatusText.Text = "Checking stable releases…";
+        DebugWrite(DiagnosticOperation.UpdateCheck, DiagnosticOutcome.Started);
         try
         {
 #if SQUADDOCK_QA_FIXTURE
@@ -174,9 +181,11 @@ public sealed partial class MainWindow : Window
             var result = await updater.ProbeAsync(_runningVersion, timeout.Token);
 #endif
             if (!_windowClosed) UpdateStatusText.Text = result.Message;
+            DebugWrite(DiagnosticOperation.UpdateCheck, DiagnosticOutcome.Succeeded);
         }
-        catch (Exception)
+        catch (Exception error)
         {
+            DebugWrite(DiagnosticOperation.UpdateCheck, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error));
             if (!_windowClosed) UpdateStatusText.Text = "Could not check for updates. Please try again later.";
         }
         finally
@@ -288,8 +297,9 @@ public sealed partial class MainWindow : Window
             var data = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
             data.SetText(code); global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
             ApprovalStatusText.Text = "Code copied.";
+            DebugWrite(DiagnosticOperation.ApprovalClipboard, DiagnosticOutcome.Succeeded);
         }
-        catch (Exception) { ApprovalStatusText.Text = "Could not copy code."; }
+        catch (Exception error) { DebugWrite(DiagnosticOperation.ApprovalClipboard, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); ApprovalStatusText.Text = "Could not copy code."; }
     }
 
     private async void OpenApproval_Click(object sender, RoutedEventArgs e)
@@ -299,9 +309,13 @@ public sealed partial class MainWindow : Window
         try
         {
             if (!await global::Windows.System.Launcher.LaunchUriAsync(uri))
+            {
+                DebugWrite(DiagnosticOperation.ApprovalBrowser, DiagnosticOutcome.Failed, DiagnosticError.OperationRejected);
                 ApprovalStatusText.Text = "Could not open your browser.";
+            }
+            else DebugWrite(DiagnosticOperation.ApprovalBrowser, DiagnosticOutcome.Succeeded);
         }
-        catch (Exception) { ApprovalStatusText.Text = "Could not open your browser."; }
+        catch (Exception error) { DebugWrite(DiagnosticOperation.ApprovalBrowser, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); ApprovalStatusText.Text = "Could not open your browser."; }
     }
 
     private async void SignOutButton_Click(object sender, RoutedEventArgs e)
@@ -403,23 +417,24 @@ public sealed partial class MainWindow : Window
     {
         if (_localAudioTest || _audio?.Capturing == true) return;
         _localAudioTest = true; UpdateControls();
-        try { var peak = await WindowsPartyAudio.TestMicrophoneAsync((MicDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = $"Local mic peak: {peak:F0}%"; }
-        catch (Exception) { LocalAudioTestText.Text = "Local mic test failed."; }
+        try { var peak = await WindowsPartyAudio.TestMicrophoneAsync((MicDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = $"Local mic peak: {peak:F0}%"; DebugWrite(DiagnosticOperation.MicrophoneTest, DiagnosticOutcome.Succeeded); }
+        catch (Exception error) { DebugWrite(DiagnosticOperation.MicrophoneTest, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); LocalAudioTestText.Text = "Local mic test failed."; }
         finally { _localAudioTest = false; UpdateControls(); }
     }
     private async void TestTone_Click(object sender, RoutedEventArgs e)
     {
         if (_localAudioTest || _audio?.SpeakerOn == true) return;
         _localAudioTest = true; UpdateControls();
-        try { await WindowsPartyAudio.TestToneAsync((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = "Local tone completed."; }
-        catch (Exception) { LocalAudioTestText.Text = "Speaker test failed."; }
+        try { await WindowsPartyAudio.TestToneAsync((SpeakerDeviceBox.SelectedItem as AudioDeviceInfo)?.Id ?? -1); LocalAudioTestText.Text = "Local tone completed."; DebugWrite(DiagnosticOperation.SpeakerTest, DiagnosticOutcome.Succeeded); }
+        catch (Exception error) { DebugWrite(DiagnosticOperation.SpeakerTest, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); LocalAudioTestText.Text = "Speaker test failed."; }
         finally { _localAudioTest = false; UpdateControls(); }
     }
     private async Task RunOperation(Func<Task> action)
     {
         if (_operation) return;
         _operation = true; UpdateControls();
-        try { await action(); } catch (Exception) { AudioStatusText.Text = "Action failed."; }
+        DebugWrite(DiagnosticOperation.UiAction, DiagnosticOutcome.Started);
+        try { await action(); } catch (Exception error) { DebugWrite(DiagnosticOperation.UiAction, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); AudioStatusText.Text = "Action failed."; }
         finally { _operation = false; UpdateControls(); }
     }
     private async Task PartyTickAsync()
@@ -439,7 +454,7 @@ public sealed partial class MainWindow : Window
             if (!_operation && now >= _friendsDue) { await _friendsViewModel.RefreshFriendsAsync(); _friendsDue = DateTimeOffset.UtcNow.AddSeconds(30); }
             if (!_operation && now >= _invitesDue) { await _friendsViewModel.RefreshInvitationsAsync(); _invitesDue = DateTimeOffset.UtcNow.AddSeconds(10); }
         }
-        catch (Exception) { /* View models surface safe status errors; retry later. */ }
+        catch (Exception error) { DebugWrite(DiagnosticOperation.PartyPoll, DiagnosticOutcome.Failed, LocalDiagnostics.Classify(error)); /* View models surface safe status errors; retry later. */ }
         finally { _polling = false; UpdateControls(); }
     }
 
@@ -493,6 +508,8 @@ public sealed partial class MainWindow : Window
     private void Log(HistoryAction action, HistoryResult result, int? count = null)
     {
         _history.Add(action, result, count); RefreshHistoryUi();
+        _diagnostics.WriteAction(action, result);
+        if (_diagnostics.Enabled) RefreshDebugStatus();
     }
     private void RefreshHistoryUi()
     {
@@ -502,8 +519,55 @@ public sealed partial class MainWindow : Window
     }
     private void ClearHistory_Click(object sender, RoutedEventArgs e) { _history.Clear(); RefreshHistoryUi(); }
 
+    private void DebugDiagnostics_Click(object sender, RoutedEventArgs e)
+    {
+        _diagnostics.SetEnabled(DebugDiagnosticsCheck.IsChecked == true);
+        _lastBridgeState = _lastAccountState = _lastPartyState = null;
+        CaptureDebugState();
+        RefreshDebugStatus();
+    }
+
+    private void ClearDebug_Click(object sender, RoutedEventArgs e)
+    {
+        bool ok = _diagnostics.Clear();
+        RefreshDebugStatus();
+        if (ok) DebugStatusText.Text = _diagnostics.Enabled ? "Debug logs cleared. Logging remains on." : "Debug logs cleared. Logging is off.";
+    }
+
+    private void RefreshDebugStatus() => DebugStatusText.Text = !_diagnostics.StorageAvailable
+        ? "Debug storage unavailable. Some entries may not have been recorded."
+        : _diagnostics.Enabled ? "Debug logging is on for this session." : "Debug logging is off.";
+
+    private void DebugWrite(DiagnosticOperation operation, DiagnosticOutcome outcome, DiagnosticError error = DiagnosticError.None)
+    {
+        if (!_diagnostics.Enabled) return;
+        _diagnostics.Write(operation, outcome, error);
+        if (!_windowClosed) RefreshDebugStatus();
+    }
+
+    private void CaptureDebugState()
+    {
+        if (!_diagnostics.Enabled) return;
+        void Record(ref DiagnosticOutcome? previous, DiagnosticOperation operation, DiagnosticOutcome next)
+        {
+            if (previous == next) return;
+            previous = next;
+            DebugWrite(operation, next);
+        }
+        Record(ref _lastBridgeState, DiagnosticOperation.Bridge, _accountViewModel.IsBridgeAvailable ? DiagnosticOutcome.Available : DiagnosticOutcome.Unavailable);
+        Record(ref _lastAccountState, DiagnosticOperation.AccountState, _accountViewModel.IsSignedIn ? DiagnosticOutcome.SignedIn : DiagnosticOutcome.SignedOut);
+        var stage = !_partyViewModel.StatusKnown ? DiagnosticOutcome.StatusUnknown : _partyViewModel.Stage switch
+        {
+            "joining" => DiagnosticOutcome.Joining, "connecting" => DiagnosticOutcome.Connecting,
+            "live" => DiagnosticOutcome.Live, "leaving" => DiagnosticOutcome.Leaving, "left" => DiagnosticOutcome.Left,
+            "failed" => DiagnosticOutcome.Failed, "idle" => DiagnosticOutcome.Idle, _ => DiagnosticOutcome.Unknown
+        };
+        Record(ref _lastPartyState, DiagnosticOperation.PartyState, stage);
+    }
+
     private void UpdateAccountUi()
     {
+        CaptureDebugState();
         if (_loginTracked && _accountViewModel.IsSignedIn)
         { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Succeeded); }
         else if (_loginTracked && _accountViewModel.QrStep.ToString() == "Failed")
@@ -523,6 +587,7 @@ public sealed partial class MainWindow : Window
 
     private void UpdatePartyUi()
     {
+        CaptureDebugState();
         PartyStatusText.Text = _partyViewModel.StatusMessage;
         PartyStatusText.Visibility = string.IsNullOrEmpty(PartyStatusText.Text) ? Visibility.Collapsed : Visibility.Visible;
         PartyStateText.Text = _partyViewModel.StateSummary;

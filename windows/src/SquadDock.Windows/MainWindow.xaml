@@ -230,6 +230,17 @@
                     </Border>
                     <Border Style="{StaticResource PartyCardStyle}">
                         <StackPanel Spacing="8">
+                            <TextBlock Text="Debug diagnostics" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Optional local troubleshooting. Records timestamps, operation outcomes, state changes and sanitized error categories. No account IDs, tokens, friends, messages or audio." TextWrapping="Wrap" Opacity="0.8" />
+                            <CheckBox x:Name="DebugDiagnosticsCheck" Content="Enable debug logging for this session" IsChecked="False" Click="DebugDiagnostics_Click" />
+                            <TextBlock x:Name="DebugStatusText" Text="Debug logging is off." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                            <TextBlock Text="Location: %LOCALAPPDATA%\SquadDock\Diagnostics" TextWrapping="Wrap" />
+                            <TextBlock Text="Active log rotates at 10 MiB. Up to three ZIP archives are retained. Nothing is uploaded." TextWrapping="Wrap" Opacity="0.8" />
+                            <Button Content="Clear debug logs" Click="ClearDebug_Click" />
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource PartyCardStyle}">
+                        <StackPanel Spacing="8">
                             <TextBlock Text="Logs &amp; History" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="Recent actions on this device only. No account IDs, names, credentials, voice or messages are stored." TextWrapping="Wrap" Opacity="0.8"/>
                             <TextBlock x:Name="HistoryStatusText" TextWrapping="Wrap"/>

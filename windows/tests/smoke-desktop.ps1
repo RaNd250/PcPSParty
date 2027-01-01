@@ -173,6 +173,18 @@ try {
         $null = Wait-Until { By-Name $root "Version $expectedNext is available, but has no eligible update installer." } 'fixture release status'
         $null = Wait-Until { By-Name $root 'Check only. Automatic installation is disabled until release signing and installer trust are configured.' } 'unsigned install is not enabled'
         Write-Host 'PASS: update check mock status and explicit startup opt-in/opt-out'
+        $debugCheck = Wait-Until { By-Name $root 'Enable debug logging for this session' } 'debug logging opt-in'
+        $debugToggle = @($debugCheck)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($debugToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Debug logging must default OFF' }
+        $debugToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Debug logging is on for this session.' } 'explicit debug consent'
+        $debugToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Debug logging is off.' } 'debug opt-out'
+        $clearDebug = Wait-Until { By-Name $root 'Clear debug logs' } 'clear diagnostic logs'
+        @($clearDebug)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { By-Name $root 'Debug logs cleared. Logging is off.' } 'clear diagnostics confirmation'
+        Write-Host 'PASS: local debug opt-in/off and clear'
+
 
         Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
         $summary.interactiveUi = 'passed-synthetic-fixture-only'
