@@ -186,11 +186,21 @@ function Find-LaunchCheckbox($Wizard) {
     }
     return $null
 }
+function Wait-MaintenanceReleased {
+    $null=Wait-Ui {
+        foreach($name in @('Local\SquadDock.Windows.Maintenance','Global\SquadDock.Windows.Maintenance')) {
+            $m=$null
+            if([System.Threading.Mutex]::TryOpenExisting($name,[ref]$m)) { $m.Dispose(); return $false }
+        }
+        return $true
+    } 'actual setup/uninstaller maintenance markers fully released' 60
+}
 function Test-InteractiveFinish([bool]$Launch) {
     if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) {
         throw 'Interactive installer checkbox test requires an interactive desktop.'
     }
     if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unexpected app already running.' }
+    Wait-MaintenanceReleased
     $log=Join-Path $env:RUNNER_TEMP ("squaddock-interactive-"+[guid]::NewGuid().ToString('N')+'.log')
     $setupProcess=Start-Process -FilePath $Installer -ArgumentList @('/SP-','/NORESTART',('/LOG="'+$log+'"')) -PassThru
     try { $wizard=Wait-Ui { Get-Wizard } 'interactive elevated setup wizard' 60 }
@@ -265,6 +275,7 @@ function Test-InteractiveFinish([bool]$Launch) {
     if ($u.Count -ne 1) { throw 'Expected one interactive-install uninstaller.' }
     Invoke-Checked $u[0].FullName $opts
     $null=Wait-Ui { if (!(Test-Path -LiteralPath $exe)) { return $true } } 'interactive uninstall completed' 30
+    Wait-MaintenanceReleased
 }
 
 # Preserve separate config, diagnostics and recording data through setup/uninstall.
@@ -316,6 +327,8 @@ try {
     if (Test-Path -LiteralPath $exe) { throw 'Uninstall left installed executable.' }
     if (Test-Path -LiteralPath $shortcut) { throw 'Uninstall left shortcut.' }
     if (Test-Path $uninstallKey) { throw 'Uninstall left registration.' }
+    Wait-MaintenanceReleased
+    Write-Host 'PASS: silent machine-wide install, exact closure/startup, blocked maintenance, uninstall, markers released.'
     Test-InteractiveFinish $true
     Test-InteractiveFinish $false
     if (Test-Path -LiteralPath $shortcut) { throw 'Interactive uninstall left shortcut.' }
