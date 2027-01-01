@@ -375,3 +375,10 @@ shared class library retargeted to a TFM both a UWP/Xbox head and a WinUI 3
 desktop head can reference (e.g. `netstandard2.0` or a multi-targeted
 `net8.0`/`uap10.0` library) — a larger, separate restructuring than this
 milestone's scope.
+
+
+## Milestone 2 — Windows preview
+
+Account & Login is the default page; Party & Friends is responsive, and Settings holds disabled audio controls. Conversation remains hidden until actual bridge support. A missing bridge is reported as unavailable; a loaded bridge that is signed out shows Signed out. Party, friends and invitation operations run from explicit actions, with error handling and fake-bridge unit tests. The shell does not initiate a network refresh automatically. Mic capture and code sign-in are not wired in this WinUI milestone, so those controls stay disabled; relay-only party controls are gated by current account and party state.
+
+The file token store encrypts before writing, with a CurrentUser DPAPI implementation for Windows and a fake protector for offline tests. The runtime keeps the in-memory store until the persistence lifecycle is validated. Existing authentication and native transport remain unchanged. No live PlayStation Network, audio or Windows hardware interaction was tested by automated tests; Windows CI compiles and packages the unsigned QA preview.

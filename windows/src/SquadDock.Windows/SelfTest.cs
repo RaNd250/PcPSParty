@@ -128,7 +128,7 @@ internal static class SelfTest
     /// out of a resource map schema, which makes it resilient to schema
     /// differences that would break a structural parse.
     ///
-    /// These names, the magic check and a minimum-size floor are
+    /// These names and the magic check are
     /// <em>preliminary diagnostics only</em> (see
     /// <see cref="CheckXamlResourcesPresent"/>): a third review round found a
     /// genuine, independently supplied 1,337,048-byte <c>resources.pri</c>

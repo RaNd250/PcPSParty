@@ -10,6 +10,7 @@
     <Grid>
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -18,42 +19,115 @@
                  IsOpen="True"
                  IsClosable="False"
                  Severity="Informational"
-                 Title="Research build — Milestone 1"
-                 Message="PSN sign-in is research-only; no sanctioned PSN party connection. The native squadbridge is not wired up in this milestone: every control below is a placeholder." />
+                 Title="Research build — Milestone 2"
+                 Message="Windows preview. Live PSN and audio are not verified." />
+
+        <InfoBar x:Name="BridgeUnavailableBanner"
+                 Grid.Row="1"
+                 IsOpen="False"
+                 IsClosable="False"
+                 Severity="Warning"
+                 Title="Native bridge unavailable" />
 
         <NavigationView x:Name="Nav"
-                        Grid.Row="1"
+                        Grid.Row="2"
                         PaneDisplayMode="Left"
                         IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed"
                         SelectionChanged="Nav_SelectionChanged">
             <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="PartyNavItem" Content="Party" Tag="Party" />
-                <NavigationViewItem Content="Conversation" Tag="Conversation" />
-                <NavigationViewItem Content="Voice &amp; Devices" Tag="VoiceAndDevices" />
-                <NavigationViewItem Content="Friends" Tag="Friends" />
+                <NavigationViewItem x:Name="AccountNavItem" Content="Account &amp; Login" Tag="Account" />
+                <NavigationViewItem x:Name="PartyFriendsNavItem" Content="Party &amp; Friends" Tag="PartyFriends" />
+                <NavigationViewItem x:Name="SettingsNavItem" Content="Settings" Tag="Settings" />
+                <NavigationViewItem x:Name="ConversationNavItem" Content="Conversation" Tag="Conversation"
+                                     Visibility="Collapsed" />
             </NavigationView.MenuItems>
 
             <Grid>
-                <!-- Party -->
-                <StackPanel x:Name="PartyPanel" Spacing="12" Padding="16" Visibility="Visible">
-                    <TextBlock Text="Party" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Sign in to load party status. Sign-in, join and party actions are not wired up yet in this milestone." />
+                <!-- Account & Login -->
+                <StackPanel x:Name="AccountPanel" Spacing="12" Padding="16" Visibility="Visible">
+                    <TextBlock Text="Account &amp; Login" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock x:Name="AccountStatusText" Text="checking…" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="Sign in (code)" IsEnabled="False" />
-                        <Button Content="Sign out" IsEnabled="False" />
+                        <Button x:Name="SignOutButton" Content="Sign out" IsEnabled="False" Click="SignOutButton_Click" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBox PlaceholderText="Party ID" IsEnabled="False" Width="200" />
-                        <CheckBox Content="Bridge only (no direct peer links)" IsChecked="True" IsEnabled="False" />
-                        <Button Content="Join" IsEnabled="False" />
-                        <Button Content="Leave" IsEnabled="False" />
-                    </StackPanel>
-                    <TextBlock x:Name="PartyStatusText" Text="no bridge" Opacity="0.7" />
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                               Text="Sign in (code) is explicitly unavailable: the QR/code-approval sign-in flow is not wired up to this UI yet. No NPSSO or credential entry is available here." />
+                    <Button Content="Sign in (code) — unavailable" IsEnabled="False" />
                 </StackPanel>
 
-                <!-- Conversation -->
+                <!-- Party & Friends (integrated: two columns when wide, stacked when narrow) -->
+                <ScrollViewer x:Name="PartyFriendsPanel" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                  <Grid Padding="16" SizeChanged="PartyFriendsPanel_SizeChanged">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition x:Name="PartyFriendsColumn0" Width="*" />
+                        <ColumnDefinition x:Name="PartyFriendsColumn1" Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition x:Name="PartyFriendsRow0" Height="Auto" />
+                        <RowDefinition x:Name="PartyFriendsRow1" Height="0" />
+                    </Grid.RowDefinitions>
+
+                    <StackPanel x:Name="PartyGroupPanel" Grid.Column="0" Grid.Row="0" Spacing="12" Padding="0,0,8,0">
+                        <TextBlock Text="Party" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="PartyStatusText" Text="Checking bridge…" TextWrapping="Wrap" Opacity="0.7" />
+                        <StackPanel Spacing="8">
+                            <TextBox x:Name="PartyIdBox" PlaceholderText="Party ID" IsEnabled="False" />
+                            <CheckBox x:Name="BridgeOnlyCheckBox" Content="Relay only" IsChecked="True" IsEnabled="False" />
+                            <Button x:Name="JoinButton" Content="Join" IsEnabled="False" Click="JoinButton_Click" />
+                            <Button x:Name="LeaveButton" Content="Leave" IsEnabled="False" Click="LeaveButton_Click" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button x:Name="EnableMicButton" Content="Enable mic (audio not wired)" IsEnabled="False" />
+                            <Button x:Name="MuteButton" Content="Mute" IsEnabled="False" Click="MuteButton_Click" />
+                        </StackPanel>
+                        <TextBlock Text="Party members" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ListView x:Name="PartyMembersList" Height="160" DisplayMemberPath="Summary" />
+                    </StackPanel>
+
+                    <StackPanel x:Name="FriendsGroupPanel" Grid.Column="1" Grid.Row="0" Spacing="12" Padding="8,0,0,0">
+                        <TextBlock Text="Friends" Style="{StaticResource SubtitleTextBlockStyle}" />
+                        <TextBlock x:Name="FriendsStatusText" Text="bridge unavailable" TextWrapping="Wrap" Opacity="0.7" />
+                        <StackPanel Spacing="8">
+                            <Button x:Name="RefreshFriendsButton" Content="Refresh friends" IsEnabled="False"
+                                    Click="RefreshFriendsButton_Click" />
+                            <Button x:Name="RefreshInvitationsButton" Content="Refresh invitations" IsEnabled="False"
+                                    Click="RefreshInvitationsButton_Click" />
+                        </StackPanel>
+                        <TextBlock Text="Friends" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ListView x:Name="FriendsList" Height="140" DisplayMemberPath="Summary" SelectionChanged="List_SelectionChanged" />
+                        <Button x:Name="InviteSelectedButton" Content="Invite selected" IsEnabled="False"
+                                Click="InviteSelectedButton_Click" />
+                        <TextBlock Text="Incoming invitations" Style="{StaticResource BodyStrongTextBlockStyle}" />
+                        <ListView x:Name="InvitationsList" Height="140" DisplayMemberPath="Summary" SelectionChanged="List_SelectionChanged" />
+                        <Button x:Name="AcceptSelectedButton" Content="Accept selected" IsEnabled="False"
+                                Click="AcceptSelectedButton_Click" />
+                    </StackPanel>
+                  </Grid>
+                </ScrollViewer>
+
+                <!-- Settings -->
+                <StackPanel x:Name="SettingsPanel" Spacing="12" Padding="16" Visibility="Collapsed">
+                    <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+                    <TextBlock TextWrapping="Wrap"
+                               Text="Research prototype: not a Sony-sanctioned integration. This build has not been tested against live PlayStation Network; automated tests use a fake bridge only." />
+                    <Button Content="Clear local session data" Click="ClearStoredTokensButton_Click" />
+
+                    <TextBlock Text="Voice &amp; Devices (not wired up yet)" Style="{StaticResource SubtitleTextBlockStyle}" />
+                    <TextBlock TextWrapping="Wrap" Opacity="0.7"
+                               Text="Device pickers, microphone capture and the test tone are not backed by the bridge in this milestone and stay disabled." />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Microphone:" VerticalAlignment="Center" />
+                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="Speaker:" VerticalAlignment="Center" />
+                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
+                        <Button Content="Play test tone" IsEnabled="False" />
+                    </StackPanel>
+                </StackPanel>
+
+                <!-- Conversation (hidden behind ConversationTabEnabled) -->
                 <StackPanel x:Name="ConversationPanel" Spacing="12" Padding="16" Visibility="Collapsed">
                     <TextBlock Text="Conversation" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap"
@@ -63,36 +137,6 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBox PlaceholderText="Message" IsEnabled="False" Width="320" />
                         <Button Content="Send" IsEnabled="False" />
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- Voice & Devices -->
-                <StackPanel x:Name="VoicePanel" Spacing="12" Padding="16" Visibility="Collapsed">
-                    <TextBlock Text="Voice &amp; Devices" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Microphone capture and party speaker playback start only after signing in and joining a party; neither is wired up in this milestone." />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Microphone:" VerticalAlignment="Center" />
-                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
-                        <Button Content="Enable mic" IsEnabled="False" />
-                        <Button Content="Mute" IsEnabled="False" />
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Speaker:" VerticalAlignment="Center" />
-                        <ComboBox PlaceholderText="System default" IsEnabled="False" Width="220" />
-                        <Button Content="Play test tone" IsEnabled="False" />
-                    </StackPanel>
-                </StackPanel>
-
-                <!-- Friends -->
-                <StackPanel x:Name="FriendsPanel" Spacing="12" Padding="16" Visibility="Collapsed">
-                    <TextBlock Text="Friends" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Sign in to load friends and incoming invitations. Invite and accept actions require an active party." />
-                    <ListView x:Name="FriendsList" IsEnabled="False" Height="200" />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <Button Content="Invite selected" IsEnabled="False" />
-                        <Button Content="Accept selected" IsEnabled="False" />
                     </StackPanel>
                 </StackPanel>
             </Grid>
