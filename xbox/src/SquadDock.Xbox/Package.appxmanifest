@@ -8,13 +8,18 @@
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
-  IgnorableNamespaces="uap">
+  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
+  IgnorableNamespaces="uap mp">
 
   <Identity
     Name="SquadDock.Xbox.Prototype.NonProduction"
     Publisher="CN=SquadDock-Prototype-Placeholder"
     Version="0.1.0.0"
     ProcessorArchitecture="x64" />
+
+  <!-- Legacy UWP packaging requires a non-production PhoneIdentity placeholder. -->
+  <mp:PhoneIdentity PhoneProductId="aed8e975-6b91-4cce-bfaa-e6e2fc3ff6dd"
+                    PhonePublisherId="00000000-0000-0000-0000-000000000000" />
 
   <Properties>
     <DisplayName>SquadDock (offline prototype)</DisplayName>

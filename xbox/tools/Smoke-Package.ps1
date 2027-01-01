@@ -47,7 +47,7 @@ if (-not $msbuild) { throw 'MSBuild with the UWP workload not found.' }
 & $msbuild $solution /t:Restore /p:Configuration=$Configuration /p:Platform=x64
 if ($LASTEXITCODE -ne 0) { throw 'NuGet restore failed.' }
 & $msbuild $solution /t:Build /p:Configuration=$Configuration /p:Platform=x64 `
-  /p:AppxBundle=Never /p:AppxPackageSigningEnabled=false /p:UapAppxPackageBuildMode=SideloadOnly `
+  /p:GenerateAppxPackageOnBuild=true /p:AppxBundle=Never /p:AppxPackageSigningEnabled=false /p:UapAppxPackageBuildMode=SideloadOnly `
   /p:GenerateAppxPackageOnBuild=true
 if ($LASTEXITCODE -ne 0) { throw 'MSBuild failed.' }
 
