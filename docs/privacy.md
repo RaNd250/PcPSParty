@@ -64,7 +64,11 @@ The native bridge can contact PSN. Offline tests need no account.
   deletes these local records; there is no automatic upload. The separate
   local action history has its own clear control.
 - The source installer copies project files locally and creates a Start menu
-  shortcut. It can be removed with the documented uninstaller.
+  shortcut. The separate WinUI beta setup (pending Windows CI) installs only for
+  the current Windows user, creates a Start Menu shortcut and uninstall entry,
+  and does not launch the app or register it for startup. Uninstall removes
+  installed program files but preserves local settings, history, diagnostics
+  and Documents recordings. It is not signed or eligible for automatic updates.
 
 This research build has no Sony endorsement. See the
 [PlayStation privacy policy](https://www.playstation.com/legal/privacy-policy/).

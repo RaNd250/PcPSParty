@@ -111,6 +111,8 @@ jobs:
           Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $out 'LICENSE')
           Copy-Item -LiteralPath 'LICENSES/MIT.txt' -Destination (Join-Path $out 'SquadDock-historical-MIT.txt')
           Copy-Item -LiteralPath 'CHANGELOG.md' -Destination $out
+          Copy-Item -LiteralPath 'docs/privacy.md' -Destination (Join-Path $out 'PRIVACY.md')
+          Copy-Item -LiteralPath 'windows/legal/InnoSetup-LICENSE.txt' -Destination $out
           # Actual resolved package license notices only; no extra binaries.
           $assets = Get-Content 'windows/src/SquadDock.Windows/obj/project.assets.json' -Raw | ConvertFrom-Json
           $notices = Join-Path $out 'RuntimeNotices'
@@ -359,6 +361,23 @@ jobs:
           path: ${{ runner.temp }}/squaddock-ui-smoke/
           retention-days: 7
           if-no-files-found: warn
+
+      - name: Build unsigned beta installer from exact tested QA publish
+        shell: pwsh
+        run: |
+          & ./windows/installer/build-installer.ps1 -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -OutputDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup') -Version '${{ steps.publish.outputs.version }}'
+      - name: Install and uninstall unsigned beta in disposable Windows runner
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup/SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          & ./windows/installer/smoke-installer.ps1 -Installer $setup -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}'
+      - name: Upload unsigned beta installer and SHA256
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup
+          path: ${{ runner.temp }}/squaddock-beta-setup/
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

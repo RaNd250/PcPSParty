@@ -27,6 +27,14 @@ public static class Program
             return SelfTest.Run();
         }
 
+        // Maintain a process-lifetime marker rather than force-closing active clients.
+        // Installer and uninstaller establish their maintenance marker first.
+        using var running = new Mutex(false, @"Local\SquadDock.Windows.Running");
+        if (Mutex.TryOpenExisting(@"Local\SquadDock.Windows.Maintenance", out var maintenance))
+        {
+            maintenance.Dispose();
+            return 2;
+        }
         ComWrappersSupport.InitializeComWrappers();
         Application.Start(initializationParams =>
         {

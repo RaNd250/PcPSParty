@@ -2,6 +2,8 @@
 
 ## 2027.1.7.0 — Windows QA (draft, unsigned)
 
+- A separate per-user unsigned Windows beta setup is prepared alongside the portable ZIP, with a Start Menu entry, uninstall registration and running-client safety gate. Setup verification on the disposable Windows runner is required before distribution. Uninstall preserves settings, local logs and recordings.
+
 - Account displays cached signed-in PSN identity and available avatar, with a truthful fallback if the bridge lacks profile details. Following successful approval initiated in the app, Party & Friends opens once.
 
 - Optional per-session debug diagnostics (default off) record typed local action outcomes, bridge/account/party state changes and sanitized errors. Rotate the active JSON-lines log before 10 MiB and retain at most three ZIP archives; manual clear and no uploads.
