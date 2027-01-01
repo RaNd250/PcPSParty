@@ -298,6 +298,13 @@ jobs:
           Write-Host "Negative self-test (missing resources.pri.sha256 manifest) correctly failed with exit code 1, as expected."
           exit 0
 
+      - name: Launch normal WinUI executable and exercise offline UI (when interactive)
+        shell: powershell
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
+          & ./windows/tests/smoke-desktop.ps1 -Executable $exe
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
