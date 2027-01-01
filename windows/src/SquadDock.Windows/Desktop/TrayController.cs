@@ -12,14 +12,19 @@ internal sealed class TrayController : IDisposable
     private readonly Action _restore, _mute, _exit;
     private readonly SubclassProc _proc;
     private readonly uint _taskbarCreated;
+    private readonly IntPtr _icon;
+    private readonly bool _ownsIcon;
     private bool _added, _installed, _disposed;
     private string _tooltip = "SquadDock";
     public bool Available => _added && !_disposed;
 
-    public TrayController(IntPtr hwnd, Action restore, Action mute, Action exit)
+    public TrayController(IntPtr hwnd, Action restore, Action mute, Action exit, string iconPath)
     {
         _hwnd = hwnd; _restore = restore; _mute = mute; _exit = exit;
         _proc = Dispatch;
+        _icon = File.Exists(iconPath) ? LoadImageW(IntPtr.Zero, iconPath, 1, 0, 0, 0x0050) : IntPtr.Zero;
+        _ownsIcon = _icon != IntPtr.Zero;
+        if (!_ownsIcon) _icon = LoadIconW(IntPtr.Zero, (IntPtr)32512);
         _taskbarCreated = RegisterWindowMessageW("TaskbarCreated");
         if (hwnd == IntPtr.Zero) return;
         _installed = SetWindowSubclass(hwnd, _proc, (UIntPtr)1, UIntPtr.Zero);
@@ -36,7 +41,7 @@ internal sealed class TrayController : IDisposable
 
     private bool Send(uint command)
     {
-        var data = new NotifyIconData { Size = (uint)Marshal.SizeOf<NotifyIconData>(), Hwnd = _hwnd, Id = 1, Flags = NipMessage | NipIcon | NipTip, CallbackMessage = CallbackMessage, Icon = LoadIconW(IntPtr.Zero, (IntPtr)32512), Tip = _tooltip, Info = "", InfoTitle = "" };
+        var data = new NotifyIconData { Size = (uint)Marshal.SizeOf<NotifyIconData>(), Hwnd = _hwnd, Id = 1, Flags = NipMessage | NipIcon | NipTip, CallbackMessage = CallbackMessage, Icon = _icon, Tip = _tooltip, Info = "", InfoTitle = "" };
         return Shell_NotifyIconW(command, ref data);
     }
 
@@ -84,6 +89,7 @@ internal sealed class TrayController : IDisposable
         if (_added) Send(Delete);
         if (_installed) RemoveWindowSubclass(_hwnd, _proc, (UIntPtr)1);
         _added = _installed = false;
+        if (_ownsIcon) DestroyIcon(_icon);
     }
 
     [StructLayout(LayoutKind.Sequential)] private struct Point { public int X, Y; }
@@ -105,6 +111,8 @@ internal sealed class TrayController : IDisposable
     [DllImport("comctl32.dll")] private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint msg, UIntPtr wparam, IntPtr lparam);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint RegisterWindowMessageW(string message);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr LoadIconW(IntPtr instance, IntPtr name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern IntPtr LoadImageW(IntPtr instance, string name, uint type, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll")] private static extern IntPtr CreatePopupMenu();
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool AppendMenuW(IntPtr menu, uint flags, UIntPtr id, string text);
     [DllImport("user32.dll")] private static extern uint TrackPopupMenu(IntPtr menu, uint flags, int x, int y, int reserved, IntPtr hwnd, IntPtr rect);

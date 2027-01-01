@@ -105,7 +105,12 @@ public sealed partial class MainWindow : Window
 
     public void InitializeTray()
     {
-        try { _tray = new TrayController(WindowNative.GetWindowHandle(this), RestoreFromTray, () => MuteButton_Click(this, null!), ExitFromTray); }
+        try
+        {
+            string icon = Path.Combine(AppContext.BaseDirectory, "Assets", "squaddock.ico");
+            if (File.Exists(icon)) AppWindow.SetIcon(icon);
+            _tray = new TrayController(WindowNative.GetWindowHandle(this), RestoreFromTray, () => MuteButton_Click(this, null!), ExitFromTray, icon);
+        }
         catch (Exception) { _tray = null; }
     }
     private void RestoreFromTray() { AppWindow.Show(); Activate(); }

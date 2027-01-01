@@ -66,6 +66,7 @@ try {
     if (-not $start.Current.IsEnabled) { throw 'Existing native bridge approval control is disabled on normal startup' }
     $null = Wait-Until { Visible-Name $root 'Signed out.' } 'native bridge signed-out state'
     $summary.account = 'default-account-page-signed-out'
+    Write-Host 'PASS: normal app default Account & Login, native bridge signed out, approval button enabled'
     Select-Nav $root 'Party & Friends'
     $null = Wait-Until { Visible-Name $root 'Create party' } 'party and friends page'
     Select-Nav $root 'Settings'
@@ -73,6 +74,7 @@ try {
     Select-Nav $root 'Account & Login'
     $null = Wait-Until { Visible-Name $root 'Sign in (code)' } 'return to Account & Login'
     $summary.navigation = 'three-pages-visible'
+    Write-Host 'PASS: Party & Friends, Settings, return to Account & Login'
     $explorer = Get-Process -Name explorer -ErrorAction SilentlyContinue | Where-Object SessionId -eq $session
     if ($explorer) {
         $pattern = $root.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
@@ -82,11 +84,13 @@ try {
             if ($process.HasExited) { throw 'Close exited instead of hiding with notification icon available' }
             return -not [SquadDockSmokeWindow]::IsWindowVisible($hwnd)
         } 'X-to-tray hides main window'
+        Write-Host "PASS: X hides main window and process stays running"
         # Send only the app-owned tray callback; equivalent to notification icon
         # left-click routing and does not inject arbitrary input into other apps.
-        if (-not [SquadDockSmokeWindow]::PostMessage($hwnd, 0x8089, [UIntPtr]1, [IntPtr]0x0202)) { throw 'Tray callback could not be posted' }
+        if (-not [SquadDockSmokeWindow]::PostMessage($hwnd, 0x8089, [UIntPtr]::new([uint32]1), [IntPtr]::new([int]0x0202))) { throw 'Tray callback could not be posted' }
         $null = Wait-Until { [SquadDockSmokeWindow]::IsWindowVisible($hwnd) } 'tray callback restores window'
         $summary.tray = 'hide-and-app-owned-restore-callback'
+        Write-Host 'PASS: tray restore callback reopens main window'
     } else { $summary.tray = 'skipped-no-explorer-shell' }
     $summary.interactiveUi = 'passed'
     $summary | ConvertTo-Json -Compress
