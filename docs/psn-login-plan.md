@@ -1,14 +1,9 @@
 # PSN login plan (research gate)
 
-Status: local browser rehearsal implemented; live integration design only, updated 30 December 2026. SquadDock is an independent,
-unofficial Windows prototype. Its current login and party backend are simulated;
-nothing here is a supported Sony integration or permission to access PSN.
-Update 31 December 2026: the `fix/psn-login-chiaki-parity` branch replaces the
-mock sign-in with a research implementation of chiaki-ng's public Remote Play
-OAuth flow as the app's actual sign-in (see
-[psn-login-chiaki-parity.md](psn-login-chiaki-parity.md)). It stays behind the
-release gate below: research scopes only, no party access, not Sony-approved,
-not for shipped builds.
+**Historical design.** The current client uses native code approval.
+The browser and simulated flows described below were retired. See the
+[desktop guide](desktop-ui.md) and [privacy notes](privacy.md).
+The research and release restrictions still apply.
 
 ## What is verified
 

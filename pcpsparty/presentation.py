@@ -6,7 +6,6 @@ import zlib
 from dataclasses import dataclass
 
 
-
 # White text on every one of these has a contrast ratio >= 4.5 (WCAG AA).
 AVATAR_COLORS = (
     "#5b5fc7", "#0f7b6c", "#b4412c", "#8a4fbf",

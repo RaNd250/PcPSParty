@@ -1,6 +1,6 @@
 # Future voice architecture (research only)
 
-The current SquadDock implementation is an offline UI/state demonstration. Its simulated rooms do not open a microphone or transmit audio. A separate opt-in Windows microphone-level diagnostic exists for local QA only. This document proposes a separately testable desktop audio architecture, not a PlayStation Network protocol implementation.
+The current research client exposes Windows capture and playback through WinMM and a native party bridge. The local microphone diagnostic is separate. This proposal describes possible future changes.
 
 ## Proposed local pipeline
 
@@ -41,11 +41,11 @@ not a claim about a vendor's exact codec, packet framing, endpoints or permissio
 | Layer | Status |
 | --- | --- |
 | Windows local level test | WinMM volatile input buffers only; fake-driver QA; no playback, codec wiring or transport |
-| Voice processing, mute/PTT | Simulated controls only |
+| Voice processing, mute/PTT | Bridge mute, local speaker mute, no PTT |
 | Standards-based Opus wrapper | Separate draft, synthetic PCM only |
 | WebRTC transport | Local test peers not implemented |
-| Party/session provider | Authorized identity, membership and signaling not available |
-| Desktop UI / overlay | Offline prototype |
+| Party/session provider | Native research bridge, no sanctioned integration |
+| Desktop UI / overlay | Bridge status and member data |
 
 Suggested order: validate synthetic codec tests, then explicit opt-in local
 capture/playback and safe device loss; connect two test peers over loopback
@@ -53,4 +53,4 @@ using generated audio; verify real local indicators, mute, PTT and disconnect;
 only then evaluate a documented, authorized service integration. No external
 signaling or voice servers are needed for the initial local tests.
 
-The AGPL-3.0-or-later chiaki-ng-core library is being evaluated separately for Windows feasibility. The provider remains disconnected; an offline build or test pass does not establish authorization to connect to PSN. The repository's previous MIT notice is retained, and any combined distribution must comply with upstream and dependency terms.
+The AGPL-3.0-or-later chiaki-ng-core library is used by the research bridge. An offline build or test pass does not establish authorization to connect to PSN. The repository's previous MIT notice is retained, and any combined distribution must comply with upstream and dependency terms.

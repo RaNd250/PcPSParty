@@ -4,7 +4,6 @@ import unittest
 from pcpsparty import presentation as p
 
 
-
 def _luminance(hex_color):
     def chan(v):
         v /= 255

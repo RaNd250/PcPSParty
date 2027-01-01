@@ -1,11 +1,9 @@
 # PSN sign-in — chiaki-ng parity (research branch)
 
-Status: research implementation on `fix/psn-login-chiaki-parity` (based on `feature/party-ui`),
-updated 31 December 2026. This documents `pcpsparty/psn.py` and the "PSN sign-in (research)"
-controls in the Tk GUI — the app's actual sign-in, replacing the earlier mock/browser-demo
-placeholder (the superseded `feature/psn-login-chiaki-parity` PR branch is retired).
-It does **not** lift the release gate in [psn-login-plan.md](psn-login-plan.md): nothing here is a
-Sony-approved integration, and no shipped build may enable it until that gate is satisfied.
+**Historical design.** The current client uses native code approval.
+The browser and simulated flows described below were retired. See the
+[desktop guide](desktop-ui.md) and [privacy notes](privacy.md).
+The research and release restrictions still apply.
 
 ## What it mirrors
 

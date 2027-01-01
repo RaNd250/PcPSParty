@@ -1,12 +1,10 @@
 # Local microphone diagnostic (draft)
 
 This is a user-triggered input-level test, not voice chat. It is separate from
-the Party model, synthetic native codec adapter and the closed live-integration
-gate. There is no audio output path, no PSN or other network transport, and no
+party capture and the native bridge. There is no audio output path, no PSN or other network transport, and no
 audio file or history.
 
-The Windows-only ctypes binding loads the system WinMM DLL only when the visible
-test's Start button is activated. It selects a compatible recording input via
+The test opens a WinMM input only after Start. It selects a compatible recording input via
 WAVE_MAPPER, shows the actual device product name reported by the driver (Windows
 may truncate this label to 31 UTF-16 code units), and uses 48 kHz mono 16-bit PCM.
 Four 40 ms buffers are allocated in memory; the UI polls completed blocks for
@@ -22,7 +20,7 @@ driver-referenced memory until process exit. The app does not open or restart
 input after a room change, unmute, reconnect or restoration from tray. The
 session ends automatically after 30 seconds; three seconds without an audio
 block is a device-data timeout, not an indication of silence. The stop button,
-app mute, dialog close/minimize, main close/minimize/hide, room changes and
+dialog close/minimize, main close/minimize/hide and
 exit also end the session.
 
 Windows system microphone privacy controls and device access restrictions remain
