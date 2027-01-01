@@ -109,7 +109,9 @@ class NativeMeterTests(unittest.TestCase):
 
     def test_structure_sizes_and_initial_state(self):
         self.assertEqual(c.sizeof(WaveFormat), 18)
-        self.assertEqual(c.sizeof(WaveInCaps), 80)
+        # Native WAVEINCAPSW / WAVEOUTCAPSW are 84 bytes (they end in
+        # dwSupport); GetDevCapsW fills all of it regardless of cbSize.
+        self.assertEqual(c.sizeof(WaveInCaps), 84)
         self.assertEqual(c.sizeof(WaveHeader), 48 if c.sizeof(c.c_void_p) == 8 else 32)
         self.assertFalse(self.meter.active)
         self.assertEqual(self.driver.calls, [])

@@ -42,11 +42,16 @@ class WaveHeader(c.Structure):
 
 
 class WaveInCaps(c.Structure):
+    # Byte-exact mirror of native WAVEINCAPSW / WAVEOUTCAPSW (mmsystem.h),
+    # which end in dwSupport. waveIn/waveOutGetDevCapsW ignore cbSize and
+    # always fill the whole 84-byte struct, so a buffer missing dwSupport
+    # overflows the heap by 4 bytes per device (this omission crashed the
+    # bridge-discovery glob with 0xC0000005 on real audio hardware).
     _fields_ = [
         ("wMid", c.c_uint16), ("wPid", c.c_uint16),
         ("vDriverVersion", c.c_uint32), ("szPname", c.c_uint16 * 32),
         ("dwFormats", c.c_uint32), ("wChannels", c.c_uint16),
-        ("wReserved1", c.c_uint16),
+        ("wReserved1", c.c_uint16), ("dwSupport", c.c_uint32),
     ]
 
 
