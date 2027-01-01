@@ -19,6 +19,7 @@ public class PsnTokensTests
 
         Assert.DoesNotContain("super-secret-access-token-value", text);
         Assert.DoesNotContain("super-secret-refresh-token-value", text);
+        Assert.DoesNotContain("AQAAAAAAAAA=", text);
         Assert.Contains("1234567890", text);
     }
 

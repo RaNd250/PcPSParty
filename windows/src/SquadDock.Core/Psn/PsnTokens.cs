@@ -21,10 +21,12 @@ public sealed record PsnTokens(
 
     /// <summary>
     /// Overrides the record-generated <c>ToString()</c>, which would otherwise
-    /// print <see cref="AccessToken"/> and <see cref="RefreshToken"/> in full:
-    /// never log or display this value's tokens.
+    /// print <see cref="AccessToken"/>, <see cref="RefreshToken"/> and
+    /// <see cref="AccountId"/> in full: never log or display this value's
+    /// tokens or account identifier.
     /// </summary>
     public override string ToString() =>
         $"PsnTokens {{ AccessToken = <redacted>, RefreshToken = {(RefreshToken is null ? "<none>" : "<redacted>")}, "
-        + $"ExpiresAtUnixSeconds = {ExpiresAtUnixSeconds}, AccountId = {AccountId} }}";
+        + $"ExpiresAtUnixSeconds = {ExpiresAtUnixSeconds}, "
+        + $"AccountId = {(AccountId is null ? "<none>" : "<redacted>")} }}";
 }

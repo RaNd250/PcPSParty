@@ -34,4 +34,31 @@ public class PsnHttpRequestTests
 
         Assert.DoesNotContain("secret-value", text);
     }
+
+    /// <summary>
+    /// Mirrors the exact request shape PsnOAuthClient.FetchUserIdAsync builds:
+    /// the access token is embedded in the URL *path*, not the query string,
+    /// so ToString() must not merely redact query parameters.
+    /// </summary>
+    [Fact]
+    public void ToString_WithAccessTokenInTheUrlPath_NeverContainsTheToken()
+    {
+        const string accessToken = "secret-access-token";
+        string url = $"{PsnAuthConfig.TokenUrl}/{Uri.EscapeDataString(accessToken)}";
+        var request = new PsnHttpRequest(
+            "GET",
+            url,
+            new[]
+            {
+                new KeyValuePair<string, string>("Authorization", "Basic secret-basic-auth"),
+                new KeyValuePair<string, string>("Accept", "application/json"),
+            });
+
+        string text = request.ToString();
+
+        Assert.DoesNotContain(accessToken, text);
+        Assert.DoesNotContain("secret-basic-auth", text);
+        Assert.DoesNotContain(new Uri(PsnAuthConfig.TokenUrl).AbsolutePath, text);
+        Assert.Contains(new Uri(PsnAuthConfig.TokenUrl).Host, text);
+    }
 }

@@ -36,4 +36,27 @@ public class SquadBridgeLibraryResolverTests
 
         Assert.Equal(IntPtr.Zero, handle);
     }
+
+    [Fact]
+    public void GetCandidateAbsolutePaths_CombinesBaseDirectoryWithEachCandidateFileName()
+    {
+        IReadOnlyList<string> paths =
+            SquadBridgeLibraryResolver.GetCandidateAbsolutePaths("squaddock_party_bridge_shared");
+
+        Assert.Equal(
+            new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "squaddock_party_bridge_shared.dll"),
+                Path.Combine(AppContext.BaseDirectory, "libsquaddock_party_bridge_shared.dll"),
+            },
+            paths);
+    }
+
+    [Fact]
+    public void GetCandidateAbsolutePaths_AlwaysReturnsRootedPaths()
+    {
+        IReadOnlyList<string> paths = SquadBridgeLibraryResolver.GetCandidateAbsolutePaths("example");
+
+        Assert.All(paths, p => Assert.True(Path.IsPathRooted(p)));
+    }
 }

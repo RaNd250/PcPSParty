@@ -97,6 +97,22 @@ internal static class SelfTest
     }
 
     /// <summary>
+    /// Known 8-byte ASCII magic signatures observed at offset 0 of a
+    /// Windows App SDK / MRT Core resource index (<c>resources.pri</c>):
+    /// <c>mrm_pri0</c> (schema version 0), <c>mrm_pri1</c> (version 1) and
+    /// <c>mrm_pri2</c> (version 2, what current `makepri`/MSBuild tooling
+    /// emits). Checked literally rather than by version number because the
+    /// header format itself is undocumented; these are the only signatures
+    /// that have been observed in practice.
+    /// </summary>
+    private static readonly byte[][] KnownPriMagicSignatures =
+    {
+        Encoding.ASCII.GetBytes("mrm_pri0"),
+        Encoding.ASCII.GetBytes("mrm_pri1"),
+        Encoding.ASCII.GetBytes("mrm_pri2"),
+    };
+
+    /// <summary>
     /// Checks the actual published WinUI 3 resource output, not managed
     /// manifest resources (<c>Assembly.GetManifestResourceNames()</c> checks
     /// an unrelated mechanism and would pass even with a gutted UI: see
@@ -104,10 +120,13 @@ internal static class SelfTest
     /// publish, the compiled XAML/PRI index always lands as
     /// <c>resources.pri</c> next to the executable; compiled page markup
     /// (<c>*.xbf</c>) is embedded inside it rather than published as loose
-    /// files, so resources.pri existing and being non-empty is both necessary
-    /// and sufficient evidence that XAML compilation and resource packaging
-    /// actually ran — and it reliably fails the moment resources.pri is
-    /// deleted, which CI verifies with a dedicated negative test.
+    /// files. resources.pri existing, being non-empty and starting with a
+    /// known PRI magic signature is necessary evidence that XAML compilation
+    /// and resource packaging actually ran; it reliably fails the moment
+    /// resources.pri is deleted or replaced with garbage bytes, both of which
+    /// CI verifies with dedicated negative tests. This does not parse the
+    /// resource index itself, so it cannot confirm every expected resource
+    /// entry is present — only that a plausible PRI file was published.
     /// </summary>
     private static (string, bool, string) CheckXamlResourcesPresent()
     {
@@ -118,12 +137,33 @@ internal static class SelfTest
             {
                 return ("xamlResourcesPresent", false, $"resources.pri not found at {priPath}");
             }
+
             long length = new FileInfo(priPath).Length;
-            if (length <= 0)
+            int magicLength = KnownPriMagicSignatures[0].Length;
+            if (length < magicLength)
             {
-                return ("xamlResourcesPresent", false, $"resources.pri is empty at {priPath}");
+                return ("xamlResourcesPresent", false,
+                    $"resources.pri is too small ({length} bytes) to contain a PRI header at {priPath}");
             }
-            return ("xamlResourcesPresent", true, $"resources.pri present ({length} bytes)");
+
+            byte[] header = new byte[magicLength];
+            using (FileStream stream = File.OpenRead(priPath))
+            {
+                int read = stream.Read(header, 0, magicLength);
+                if (read != magicLength)
+                {
+                    return ("xamlResourcesPresent", false, $"resources.pri header could not be read at {priPath}");
+                }
+            }
+
+            bool knownMagic = KnownPriMagicSignatures.Any(signature => header.AsSpan().SequenceEqual(signature));
+            if (!knownMagic)
+            {
+                return ("xamlResourcesPresent", false,
+                    $"resources.pri at {priPath} does not start with a known PRI header");
+            }
+
+            return ("xamlResourcesPresent", true, $"resources.pri present with a valid PRI header ({length} bytes)");
         }
         catch (Exception ex)
         {

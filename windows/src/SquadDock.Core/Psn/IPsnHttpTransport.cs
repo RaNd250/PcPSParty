@@ -11,14 +11,17 @@ public sealed record PsnHttpRequest(
     /// <summary>
     /// Overrides the record-generated <c>ToString()</c>, which would otherwise
     /// print the full <see cref="Url"/> (PSN OAuth calls carry tokens and
-    /// codes in the query string), every <see cref="Headers"/> value
-    /// (including Authorization) and the raw <see cref="Body"/> bytes. Only
-    /// scheme, host and path survive; never log or display the original value.
+    /// codes in the query string, and <c>PsnOAuthClient.FetchUserIdAsync</c>
+    /// embeds the access token directly in the URL *path*), every
+    /// <see cref="Headers"/> value (including Authorization) and the raw
+    /// <see cref="Body"/> bytes. Only scheme and host survive; the path is
+    /// never included, since it can itself carry a secret. Never log or
+    /// display the original value.
     /// </summary>
     public override string ToString()
     {
         string redactedUrl = Uri.TryCreate(Url, UriKind.Absolute, out Uri? uri)
-            ? $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}"
+            ? $"{uri.Scheme}://{uri.Host}"
             : "<redacted>";
         string body = Body is null ? "null" : $"<redacted:{Body.Length} bytes>";
         return $"PsnHttpRequest {{ Method = {Method}, Url = {redactedUrl}, "

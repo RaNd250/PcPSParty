@@ -75,10 +75,20 @@ jobs:
           if (-not (Test-Path -LiteralPath $exe)) {
             throw "Published executable not found at $exe"
           }
-          & $exe --self-test
-          if ($LASTEXITCODE -ne 0) {
-            throw "SquadDock.Windows.exe --self-test exited with code $LASTEXITCODE"
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-positive.json'
+          # SquadDock.Windows.exe is a WinExe: use Start-Process -Wait -PassThru
+          # with redirected stdout rather than `& $exe`, since `&` leaves
+          # $LASTEXITCODE set and pwsh's GitHub Actions wrapper exits the step
+          # with that value automatically, independent of our own checks below.
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 0) {
+            throw "SquadDock.Windows.exe --self-test exited with code $($proc.ExitCode), expected 0. Output: $summary"
           }
+          Write-Host "Positive self-test passed with exit code 0, as expected."
+          exit 0
 
       - name: "Negative self-test: confirm failure when resources.pri is missing"
         shell: pwsh
@@ -88,11 +98,49 @@ jobs:
           Copy-Item -LiteralPath $src -Destination $neg -Recurse
           Remove-Item -LiteralPath (Join-Path $neg 'resources.pri') -Force
           $exe = Join-Path $neg 'SquadDock.Windows.exe'
-          & $exe --self-test
-          if ($LASTEXITCODE -eq 0) {
-            throw "Expected SquadDock.Windows.exe --self-test to fail with resources.pri missing, but it exited 0"
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-missing.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 1) {
+            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is missing, but it exited $($proc.ExitCode). Output: $summary"
           }
-          Write-Host "Negative self-test correctly failed with exit code $LASTEXITCODE, as expected."
+          $json = $summary | ConvertFrom-Json
+          if ($json.checks.xamlResourcesPresent.passed -ne $false) {
+            throw "Expected the xamlResourcesPresent check to be the one that failed when resources.pri is missing. Output: $summary"
+          }
+          foreach ($name in @('coreAssemblyLoaded', 'squadBridgeExports', 'psnAuthorizeUrl')) {
+            if ($json.checks.$name.passed -ne $true) {
+              throw "Expected the $name check to still pass when only resources.pri is missing. Output: $summary"
+            }
+          }
+          Write-Host "Negative self-test (missing resources.pri) correctly failed with exit code 1, as expected."
+          exit 0
+
+      - name: "Negative self-test: confirm failure when resources.pri is corrupt"
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-corrupt-pri'
+          Copy-Item -LiteralPath $src -Destination $neg -Recurse
+          $priPath = Join-Path $neg 'resources.pri'
+          [System.IO.File]::WriteAllBytes($priPath, [byte[]](0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c))
+          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-corrupt.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 1) {
+            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is corrupt, but it exited $($proc.ExitCode). Output: $summary"
+          }
+          $json = $summary | ConvertFrom-Json
+          if ($json.checks.xamlResourcesPresent.passed -ne $false) {
+            throw "Expected the xamlResourcesPresent check to be the one that failed when resources.pri is corrupt. Output: $summary"
+          }
+          Write-Host "Negative self-test (corrupt resources.pri) correctly failed with exit code 1, as expected."
+          exit 0
 
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

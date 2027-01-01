@@ -239,6 +239,21 @@ internal sealed class SquadBridgeNativeApi : ISquadBridgeNativeApi
 /// via <see cref="NativeLibrary.SetDllImportResolver"/> by
 /// <see cref="SquadBridgeNative"/>'s static constructor, before any sb_*
 /// P/Invoke call can run.
+///
+/// Only absolute paths under <see cref="AppContext.BaseDirectory"/> are ever
+/// tried: <see cref="NativeLibrary.TryLoad(string, out IntPtr)"/> with an
+/// absolute path loads exactly that file and performs no further probing.
+/// Unlike the earlier version of this resolver, there is no second attempt
+/// with a bare file name, because that overload falls through to the OS
+/// loader's normal search order (which can include the process's current
+/// working directory and PATH) — an untrusted-DLL planting risk for an
+/// interop surface with this name. If neither application-local candidate
+/// loads, this returns <see cref="IntPtr.Zero"/>, which tells the CLR to fall
+/// back to its own default probing for this one P/Invoke; that residual
+/// fallback is constrained to the application directory and OS-safe
+/// directories by the assembly-level
+/// <see cref="DefaultDllImportSearchPathsAttribute"/> in AssemblyInfo.cs, so
+/// it still cannot load from PATH or the current working directory.
 /// </summary>
 internal static class SquadBridgeLibraryResolver
 {
@@ -252,6 +267,17 @@ internal static class SquadBridgeLibraryResolver
         libraryName + ".dll",
         "lib" + libraryName + ".dll",
     };
+
+    /// <summary>
+    /// Candidate file names from <see cref="GetCandidateFileNames"/>, each
+    /// resolved to an absolute path under <see cref="AppContext.BaseDirectory"/>.
+    /// Exposed separately so tests can verify path construction without
+    /// touching the filesystem or <see cref="NativeLibrary"/>.
+    /// </summary>
+    internal static IReadOnlyList<string> GetCandidateAbsolutePaths(string libraryName) =>
+        GetCandidateFileNames(libraryName)
+            .Select(name => Path.Combine(AppContext.BaseDirectory, name))
+            .ToArray();
 
     /// <summary>
     /// The <see cref="DllImportResolver"/> callback. Returning
@@ -268,19 +294,9 @@ internal static class SquadBridgeLibraryResolver
             return IntPtr.Zero;
         }
 
-        string baseDirectory = AppContext.BaseDirectory;
-        foreach (string candidate in GetCandidateFileNames(libraryName))
+        foreach (string candidatePath in GetCandidateAbsolutePaths(libraryName))
         {
-            string candidatePath = Path.Combine(baseDirectory, candidate);
             if (NativeLibrary.TryLoad(candidatePath, out IntPtr handle))
-            {
-                return handle;
-            }
-        }
-
-        foreach (string candidate in GetCandidateFileNames(libraryName))
-        {
-            if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out IntPtr handle))
             {
                 return handle;
             }

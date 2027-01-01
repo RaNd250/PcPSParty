@@ -147,6 +147,22 @@ stays behind the research label and the project's release gate for any
 shipped build; tokens are never written to disk, logs, exported diagnostics
 or repository fixtures.
 
+**Structured/destructuring logging boundary:** `PsnTokens`, `PsnHttpRequest`
+and `SquadBridge/ISquadBridge.cs`'s `SquadBridgeJsonResult` have explicit,
+redacted `ToString()` overrides specifically so a secret never survives
+ordinary string interpolation or `Console.WriteLine`. `PsnHttpResponse` has
+no such override and its `Body` is a raw, unredacted byte array. All of these
+overrides (and the absence of one on `PsnHttpResponse`) are bypassed by
+structured/destructuring loggers (for example Serilog's `{@Value}` or any
+logger that serializes public properties instead of calling `ToString()`) —
+those would still walk straight past the redaction and print `AccessToken`,
+`Url`, `Headers`, `Body` or `Json` in full. No logger exists anywhere in this
+project yet, and none should be added casually: if and when one is, these
+types must never be passed to a structured/destructuring sink, and any
+logging of them must explicitly call (or otherwise go through) the redacted
+`ToString()` above, never the raw object — `PsnHttpResponse` in particular
+must never be logged at all until it has its own redaction.
+
 ## 4. Secure token storage
 
 `ITokenStore` (`SquadDock.Core/Storage/`) is the persistence boundary.
