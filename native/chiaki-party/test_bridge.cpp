@@ -252,6 +252,17 @@ void test_open_flow() {
   CHECK(sb_invitations_json(bridge, &injson, &inerr) == SB_ERR_NOT_SIGNED_IN);
   CHECK(injson == nullptr);
   CHECK(inerr != nullptr);
+  char* message_json = reinterpret_cast<char*>(1);
+  CHECK(sb_conversations_json(bridge, &message_json, nullptr) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(message_json == nullptr);
+  CHECK(sb_messages_thread_json(bridge, "synthetic-group", "synthetic-thread", "", &message_json, nullptr) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(message_json == nullptr);
+  CHECK(sb_send_text_json(bridge, "synthetic-group", "synthetic-thread", "test", &message_json, nullptr) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(message_json == nullptr);
+  sb_messages_cancel(bridge);
+  CHECK(sb_conversations_json(nullptr, &message_json, nullptr) == SB_ERR_NOT_OPEN);
+  CHECK(sb_conversations_json(bridge, nullptr, nullptr) == SB_ERR_INVALID_ARG);
+  CHECK(sb_send_text_json(bridge, nullptr, "t", "test", &message_json, nullptr) == SB_ERR_INVALID_ARG);
   CHECK(sb_start_party(bridge, 1) == SB_ERR_NOT_SIGNED_IN);
   CHECK(sb_invite_friends(bridge, "1") == SB_ERR_NOT_SIGNED_IN);
   CHECK(sb_invite_friends(bridge, "") == SB_ERR_INVALID_ARG);
@@ -314,6 +325,16 @@ void test_injected_factory_sign_in_fails_offline() {
   CHECK(bridge.send_microphone(samples) == SB_ERR_NOT_SIGNED_IN);
   // Friends/party management is fail-closed while signed out, and none of
   // it dispatches a status snapshot.
+  auto conversations = bridge.conversations_json();
+  CHECK(!conversations.has_value());
+  if (!conversations) CHECK_EQ(conversations.error(), SB_ERR_NOT_SIGNED_IN);
+  auto thread = bridge.messages_thread_json("synthetic-group", "synthetic-thread", "");
+  CHECK(!thread.has_value());
+  if (!thread) CHECK_EQ(thread.error(), SB_ERR_NOT_SIGNED_IN);
+  auto sent = bridge.send_text_json("synthetic-group", "synthetic-thread", "test");
+  CHECK(!sent.has_value());
+  if (!sent) CHECK_EQ(sent.error(), SB_ERR_NOT_SIGNED_IN);
+  bridge.messages_cancel();
   auto friends = bridge.friends_json();
   CHECK(!friends.has_value());
   if (!friends) CHECK_EQ(friends.error(), SB_ERR_NOT_SIGNED_IN);
@@ -382,6 +403,27 @@ void test_qr_sign_in_fails_offline() {
 }  // namespace
 
 int main() {
+  {
+    libchiaking::messages::ChatMessage message;
+    message.id = "synthetic";
+    message.text = "hello";
+    message.sender = "player";
+    auto json = squaddock::build_chat_message_json(message);
+    CHECK(json.find("\"text\":\"hello\"") != std::string::npos);
+    message.kind = libchiaking::messages::ChatMessage::Kind::other;
+    json = squaddock::build_chat_message_json(message);
+    CHECK(json.find("hello") == std::string::npos);
+    CHECK(json.find("\"kind\":\"other\"") != std::string::npos);
+    libchiaking::messages::Conversation conv;
+    conv.group_id = "group"; conv.thread_id = "thread";
+    conv.latest = message;
+    auto list = squaddock::build_conversations_json({conv});
+    CHECK(list.find("\"group_id\":\"group\"") != std::string::npos);
+    CHECK(list.find("\"thread_id\":\"thread\"") != std::string::npos);
+    libchiaking::messages::ChatThread thread;
+    thread.messages = {message}; thread.complete = true;
+    CHECK(squaddock::build_chat_thread_json(thread).find("\"complete\":true") != std::string::npos);
+  }
   test_pure_helpers();
   test_status_json();
   test_qr_state_json();

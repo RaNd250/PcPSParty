@@ -163,6 +163,22 @@ int SQUADBRIDGE_API sb_friends_json(SbBridge* bridge, char** json_out,
 int SQUADBRIDGE_API sb_invitations_json(SbBridge* bridge, char** json_out,
                                         const char** err_out);
 
+/* The signed-in account's existing message conversations. These are PSN
+   text groups/direct threads, not voice session IDs. No create-group API.
+   Calls are synchronous: use a foreground worker and cancel when leaving
+   the view or account. Cancel and wait for outstanding calls before sb_close.
+   Responses are sensitive, ephemeral and must not be
+   logged or persisted. On success free JSON with sb_free_string.
+   IDs must be selected from a successful conversations result for the
+   current sign-in. before may be an empty string (newest page).
+   A failed/cancelled send might have reached PSN; never replay it automatically. */
+int SQUADBRIDGE_API sb_conversations_json(SbBridge*, char**, const char**);
+int SQUADBRIDGE_API sb_messages_thread_json(SbBridge*, const char* group_id,
+    const char* thread_id, const char* before, char**, const char**);
+int SQUADBRIDGE_API sb_send_text_json(SbBridge*, const char* group_id,
+    const char* thread_id, const char* text, char**, const char**);
+void SQUADBRIDGE_API sb_messages_cancel(SbBridge*);
+
 /* Accepts one of the incoming invitations sb_invitations_json listed.
    kind is "game" or "party" and session_id that invitation's session id.
    "party" joins the party's voice chat here — the same visit sb_join

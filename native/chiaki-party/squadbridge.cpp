@@ -2,6 +2,7 @@
 #include "bridge_internal.hpp"
 
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <random>
@@ -201,6 +202,51 @@ std::string escape_json(std::string_view text) {
   return out;
 }
 
+std::string build_chat_message_json(const cn::messages::ChatMessage& m) {
+  const auto q = [](std::string_view s) { return "\"" + escape_json(s) + "\""; };
+  const bool text = m.kind == cn::messages::ChatMessage::Kind::text;
+  return "{\"id\":" + q(m.id) + ",\"kind\":" + q(text ? "text" : "other") +
+      ",\"text\":" + q(text ? m.text : "") + ",\"sender\":" + q(m.sender) +
+      ",\"sender_account_id\":" + q(m.sender_account_id) +
+      ",\"from_user\":" + bool_json(m.from_user) +
+      ",\"sent_at_ms\":" + std::to_string(m.sent.time_since_epoch().count()) + "}";
+}
+
+std::string build_conversations_json(const std::vector<cn::messages::Conversation>& conversations) {
+  const auto q = [](std::string_view s) { return "\"" + escape_json(s) + "\""; };
+  std::string json = "[";
+  bool first = true;
+  for (const auto& c : conversations) {
+    if (c.group_id.empty() || c.thread_id.empty()) continue;
+    if (!first) json += ',';
+    first = false;
+    json += "{\"group_id\":" + q(c.group_id) + ",\"thread_id\":" + q(c.thread_id) +
+        ",\"group\":" + bool_json(c.group) + ",\"name\":" + q(c.name) + ",\"members\":[";
+    bool first_member = true;
+    for (const auto& m : c.members) {
+      if (!first_member) json += ',';
+      first_member = false;
+      json += "{\"account_id\":" + q(m.account_id) + ",\"online_id\":" + q(m.online_id) + "}";
+    }
+    json += "],\"latest\":" + (c.latest ? build_chat_message_json(*c.latest) : "null") +
+        ",\"updated_at_ms\":" + std::to_string(c.updated.time_since_epoch().count()) +
+        ",\"unread\":" + bool_json(c.unread) + ",\"favorite\":" + bool_json(c.favorite) + "}";
+  }
+  return json + "]";
+}
+std::string build_chat_thread_json(const cn::messages::ChatThread& thread) {
+  std::string json = "{\"messages\":[";
+  bool first = true;
+  for (const auto& m : thread.messages) {
+    if (!first) json += ',';
+    first = false;
+    json += build_chat_message_json(m);
+  }
+  json += "],\"complete\":";
+  json += bool_json(thread.complete);
+  return json + "}";
+}
+
 std::string build_status_json(bool signed_in, bool microphone_enabled,
                               const std::optional<party::VoiceChatStatus>&
                                   status,
@@ -379,6 +425,8 @@ Bridge::~Bridge() {
 }
 
 int Bridge::sign_in_npsso(std::string_view npsso) {
+  messages_cancel();
+  std::lock_guard messages_lock{messages_operation_mutex_};
   std::string snapshot;
   {
     std::lock_guard lock{mutex_};
@@ -388,6 +436,7 @@ int Bridge::sign_in_npsso(std::string_view npsso) {
     // A new sign-in replaces a running QR exchange too; the worker sees the
     // stop before committing, so it cannot resurrect the old attempt.
     if (qr_active_.load() && qr_stop_) qr_stop_->request_stop();
+    message_conversations_.clear();
     if (user_) {
       // A new sign-in replaces the previous one, predictably.
       if (adapter_) adapter_->leave();
@@ -412,6 +461,8 @@ int Bridge::sign_in_npsso(std::string_view npsso) {
 }
 
 void Bridge::sign_out() {
+  messages_cancel();
+  std::lock_guard messages_lock{messages_operation_mutex_};
   std::string snapshot;
   {
     std::lock_guard lock{mutex_};
@@ -424,6 +475,7 @@ void Bridge::sign_out() {
       adapter_.reset();
     }
     microphone_enabled_.store(false);
+    message_conversations_.clear();
     if (user_) {
       (void)chiaki_->users().sign_out(user_->account_id());
       user_.reset();
@@ -584,6 +636,88 @@ std::expected<std::string, int> Bridge::friends_json() {
   }
   json += "]";
   return json;
+}
+
+void Bridge::messages_cancel() {
+  std::lock_guard lock{mutex_};
+  if (messages_stop_) messages_stop_->request_stop();
+}
+std::expected<std::string, int> Bridge::message_operation(bool list,
+    std::string_view group, std::string_view thread, const MessageOperation& action) {
+  std::unique_lock operation_lock{messages_operation_mutex_, std::try_to_lock};
+  if (!operation_lock.owns_lock()) return std::unexpected(SB_ERR_BUSY);
+  std::shared_ptr<users::PsUser> current;
+  std::shared_ptr<pf::StopSource> stop;
+  {
+    std::lock_guard lock{mutex_};
+    if (!chiaki_) return std::unexpected(SB_ERR_NOT_OPEN);
+    if (!user_) return std::unexpected(SB_ERR_NOT_SIGNED_IN);
+    if (!list && !message_conversations_.contains({std::string(group), std::string(thread)}))
+      return std::unexpected(SB_ERR_INVALID_ARG);
+    current = user_;
+    stop = std::make_shared<pf::StopSource>();
+    messages_stop_ = stop;
+  }
+  auto reset = [this, &stop] {
+    std::lock_guard lock{mutex_};
+    if (messages_stop_ == stop) messages_stop_.reset();
+  };
+  try {
+    // Limit a request to a single foreground operation: the documented
+    // service observes cancellation. The voice mutex is not held here.
+    std::jthread deadline([stop](std::stop_token done) {
+      std::mutex mutex;
+      std::condition_variable_any cv;
+      std::unique_lock lock{mutex};
+      (void)cv.wait_for(lock, done, std::chrono::seconds(20), [] { return false; });
+      if (!done.stop_requested()) stop->request_stop();
+    });
+    auto result = action(chiaki_->messages(), *current, stop->token());
+    deadline.request_stop();
+    reset();
+    return result;
+  } catch (...) {
+    reset();
+    return std::unexpected(SB_ERR_INTERNAL);
+  }
+}
+std::expected<std::string, int> Bridge::conversations_json() {
+  return message_operation(true, {}, {}, [this](auto& api, auto& user, const auto& stop) -> std::expected<std::string, int> {
+    auto result = api.conversations(user, stop);
+    if (!result) return std::unexpected(map_unanswered(result.error()));
+    auto json = build_conversations_json(*result);
+    std::set<std::pair<std::string, std::string>> allowed;
+    for (const auto& c : *result)
+      if (!c.group_id.empty() && !c.thread_id.empty()) allowed.emplace(c.group_id, c.thread_id);
+    {
+      std::lock_guard lock{mutex_};
+      message_conversations_ = std::move(allowed);
+    }
+    return json;
+  });
+}
+std::expected<std::string, int> Bridge::messages_thread_json(std::string_view group, std::string_view thread, std::string_view before) {
+  // IDs are opaque and only from this user's returned list; reject unbounded
+  // caller data before making a request.
+  if (group.empty() || thread.empty() || group.size() > 1024 || thread.size() > 1024 || before.size() > 1024)
+    return std::unexpected(SB_ERR_INVALID_ARG);
+  return message_operation(false, group, thread, [&](auto& api, auto& user, const auto& stop) -> std::expected<std::string, int> {
+    auto result = api.thread(user, group, thread, before, stop);
+    if (!result) return std::unexpected(map_unanswered(result.error()));
+    return build_chat_thread_json(*result);
+  });
+}
+std::expected<std::string, int> Bridge::send_text_json(std::string_view group, std::string_view thread, std::string_view text) {
+  // Upstream validates UTF-8/trim/512 UTF-16 code units. This bound also
+  // limits size passed through this bridge before validation.
+  if (group.empty() || thread.empty() || text.empty() || group.size() > 1024 ||
+      thread.size() > 1024 || text.size() > cn::messages::Messages::longest_text * 4)
+    return std::unexpected(SB_ERR_INVALID_ARG);
+  return message_operation(false, group, thread, [&](auto& api, auto& user, const auto& stop) -> std::expected<std::string, int> {
+    auto result = api.send(user, group, thread, text, stop); // exactly one service invocation
+    if (!result) return std::unexpected(map_unanswered(result.error()));
+    return build_chat_message_json(*result);
+  });
 }
 
 std::expected<std::string, int> Bridge::invitations_json() {
@@ -773,6 +907,8 @@ void Bridge::qr_worker(std::shared_ptr<pf::StopSource> stop,
       const auto result = chiaki_->users().sign_in_with_qr(
           *device, make_correlation_id(), stop->token(), observer, options);
       if (result) {
+        messages_cancel();
+        std::lock_guard messages_lock{messages_operation_mutex_};
         std::lock_guard lock{mutex_};
         if (!stop->stop_requested()) {
           // Commit only if the sign-in was not cancelled meanwhile. The
@@ -786,6 +922,7 @@ void Bridge::qr_worker(std::shared_ptr<pf::StopSource> stop,
           microphone_enabled_.store(false);
           if (user_ && user_->account_id() != (*result)->account_id())
             (void)chiaki_->users().sign_out(user_->account_id());
+          message_conversations_.clear();
           user_ = *result;
           adapter_ = std::make_unique<PartyAdapter>(
               chiaki_->party_voice(), user_.get(), *this);
@@ -998,6 +1135,50 @@ extern "C" char* sb_status_json(SbBridge* bridge) {
 
 extern "C" void sb_free_string(char* text) { std::free(text); }
 
+namespace {
+template <typename Action>
+int message_json_call(SbBridge* bridge, char** out, const char** err, Action action) {
+  if (out) *out = nullptr;
+  if (err) *err = nullptr;
+  if (!bridge) return SB_ERR_NOT_OPEN;
+  if (!out) return SB_ERR_INVALID_ARG;
+  try {
+    auto result = action(*bridge->bridge);
+    if (!result) {
+      if (err) *err = "squadbridge: messaging request unsuccessful";
+      return result.error();
+    }
+    auto* text = static_cast<char*>(std::malloc(result->size() + 1));
+    if (!text) return SB_ERR_INTERNAL;
+    std::memcpy(text, result->c_str(), result->size() + 1);
+    *out = text;
+    return SB_OK;
+  } catch (...) {
+    if (err) *err = "squadbridge: unexpected messaging error";
+    return SB_ERR_INTERNAL;
+  }
+}
+}
+extern "C" int sb_conversations_json(SbBridge* b, char** out, const char** err) {
+  return message_json_call(b, out, err, [](auto& bridge) { return bridge.conversations_json(); });
+}
+extern "C" int sb_messages_thread_json(SbBridge* b, const char* group, const char* thread,
+    const char* before, char** out, const char** err) {
+  return message_json_call(b, out, err, [&](auto& bridge) {
+    if (!group || !thread || !before) return std::expected<std::string, int>{std::unexpected(SB_ERR_INVALID_ARG)};
+    return bridge.messages_thread_json(group, thread, before);
+  });
+}
+extern "C" int sb_send_text_json(SbBridge* b, const char* group, const char* thread,
+    const char* text, char** out, const char** err) {
+  return message_json_call(b, out, err, [&](auto& bridge) {
+    if (!group || !thread || !text) return std::expected<std::string, int>{std::unexpected(SB_ERR_INVALID_ARG)};
+    return bridge.send_text_json(group, thread, text);
+  });
+}
+extern "C" void sb_messages_cancel(SbBridge* b) {
+  if (b) { try { b->bridge->messages_cancel(); } catch (...) {} }
+}
 extern "C" int sb_friends_json(SbBridge* bridge, char** json_out,
                                const char** err_out) {
   if (json_out != nullptr) *json_out = nullptr;
