@@ -39,7 +39,7 @@ public sealed class AvatarView : UserControl
 #if SQUADDOCK_QA_FIXTURE
         await Task.Yield();
         if (uri.AbsoluteUri == "https://image.playstation.com/squadock-fixture.png")
-            return Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0c0AAAAASUVORK5CYII=");
+            return Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAUUlEQVR4nGPQWJACRzZRd+CIWuIMNDUdyGWgqelQC2hnOsgCmpqOYgGNYpuBpqZDLaBpSmWgqemj+WA0H4zmg9F8MJoPRvPBaD4YzQdDJx8AAPAVPEygz7mQAAAAAElFTkSuQmCC");
         return null;
 #else
         await Downloads.WaitAsync().ConfigureAwait(false);
