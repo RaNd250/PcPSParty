@@ -252,8 +252,12 @@ function Test-InteractiveFinish([bool]$Launch) {
             if($elevated -eq 1) {
                 if($app.Current.Name -ne 'SquadDock setup completed') { throw 'Elevated post-install process opened the app instead of safely refusing.' }
                 Save-WizardScreenshot $app 'installer-elevated-launch-refused'
+                # Retain the actual process kernel handle before dismissal so Get-Process can retrieve its exit code after it terminates.
+                $null=$started.Handle
                 Invoke-WizardControl (Wait-Ui { Find-WizardControl $app '^OK$' } 'elevated launch informational dialog')
-                if(!$started.WaitForExit(10000) -or $started.ExitCode -ne 3) { throw 'Expected elevated post-install launch refusal exit code 3.' }
+                if(!$started.WaitForExit(10000)) { throw 'Elevated post-install launch did not terminate after dismissal.' }
+                Write-Host "Post-install token refusal exit code: $($started.ExitCode)"
+                if($started.ExitCode -ne 3) { throw 'Expected elevated post-install launch refusal exit code 3.' }
                 Write-Host 'PASS: checked finish on elevated hosted runner invoked exact installed executable, actual token elevated, safe refusal before WinUI/native init; normal unelevated launch remains a user test.'
             } else {
                 if (!$app.Current.Name.Contains($Version)) { throw 'Post-install launched wrong app version.' }
