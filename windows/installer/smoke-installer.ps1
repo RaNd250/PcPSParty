@@ -24,8 +24,36 @@ Add-Type -AssemblyName Accessibility
 Add-Type -ReferencedAssemblies ([Accessibility.IAccessible].Assembly.Location) -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Collections.Generic;
 using Accessibility;
 public static class InnoCheckboxAccess {
+  delegate bool EnumProc(IntPtr hwnd,IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb,IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int max);
+  [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern int GetWindowText(IntPtr hwnd,StringBuilder text,int max);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint pid);
+  public static IntPtr Wizard() {
+    IntPtr result=IntPtr.Zero;
+    EnumWindows(delegate(IntPtr hwnd,IntPtr unused) {
+      var type=new StringBuilder(256); var title=new StringBuilder(512);
+      GetClassName(hwnd,type,type.Capacity); GetWindowText(hwnd,title,title.Capacity);
+      if(IsWindowVisible(hwnd) && type.ToString().IndexOf("WizardForm",StringComparison.OrdinalIgnoreCase)>=0 && title.ToString().IndexOf("SquadDock",StringComparison.OrdinalIgnoreCase)>=0) { result=hwnd; return false; }
+      return true;
+    },IntPtr.Zero); return result;
+  }
+  public static string[] Windows() {
+    var result=new List<string>();
+    EnumWindows(delegate(IntPtr hwnd,IntPtr unused) {
+      if(IsWindowVisible(hwnd)) {
+        var type=new StringBuilder(256); var title=new StringBuilder(512); uint pid;
+        GetClassName(hwnd,type,type.Capacity); GetWindowText(hwnd,title,title.Capacity); GetWindowThreadProcessId(hwnd,out pid);
+        if(type.ToString().IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("SquadDock",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("Setup",StringComparison.OrdinalIgnoreCase)>=0) result.Add("PID="+pid+" HWND="+hwnd+" CLASS="+type+" TITLE="+title);
+      }
+      return true;
+    },IntPtr.Zero); return result.ToArray();
+  }
   [DllImport("oleacc.dll")]
   static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint objectId, ref Guid iid,
     [MarshalAs(UnmanagedType.Interface)] out IAccessible accessible);
@@ -84,6 +112,8 @@ function Wait-Ui([scriptblock]$Predicate,[string]$Description,[int]$Seconds=45) 
     throw "Timeout: $Description"
 }
 function Get-Wizard {
+    $native=[InnoCheckboxAccess]::Wizard()
+    if($native -ne [IntPtr]::Zero) { return [System.Windows.Automation.AutomationElement]::FromHandle($native) }
     $desktop=[System.Windows.Automation.AutomationElement]::RootElement
     foreach($w in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)) {
         try {
@@ -161,8 +191,17 @@ function Test-InteractiveFinish([bool]$Launch) {
         throw 'Interactive installer checkbox test requires an interactive desktop.'
     }
     if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unexpected app already running.' }
-    $setupProcess=Start-Process -FilePath $Installer -ArgumentList @('/SP-','/NORESTART','/LANG=english') -PassThru
-    $wizard=Wait-Ui { Get-Wizard } 'interactive elevated setup wizard'
+    $log=Join-Path $env:RUNNER_TEMP ("squaddock-interactive-"+[guid]::NewGuid().ToString('N')+'.log')
+    $setupProcess=Start-Process -FilePath $Installer -ArgumentList @('/SP-','/NORESTART',('/LOG="'+$log+'"')) -PassThru
+    try { $wizard=Wait-Ui { Get-Wizard } 'interactive elevated setup wizard' 60 }
+    catch {
+        Write-Host "Setup bootstrap PID=$($setupProcess.Id) exited=$($setupProcess.HasExited) session=$((Get-Process -Id $PID).SessionId)"
+        if($setupProcess.HasExited){Write-Host "Setup bootstrap exit=$($setupProcess.ExitCode)"}
+        [InnoCheckboxAccess]::Windows() | ForEach-Object { Write-Host $_ }
+        Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -like '*SquadDock*' } | Select-Object Id,ProcessName,SessionId,MainWindowTitle | Format-Table | Out-String | Write-Host
+        if(Test-Path -LiteralPath $log){Get-Content -LiteralPath $log -Tail 40 | Write-Host}
+        throw
+    }
     $accept=$null
     for($i=0;$i -lt 4;$i++) {
         $control=Wait-Ui { $radio=Find-WizardControl $wizard '^I accept the agreement$'; if($radio){return $radio}; Find-WizardControl $wizard '^Next( >)?$' } 'license page or Next'
