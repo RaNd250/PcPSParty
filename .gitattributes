@@ -1,0 +1,2 @@
+# Preserve exact upstream companion bytes and formatting (SHA-256 pinned).
+windows/legal/native/libidn2-2.3.8-5/** -text -whitespace

@@ -17,6 +17,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: windows-csharp-ci-${{ github.ref }}
@@ -79,33 +80,13 @@ jobs:
           an official SquadDock release.
           "@ | Out-File -FilePath (Join-Path $out 'BUILD-INFO.txt') -Encoding utf8
 
-      - name: Package the pinned existing native bridge bundle
+      - name: Package the exact reviewed native bridge artifact
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # Reuse the exact existing bridge used by the prior working QA client.
-          # Do not accept a replacement binary or a changed native source tree.
-          $tree = git rev-parse HEAD:native/chiaki-party
-          if ($LASTEXITCODE -or $tree -ne 'ce1b09df3c8da9bede634c4ad83c1135b4a7044e') { throw 'Native source tree differs from the pinned bundle.' }
-          $zip = Join-Path $env:RUNNER_TEMP 'native-bridge-pinned.zip'
-          gh release download agentvm-bridge-bundle -R $env:GITHUB_REPOSITORY --pattern squaddock-party-bridge-bundle.zip --output $zip
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'e3ae0472b1bd38192da68255b836729a5f392c36f58bc0ad6b58bf2b59377672') { throw 'Pinned bridge bundle digest mismatch.' }
-          $dest = Join-Path $env:RUNNER_TEMP 'native-bridge-pinned'
-          Expand-Archive -LiteralPath $zip -DestinationPath $dest
-          $bridge = Get-ChildItem -LiteralPath $dest -Recurse -File -Filter libsquaddock_party_bridge_shared.dll
-          if (@($bridge).Count -ne 1) { throw 'Expected one native bridge library.' }
           $out = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
-          $expected = @('libcrypto-4-x64.dll','libcurl-4.dll','libgcc_s_seh-1.dll','libjuice.dll','libopus.dll','libpsl-5.dll','libsquaddock_party_bridge_shared.dll','libssl-4-x64.dll','libssp-0.dll','libstdc++-6.dll','libwinpthread-1.dll','libzlib.dll')
-          foreach ($name in $expected) {
-            $src = Join-Path $bridge.DirectoryName $name
-            if (!(Test-Path -LiteralPath $src -PathType Leaf)) { throw "Pinned bridge closure missing $name" }
-            $target = Join-Path $out $name
-            if (Test-Path -LiteralPath $target) { throw "Native bundle would overwrite $name" }
-            Copy-Item -LiteralPath $src -Destination $target
-          }
-          Copy-Item -LiteralPath (Join-Path $bridge.DirectoryName 'BUNDLE-INFO.txt') -Destination (Join-Path $out 'BRIDGE-BUNDLE-INFO.txt')
+          & ./windows/packaging/import-native-bundle.ps1 -PinFile 'windows/packaging/native-bundle-pin.json' -PublishDirectory $out
           Copy-Item -LiteralPath 'THIRD_PARTY_NOTICES.md' -Destination $out
           Copy-Item -LiteralPath 'windows/legal/NAudio-LICENSE.txt' -Destination $out
           Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $out 'LICENSE')

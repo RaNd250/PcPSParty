@@ -8,9 +8,12 @@ $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^[2-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]{0,2})\.0$') { throw 'Invalid canonical app version.' }
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $out = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
-$required = @('SquadDock.Windows.exe','resources.pri','resources.pri.sha256','BUILD-INFO.txt','BRIDGE-BUNDLE-INFO.txt','THIRD_PARTY_NOTICES.md','NAudio-LICENSE.txt','LICENSE','SquadDock-historical-MIT.txt','CHANGELOG.md','PRIVACY.md','InnoSetup-LICENSE.txt','Assets\squaddock.ico',
-  'libcrypto-4-x64.dll','libcurl-4.dll','libgcc_s_seh-1.dll','libjuice.dll','libopus.dll','libpsl-5.dll','libsquaddock_party_bridge_shared.dll','libssl-4-x64.dll','libssp-0.dll','libstdc++-6.dll','libwinpthread-1.dll','libzlib.dll')
+$pin = Get-Content -LiteralPath (Join-Path $publish 'BRIDGE-PIN.json') -Raw | ConvertFrom-Json
+$required = @('SquadDock.Windows.exe','resources.pri','resources.pri.sha256','BUILD-INFO.txt','BRIDGE-BUNDLE-INFO.txt','BRIDGE-SHA256SUMS.txt','BRIDGE-PACKAGE-PROVENANCE.txt','BRIDGE-PIN.json','THIRD_PARTY_NOTICES.md','NAudio-LICENSE.txt','LICENSE','SquadDock-historical-MIT.txt','CHANGELOG.md','PRIVACY.md','InnoSetup-LICENSE.txt','Assets\squaddock.ico') + @($pin.dlls)
 foreach ($rel in $required) { if (!(Test-Path -LiteralPath (Join-Path $publish $rel) -PathType Leaf)) { throw "Required published file missing: $rel" } }
+if (!(Test-Path -LiteralPath (Join-Path $publish 'BridgeNotices') -PathType Container)) { throw 'Native license directory missing.' }
+$unexpected = @(Get-ChildItem -LiteralPath $publish -File -Recurse | Where-Object { $_.Name -match '(?i)(QaFixture|SquadDock\.Core\.Tests|testhost|\.wav$|\.zip$)' })
+if ($unexpected.Count -ne 0) { throw 'Unexpected fixture, test, audio or archive file in normal publish directory.' }
 $exe = Join-Path $publish 'SquadDock.Windows.exe'
 $info = (Get-Item -LiteralPath $exe).VersionInfo
 if ($info.ProductName -cne 'SquadDock' -or $info.FileVersion -cne $Version -or $info.ProductVersion -cne $Version) { throw 'Published executable version mismatch.' }
