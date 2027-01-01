@@ -204,7 +204,7 @@
                                                         <TextBlock Text="{Binding PresenceGlyph}" Foreground="{ThemeResource SystemControlForegroundAccentBrush}" AutomationProperties.AccessibilityView="Raw" />
                                                         <TextBlock Text="{Binding Summary}" TextWrapping="Wrap" VerticalAlignment="Center" />
                                                     </StackPanel>
-                                                    <Button Grid.Column="2" Content="⋯" AutomationProperties.Name="Friend actions" VerticalAlignment="Center" Click="FriendActions_Click" />
+                                                    <Button Grid.Column="2" Content="⋯" AutomationProperties.Name="{Binding ContextActionLabel}" VerticalAlignment="Center" Click="FriendActions_Click" />
                                                 </Grid>
                                             </DataTemplate></ListView.ItemTemplate>
                                         </ListView>

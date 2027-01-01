@@ -150,18 +150,10 @@ try {
         $send.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Until { Visible-Name $root 'Invitations sent to 2 selected friend(s).' } 'fake-only confirmed CSV invite'
         Save-Screenshot $hwnd '08-synthetic-invite-result'
-        # Select the action from QA Alice's own row, not an arbitrary matching button.
-        $aliceAction = Wait-Until {
-            $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
-            foreach ($row in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
-                if ((By-Name $row 'QA Alice').Count -gt 0) {
-                    $action = Visible-Name $row 'Friend actions'
-                    if ($action) { return $action }
-                }
-            }
-            return $null
-        } 'specific QA Alice friend row action'
-        $aliceAction.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        # Exact accessibility label identifies the clicked friend; never use row order or any generic action.
+        $aliceAction = Wait-Until { By-Name $root 'Friend actions for QA Alice' } 'specific QA Alice friend row action'
+        if (@($aliceAction).Count -ne 1) { throw 'Expected exactly one QA Alice action.' }
+        @($aliceAction)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $inviteMenu = Wait-Until {
             $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::MenuItem)
             foreach ($item in $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
