@@ -302,6 +302,8 @@ public sealed partial class MainWindow : Window
         FriendInfo[] available = _friendsViewModel.Friends.ToArray();
         if (available.Length == 0) { InviteResultText.Text = "Refresh friends before inviting."; return; }
         var list = new ListView { ItemsSource = available, SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 330, ItemTemplate = (DataTemplate)MainRoot.Resources["FriendRowTemplate"] };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(list, "Invite friend choices");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(list, "InviteFriendsChoices");
         var content = new StackPanel { Spacing = 10 };
         content.Children.Add(new TextBlock { Text = "Select only the friends you want to invite to the current party.", TextWrapping = TextWrapping.Wrap });
         content.Children.Add(list);

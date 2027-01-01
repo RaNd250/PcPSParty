@@ -74,14 +74,24 @@ function Invoke-Name($Root, [string]$Name) {
     if (-not $button.Current.IsEnabled) { throw "Button disabled: $Name" }
     $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
 }
-function Select-FixtureFriend($Root, [string]$Name) {
-    $item = Wait-Until { Visible-Name $Root $Name } "fixture friend $Name"
-    for ($i=0; $i -lt 4 -and $item; $i++) {
-        $selection = $null
-        if ($item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) { $selection.AddToSelection(); return }
-        $item = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($item)
-    }
-    throw "No fixture selection pattern: $Name"
+function Select-FixtureFriend($Root, [string]$Prefix) {
+    # The explicitly named modal list is different from the behind-dialog
+    # friends list. Match names by ASCII fixture prefix (Windows PS 5.1 may
+    # decode a UTF-8 no-BOM em dash differently), never by row index.
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $item = Wait-Until {
+        foreach ($candidate in $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+            try {
+                $names = @($candidate.Current.Name)
+                foreach ($child in $candidate.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) { $names += $child.Current.Name }
+                if ($names | Where-Object { $_ -like "$Prefix*" }) { return $candidate }
+            } catch { }
+        }
+        return $null
+    } "modal fixture list item $Prefix"
+    $selection = $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    $selection.AddToSelection()
+    Write-Host "Selected synthetic friend $Prefix"
 }
 function Select-Nav($Root, [string]$Name) {
     foreach ($element in (By-Name $Root $Name)) {
@@ -123,12 +133,11 @@ try {
         Save-Screenshot $hwnd '06-synthetic-party-friends-narrow'
         Resize-Window $hwnd 1180 820
         Invoke-Name $root 'Invite friends'
-        $initialSend = Wait-Until { Visible-Name $root 'Send invitations' } 'fixture explicit confirmation dialog'
-        $dialogScope = $initialSend
-        for ($i=0; $i -lt 7 -and $dialogScope; $i++) { if ((By-Name $dialogScope 'QA Alice — online').Count -gt 0) { break }; $dialogScope = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($dialogScope) }
-        if (-not $dialogScope) { throw 'Fixture dialog scope not found' }
-        Select-FixtureFriend $dialogScope 'QA Alice — online'
-        Select-FixtureFriend $dialogScope 'QA Ben — offline'
+        $null = Wait-Until { Visible-Name $root 'Send invitations' } 'fixture explicit confirmation dialog'
+        $choices = Wait-Until { Visible-Name $root 'Invite friend choices' } 'named modal multi-select list'
+        Save-Screenshot $hwnd '07a-synthetic-invite-dialog'
+        Select-FixtureFriend $choices 'QA Alice'
+        Select-FixtureFriend $choices 'QA Ben'
         $send = Wait-Until { Visible-Name $root 'Send 2 invitation(s)' } 'two explicit selections'
         if (-not $send.Current.IsEnabled) { throw 'Fixture send must be enabled after explicit selection' }
         Save-Screenshot $hwnd '07-synthetic-invite-multiple'
