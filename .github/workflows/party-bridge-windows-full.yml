@@ -261,6 +261,49 @@ jobs:
             echo "Research QA, not a Sony-sanctioned integration."
           } > "$BUNDLE/BUNDLE-INFO.txt"
           (cd "$BUNDLE"; sha256sum ./*.dll > SHA256SUMS.txt; sha256sum -c SHA256SUMS.txt)
+          # Preserve the exact license files from the actual packages and
+          # verified pinned source archives used by this build, not a guessed
+          # list from an older runtime closure.
+          mkdir -p "$BUNDLE/licenses/msys2" "$BUNDLE/licenses/upstream"
+          printf 'Resolved DLL | MSYS2 package/version and recorded license/URL\n' > "$BUNDLE/PACKAGE-PROVENANCE.txt"
+          for dll in "$BUNDLE"/*.dll; do
+            name="$(basename "$dll")"
+            original="$(find /mingw64/bin -maxdepth 1 -type f -iname "$name" -print -quit)"
+            if [[ -z "$original" ]]; then
+              printf '%s | pinned SquadDock/chiaki-ng/peer source archives (see BUNDLE-INFO and workflow)\n' "$name" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+              continue
+            fi
+            pkg="$(pacman -Qoq "$original")"
+            printf '%s | %s\n' "$name" "$(pacman -Q "$pkg")" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+            pacman -Qi "$pkg" | grep -E '^(URL|Licenses)[[:space:]]*:' >> "$BUNDLE/PACKAGE-PROVENANCE.txt" || true
+            mkdir -p "$BUNDLE/licenses/msys2/$pkg"
+            found_license=0
+            while IFS= read -r license; do
+              [[ -f "$license" ]] || continue
+              case "$license" in
+                */share/licenses/*|*/share/doc/*/COPYING*|*/share/doc/*/LICENSE*|*/share/doc/*/NOTICE*)
+                  relative="${license#/mingw64/}"
+                  mkdir -p "$BUNDLE/licenses/msys2/$pkg/$(dirname "$relative")"
+                  cp "$license" "$BUNDLE/licenses/msys2/$pkg/$relative"
+                  found_license=1 ;;
+              esac
+            done < <(pacman -Qlq "$pkg")
+            if [[ "$found_license" != 1 ]]; then
+              printf 'NOTICE: no installed package-specific license text for %s; review upstream terms before public distribution.\n' "$pkg" >> "$BUNDLE/PACKAGE-PROVENANCE.txt"
+            fi
+          done
+          # Header-only/statically-linked sources have no runtime DLL package.
+          for src in "$WS/squaddock" "$WS/core" /tmp/peer-src/plog-1.1.11 /tmp/peer-src/libjuice-1.7.4 /tmp/peer-src/libsrtp-2.8.1 /tmp/peer-src/usrsctp-fec583d54493f879d2ae44a743423bf8a04371ab /tmp/peer-src/libdatachannel-0.24.6; do
+            name="$(basename "$src")"
+            mkdir -p "$BUNDLE/licenses/upstream/$name"
+            copied=0
+            while IFS= read -r -d '' file; do
+              cp "$file" "$BUNDLE/licenses/upstream/$name/"
+              copied=1
+            done < <(find "$src" -maxdepth 1 -type f \( -iname 'license*' -o -iname 'licence*' -o -iname 'copying*' -o -iname 'notice*' -o -iname 'copyright*' \) -print0)
+            [[ "$copied" == 1 ]] || { echo "::error::Missing root license/notice from $name"; exit 1; }
+          done
+          cp "$WS/squaddock/THIRD_PARTY_NOTICES.md" "$BUNDLE/"
           ls -la "$BUNDLE"
       - name: Load the exact app-local bundle without MinGW PATH (signed-out smoke)
         shell: pwsh
@@ -272,7 +315,7 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class BridgeBundleSmoke {
-            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, ExactSpelling=true, SetLastError=true)]
             static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
             [DllImport("kernel32.dll", SetLastError=true)]
             static extern IntPtr GetProcAddress(IntPtr module, string name);
