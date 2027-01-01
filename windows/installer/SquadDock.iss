@@ -12,13 +12,13 @@
 
 [Setup]
 AppId={{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}
-AppName=SquadDock (Unsigned Beta)
+AppName=Squadock (Unsigned Beta)
 AppVersion={#AppVersion}
-AppPublisher=SquadDock contributors
+AppPublisher=Squadock contributors
 AppPublisherURL=https://squadock.cc/
 AppSupportURL=https://github.com/RaNd250/squadock/issues
 DefaultDirName={autopf}\Squadock
-DefaultGroupName=SquadDock
+DefaultGroupName=Squadock
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 UsePreviousAppDir=no
@@ -27,15 +27,15 @@ ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
 MinVersion=10.0.17763
 OutputDir={#OutputDir}
-OutputBaseFilename=SquadDock-{#AppVersion}-Windows-x64-UNSIGNED-BETA-Setup
+OutputBaseFilename=Squadock-{#AppVersion}-Windows-x64-UNSIGNED-BETA-Setup
 VersionInfoVersion={#AppVersion}
 VersionInfoProductVersion={#AppVersion}
 VersionInfoTextVersion={#AppVersion}
 VersionInfoProductTextVersion={#AppVersion}
-VersionInfoProductName=SquadDock
-VersionInfoDescription=SquadDock unsigned beta installer
-UninstallDisplayName=SquadDock (Unsigned Beta)
-UninstallDisplayIcon={app}\SquadDock.Windows.exe
+VersionInfoProductName=Squadock
+VersionInfoDescription=Squadock unsigned beta installer
+UninstallDisplayName=Squadock (Unsigned Beta)
+UninstallDisplayIcon={app}\Squadock.Windows.exe
 SetupIconFile={#PublishDir}\Assets\squaddock.ico
 LicenseFile={#PublishDir}\LICENSE
 InfoBeforeFile=unsigned-beta.txt
@@ -52,10 +52,10 @@ Uninstallable=yes
 Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{commonprograms}\SquadDock\SquadDock (Windows)"; Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"
+Name: "{commonprograms}\Squadock\Squadock (Windows)"; Filename: "{app}\Squadock.Windows.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\SquadDock.Windows.exe"; Parameters: "--post-install-launch"; WorkingDir: "{app}"; Description: "Launch SquadDock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
+Filename: "{app}\Squadock.Windows.exe"; Parameters: "--post-install-launch"; WorkingDir: "{app}"; Description: "Launch Squadock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
 
 [Code]
 const
@@ -86,13 +86,13 @@ begin
   if MaintenanceHandle <> 0 then
   begin
     if CloseMaintenanceHandle(MaintenanceHandle) = 0 then
-      RaiseException('Could not release SquadDock maintenance marker.');
+      RaiseException('Could not release Squadock maintenance marker.');
     MaintenanceHandle := 0;
   end;
   if GlobalMaintenanceHandle <> 0 then
   begin
     if CloseMaintenanceHandle(GlobalMaintenanceHandle) = 0 then
-      RaiseException('Could not release SquadDock machine maintenance marker.');
+      RaiseException('Could not release Squadock machine maintenance marker.');
     GlobalMaintenanceHandle := 0;
   end;
 end;
@@ -126,7 +126,7 @@ begin
   try
     Locator := CreateOleObject('WbemScripting.SWbemLocator');
     Services := Locator.ConnectServer('.', 'root\cimv2');
-    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''SquadDock.Windows.exe''');
+    Processes := Services.ExecQuery('SELECT ProcessId FROM Win32_Process WHERE Name = ''SquadDock.Windows.exe'' OR Name = ''Squadock.Windows.exe''');
     Result := Processes.Count > 0;
   except
     Log('Could not verify local SquadDock processes; maintenance refused.');
@@ -141,15 +141,15 @@ begin
   if not CreateMarker(GlobalMaintenanceMutex, GlobalMaintenanceHandle) then
   begin
     ReleaseMaintenance;
-    Log('Another SquadDock machine maintenance operation is active or marker unavailable.');
-    if not IsSilent then MsgBox('Another SquadDock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
+    Log('Another Squadock machine maintenance operation is active or marker unavailable.');
+    if not IsSilent then MsgBox('Another Squadock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
     Exit;
   end;
   if not CreateMarker(MaintenanceMutex, MaintenanceHandle) then
   begin
     ReleaseMaintenance;
-    Log('Another SquadDock local maintenance operation is active or marker unavailable.');
-    if not IsSilent then MsgBox('Another SquadDock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
+    Log('Another Squadock local maintenance operation is active or marker unavailable.');
+    if not IsSilent then MsgBox('Another Squadock setup or uninstall is running, or its maintenance marker is unavailable.', mbInformation, MB_OK);
     Exit;
   end;
   Result := not CheckForMutexes(RunningMutex);
@@ -157,9 +157,9 @@ begin
   if not Result then
   begin
     ReleaseMaintenance;
-    Log('A SquadDock client is running; maintenance refused.');
+    Log('A Squadock client is running; maintenance refused.');
     if not IsSilent then
-      MsgBox('Exit SquadDock from its tray menu before installing or uninstalling. Setup will not disconnect your party or close the client.', mbInformation, MB_OK);
+      MsgBox('Exit Squadock from its tray menu before installing or uninstalling. Setup will not disconnect your party or close the client.', mbInformation, MB_OK);
   end;
 end;
 
@@ -183,7 +183,7 @@ begin
   if (CompareText(RemoveBackslashUnlessRoot(WizardDirValue), NewDir) <> 0) or
      (DirExists(NewDir) and (not IsOrdinaryPath(NewDir))) then
   begin
-    Result := 'SquadDock must be installed in the native Program Files\Squadock folder.';
+    Result := 'Squadock must be installed in the native Program Files\Squadock folder.';
     Exit;
   end;
   { The same AppId has an HKLM64 registration. Do not execute arbitrary
@@ -191,14 +191,14 @@ begin
   if not RegKeyExists(HKLM64, UninstallKey) then Exit;
   if not RegQueryStringValue(HKLM64, UninstallKey, 'InstallLocation', PreviousDir) then
   begin
-    Result := 'Existing machine-wide SquadDock installation has no verified location. Uninstall it from Apps & Features, then retry.';
+    Result := 'Existing machine-wide Squadock installation has no verified location. Uninstall it from Apps & Features, then retry.';
     Exit;
   end;
   PreviousDir := RemoveBackslashUnlessRoot(PreviousDir);
   if CompareText(PreviousDir, NewDir) = 0 then Exit;
   if CompareText(PreviousDir, OldDir) <> 0 then
   begin
-    Result := 'Existing machine-wide SquadDock is registered in an unexpected folder. Uninstall it from Apps & Features, then retry.';
+    Result := 'Existing machine-wide Squadock is registered in an unexpected folder. Uninstall it from Apps & Features, then retry.';
     Exit;
   end;
   OldUninstaller := OldDir + '\unins000.exe';
@@ -231,12 +231,12 @@ begin
   end;
   if not Reacquired then
   begin
-    Result := 'SquadDock maintenance could not be re-established after migration. Exit any running instance, then retry setup.';
+    Result := 'Squadock maintenance could not be re-established after migration. Exit any running instance, then retry setup.';
     Exit;
   end;
   if (not Executed) or (ExitCode <> 0) or RegKeyExists(HKLM64, UninstallKey) or FileExists(OldDir + '\SquadDock.Windows.exe') then
   begin
-    Result := 'Previous SquadDock uninstall did not complete successfully. Check Apps & Features, then retry setup. Your user data was not removed.';
+    Result := 'Previous Squadock uninstall did not complete successfully. Check Apps & Features, then retry setup. Your user data was not removed.';
     Exit;
   end;
   Log('Verified old registered installation removed; proceeding with new Program Files\Squadock location.');

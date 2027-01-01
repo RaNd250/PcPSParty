@@ -10,7 +10,8 @@ $ErrorActionPreference = 'Stop'
 $root = Join-Path $env:ProgramFiles 'Squadock'
 $oldRoot = Join-Path $env:ProgramFiles 'SquadDock'
 if ((Test-Path -LiteralPath $root) -or (Test-Path -LiteralPath $oldRoot)) { throw 'Test requires a disposable runner without an existing install.' }
-$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'SquadDock\SquadDock (Windows).lnk'
+$oldShortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'SquadDock\SquadDock (Windows).lnk'
+$shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Squadock\Squadock (Windows).lnk'
 $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 function Invoke-Checked([string]$File, [string[]]$Arguments, [bool]$ExpectSuccess = $true) {
@@ -20,7 +21,7 @@ function Invoke-Checked([string]$File, [string[]]$Arguments, [bool]$ExpectSucces
     if (!$ExpectSuccess -and $proc.ExitCode -eq 0) { throw 'Running-client guard did not refuse maintenance.' }
 }
 $opts = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-')
-$exe = Join-Path $root 'SquadDock.Windows.exe'
+$exe = Join-Path $root 'Squadock.Windows.exe'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing
 Add-Type -AssemblyName Accessibility
 Add-Type -ReferencedAssemblies ([Accessibility.IAccessible].Assembly.Location) -TypeDefinition @'
@@ -41,7 +42,7 @@ public static class InnoCheckboxAccess {
     EnumWindows(delegate(IntPtr hwnd,IntPtr unused) {
       var type=new StringBuilder(256); var title=new StringBuilder(512);
       GetClassName(hwnd,type,type.Capacity); GetWindowText(hwnd,title,title.Capacity);
-      if(IsWindowVisible(hwnd) && type.ToString().IndexOf("WizardForm",StringComparison.OrdinalIgnoreCase)>=0 && title.ToString().IndexOf("SquadDock",StringComparison.OrdinalIgnoreCase)>=0) { result=hwnd; return false; }
+      if(IsWindowVisible(hwnd) && type.ToString().IndexOf("WizardForm",StringComparison.OrdinalIgnoreCase)>=0 && title.ToString().IndexOf("Squadock",StringComparison.OrdinalIgnoreCase)>=0) { result=hwnd; return false; }
       return true;
     },IntPtr.Zero); return result;
   }
@@ -51,7 +52,7 @@ public static class InnoCheckboxAccess {
       if(IsWindowVisible(hwnd)) {
         var type=new StringBuilder(256); var title=new StringBuilder(512); uint pid;
         GetClassName(hwnd,type,type.Capacity); GetWindowText(hwnd,title,title.Capacity); GetWindowThreadProcessId(hwnd,out pid);
-        if(type.ToString().IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("SquadDock",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("Setup",StringComparison.OrdinalIgnoreCase)>=0) result.Add("PID="+pid+" HWND="+hwnd+" CLASS="+type+" TITLE="+title);
+        if(type.ToString().IndexOf("Wizard",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("Squadock",StringComparison.OrdinalIgnoreCase)>=0 || title.ToString().IndexOf("Setup",StringComparison.OrdinalIgnoreCase)>=0) result.Add("PID="+pid+" HWND="+hwnd+" CLASS="+type+" TITLE="+title);
       }
       return true;
     },IntPtr.Zero); return result.ToArray();
@@ -128,7 +129,7 @@ function Get-Wizard {
     $desktop=[System.Windows.Automation.AutomationElement]::RootElement
     foreach($w in $desktop.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition)) {
         try {
-            if (!$w.Current.IsOffscreen -and $w.Current.Name -match 'Setup.*SquadDock|SquadDock.*Setup') { return $w }
+            if (!$w.Current.IsOffscreen -and $w.Current.Name -match 'Setup.*Squadock|Squadock.*Setup') { return $w }
         } catch { }
     }
     return $null
@@ -158,7 +159,7 @@ function Get-CheckboxState($Control) {
     for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
         $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
         if($hwnd -eq [IntPtr]::Zero) { continue }
-        $state=[InnoCheckboxAccess]::State($hwnd,'Launch SquadDock')
+        $state=[InnoCheckboxAccess]::State($hwnd,'Launch Squadock')
         if($state -ge 0) { return $state -eq 1 }
     }
     throw 'Launch checkbox did not expose a verifiable state.'
@@ -168,7 +169,7 @@ function Toggle-LaunchCheckbox($Control) {
     if($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle(); return }
     for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
         $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
-        if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::Toggle($hwnd,'Launch SquadDock')) { return }
+        if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::Toggle($hwnd,'Launch Squadock')) { return }
     }
     throw 'Launch checkbox did not expose a toggle action.'
 }
@@ -185,13 +186,13 @@ function Save-WizardScreenshot($Wizard,[string]$Name) {
     } finally { $graphics.Dispose(); $bmp.Dispose() }
 }
 function Find-LaunchCheckbox($Wizard) {
-    $control=Find-WizardControl $Wizard '^Launch SquadDock$'
+    $control=Find-WizardControl $Wizard '^Launch Squadock$'
     if($control) { return $control }
     foreach($c in $Wizard.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
         try {
             if(!$c.Current.IsOffscreen -and $c.Current.IsEnabled -and $c.Current.ClassName -match 'CheckListBox|ListBox') {
                 $hwnd=[IntPtr]$c.Current.NativeWindowHandle
-                if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::State($hwnd,'Launch SquadDock') -ge 0) { return $c }
+                if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::State($hwnd,'Launch Squadock') -ge 0) { return $c }
             }
         } catch { }
     }
@@ -210,7 +211,7 @@ function Test-InteractiveFinish([bool]$Launch) {
     if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) {
         throw 'Interactive installer checkbox test requires an interactive desktop.'
     }
-    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unexpected app already running.' }
+    if (Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue) { throw 'Unexpected app already running.' }
     Wait-MaintenanceReleased
     $log=Join-Path $env:RUNNER_TEMP ("squaddock-interactive-"+[guid]::NewGuid().ToString('N')+'.log')
     $setupProcess=Start-Process -FilePath $Installer -ArgumentList @('/SP-','/NORESTART',('/LOG="'+$log+'"')) -PassThru
@@ -240,8 +241,8 @@ function Test-InteractiveFinish([bool]$Launch) {
     }
     if (!$install) { throw 'Installer did not reach ready-to-install page.' }
     Invoke-WizardControl $install
-    $launchBox=Wait-Ui { Find-LaunchCheckbox $wizard } 'completion page Launch SquadDock checkbox' 150
-    if (!(Get-CheckboxState $launchBox)) { throw 'Expected Launch SquadDock checked by default.' }
+    $launchBox=Wait-Ui { Find-LaunchCheckbox $wizard } 'completion page Launch Squadock checkbox' 150
+    if (!(Get-CheckboxState $launchBox)) { throw 'Expected Launch Squadock checked by default.' }
     if (!$Launch) {
         Toggle-LaunchCheckbox $launchBox
         $null=Wait-Ui { if (!(Get-CheckboxState $launchBox)) { return $true } } 'checkbox unchecked'
@@ -252,7 +253,7 @@ function Test-InteractiveFinish([bool]$Launch) {
     $null=Wait-Ui { if (!(Get-Wizard)) { return $true } } 'setup wizard closed' 60
     if ($Launch) {
         $started=Wait-Ui {
-            foreach($p in @(Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue)) {
+            foreach($p in @(Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue)) {
                 if ($p.Path -ieq $exe -and $p.MainWindowHandle -ne [IntPtr]::Zero) { return $p }
             }
         } 'post-install exact Program Files WinUI startup' 40
@@ -261,7 +262,7 @@ function Test-InteractiveFinish([bool]$Launch) {
             $elevated=[InnoCheckboxAccess]::Elevated($started.Id)
             if($elevated -lt 0) { throw 'Could not verify actual post-install process token.' }
             if($elevated -eq 1) {
-                if($app.Current.Name -ne 'SquadDock setup completed') { throw 'Elevated post-install process opened the app instead of safely refusing.' }
+                if($app.Current.Name -ne 'Squadock setup completed') { throw 'Elevated post-install process opened the app instead of safely refusing.' }
                 Save-WizardScreenshot $app 'installer-elevated-launch-refused'
                 # Retain the actual process kernel handle before dismissal so Get-Process can retrieve its exit code after it terminates.
                 $null=$started.Handle
@@ -282,7 +283,7 @@ function Test-InteractiveFinish([bool]$Launch) {
         }
     } else {
         Start-Sleep -Seconds 4
-        if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Unchecked installer unexpectedly launched app.' }
+        if (Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue) { throw 'Unchecked installer unexpectedly launched app.' }
         Write-Host 'PASS: unchecked finish did not launch app.'
     }
     if (!(Test-Path -LiteralPath $exe -PathType Leaf)) { throw 'Interactive install did not write expected Program Files executable.' }
@@ -326,12 +327,12 @@ try {
     Invoke-Checked $Installer $opts
     if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw 'Common Start Menu shortcut missing.' }
     $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
-    if ($link.TargetPath -ine (Join-Path $root 'SquadDock.Windows.exe') -or $link.WorkingDirectory -ine $root) { throw 'Common Start Menu target does not point to exact installed WinUI executable.' }
+    if ($link.TargetPath -ine (Join-Path $root 'Squadock.Windows.exe') -or $link.WorkingDirectory -ine $root) { throw 'Common Start Menu target does not point to exact installed WinUI executable.' }
     if (!(Test-Path $uninstallKey)) { throw 'Machine-wide uninstall entry missing.' }
     if (Test-Path ('HKCU:' + $uninstallKey.Substring(5))) { throw 'Per-user uninstall entry unexpectedly created.' }
     if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected startup registration.' }
     if ((Get-ItemProperty -Path ('HKLM:'+$runKey.Substring(5)) -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected machine startup registration.' }
-    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent installer unexpectedly launched application.' }
+    if (Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent installer unexpectedly launched application.' }
     $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path.TrimEnd('\')
     foreach ($file in Get-ChildItem -LiteralPath $publish -File -Recurse) {
         $relative = $file.FullName.Substring($publish.Length + 1)
@@ -339,7 +340,7 @@ try {
         if (!(Test-Path -LiteralPath $installed -PathType Leaf)) { throw "Installed closure missing: $relative" }
         if ((Get-FileHash -LiteralPath $file.FullName).Hash -cne (Get-FileHash -LiteralPath $installed).Hash) { throw "Installed content mismatch: $relative" }
     }
-    $exe = Join-Path $root 'SquadDock.Windows.exe'
+    $exe = Join-Path $root 'Squadock.Windows.exe'
     if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -cne $Version) { throw 'Installed version mismatch.' }
     Invoke-Checked $exe @('--self-test')
     Invoke-Checked $exe @('--self-test-native')
@@ -388,10 +389,11 @@ try {
     Wait-MaintenanceReleased
     if ((Test-Path $previousExe) -or !(Test-Path $exe) -or (Get-Content $unrelated -Raw).Trim() -ne $mark) { throw 'Actual prior-version migration produced incorrect old/new folder contents.' }
     $newReg=Get-ItemProperty -LiteralPath $uninstallKey
+    if (Test-Path $oldShortcut) { throw 'Migration retained previous common Start Menu shortcut.' }
     if ($newReg.InstallLocation.TrimEnd('\') -ine $root) { throw 'Migrated registry location incorrect.' }
     $newLink=(New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
     if ($newLink.TargetPath -ine $exe -or $newLink.WorkingDirectory -ine $root) { throw 'Migrated common shortcut points to old executable.' }
-    if (Get-Process -Name 'SquadDock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent migration unexpectedly launched app.' }
+    if (Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent migration unexpectedly launched app.' }
     Invoke-Checked $exe @('--self-test'); Invoke-Checked $exe @('--self-test-native')
     $migratedUninstaller=@(Get-ChildItem -LiteralPath $root -File -Filter 'unins*.exe')
     if($migratedUninstaller.Count -ne 1){throw 'Expected one migrated uninstaller.'}

@@ -100,7 +100,7 @@ public sealed class GitHubUpdate : IDisposable
         var tag = release.GetProperty("tag_name").GetString() ?? throw new InvalidDataException("Missing release tag.");
         var version = ParseVersion(tag.StartsWith('v') ? tag[1..] : tag);
         if (version <= current) return new(UpdateStatus.UpToDate, version, null);
-        var prefix = $"SquadDock-{version}-Windows-x64";
+        var prefix = $"Squadock-{version}-Windows-x64";
         var assets = release.GetProperty("assets").EnumerateArray().ToArray();
         UpdateAsset? Get(string name, long cap)
         {

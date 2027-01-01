@@ -36,8 +36,8 @@ public static class Program
         if (Array.IndexOf(args, "--post-install-launch") >= 0 && !VerifiedUnelevatedToken())
         {
             MessageBoxW(IntPtr.Zero,
-                "Setup completed. To open SquadDock, choose SquadDock (Windows) from the Start Menu normally. The automatic launch was skipped because its original-user token is elevated or could not be verified.",
-                "SquadDock setup completed", 0x40);
+                "Setup completed. To open Squadock, choose Squadock (Windows) from the Start Menu normally. The automatic launch was skipped because its original-user token is elevated or could not be verified.",
+                "Squadock setup completed", 0x40);
             return 3;
         }
 

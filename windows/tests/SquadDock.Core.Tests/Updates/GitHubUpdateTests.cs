@@ -11,7 +11,7 @@ public class GitHubUpdateTests
 {
     private const string Running = "2027.1.9.0";
     private const string Next = "2027.1.10.0";
-    private const string Prefix = "SquadDock-" + Next + "-Windows-x64";
+    private const string Prefix = "Squadock-" + Next + "-Windows-x64";
     private static readonly byte[] Installer = [1, 2, 3, 4];
     private static byte[] Manifest(string version = Next, string repository = GitHubUpdate.Repository) => JsonSerializer.SerializeToUtf8Bytes(new
     {
