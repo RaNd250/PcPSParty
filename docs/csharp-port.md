@@ -392,3 +392,6 @@ Remaining migration: validate actual user approval/login and join; party-create/
 
 
 Party/audio increment: native party creation and live-stage state, signed-in periodic friend/invitation refresh, roster speaking flags only from actual bridge data, initials fallback and validated provider-avatar URLs. The Windows-only pinned NAudio WinMM adapter drives local playback and 48 kHz mono capture; fixed 960-sample frames are transmitted only after explicit mic enable in a live party and stopped on mute/leave/signout/disconnect. Local test tone and mic peak are independent of PSN. Offline tests validate framing and fail-closed capture; physical sound and hardware have not been tested. Tray/overlay/controller parity and end-user login/party/audio verification remain outstanding.
+
+
+Desktop parity: the close button hides into the native tray only if the notification icon was successfully created, with Open/Mute/Exit and mic state in its tooltip. A normal app-owned always-on-top party overlay displays roster and mic/speaker status (exclusive fullscreen compatibility not promised). A default-off Windows-compatible gamepad View-button toggle requires both explicit opt-in and a live party, with edge tests. Actual DualSense native mute-button/HID mapping and physical controller tests remain unverified. No game injection, global keyboard hooks or independent client.

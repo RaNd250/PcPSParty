@@ -22,6 +22,13 @@ public sealed class CaptureGateTests
         gate.SetLive(true); gate.Feed(new byte[1920]); Assert.Equal(0, bridge.FramesSent);
         gate.Start(); gate.Feed(new byte[920]); Assert.Equal(0, bridge.FramesSent);
     }
+    [Fact] public void ExplicitSilenceOnlyInsideActiveCapture()
+    {
+        var bridge = new FakeSquadBridge(); var gate = new CaptureGate(bridge);
+        gate.SendSilence(); gate.SetLive(true); gate.SendSilence(); Assert.Equal(0, bridge.FramesSent);
+        gate.Start(); gate.SendSilence(); Assert.Equal(1, bridge.FramesSent); Assert.Equal(960, bridge.LastFrameSize);
+        gate.Stop(); gate.SendSilence(); Assert.Equal(1, bridge.FramesSent);
+    }
     [Fact] public void NativeSendErrorStopsGate()
     {
         var bridge = new FakeSquadBridge { SendResult = SquadBridgeError.MicDisabled }; var gate = new CaptureGate(bridge);

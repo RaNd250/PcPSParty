@@ -25,6 +25,7 @@ internal sealed class WindowsPartyAudio : IDisposable
     {
         _live = live; _capture.SetLive(live);
         if (!live) { StopMic(); StopSpeaker(); }
+        else if (_input is not null && !_capture.Active) StopMic();
     }
     public bool StartMic(int device)
     {
@@ -39,6 +40,7 @@ internal sealed class WindowsPartyAudio : IDisposable
         }
         catch (Exception) { StopMic(); return false; }
     }
+    public void SendTestSilence() => _capture.SendSilence();
     public void StopMic()
     {
         _capture.Stop();
@@ -128,8 +130,8 @@ internal sealed class WindowsPartyAudio : IDisposable
     private struct WaveInCaps { public ushort Manufacturer, Product; public uint Version; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public uint Formats; public ushort Channels, Reserved; }
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     private struct WaveOutCaps { public ushort Manufacturer, Product; public uint Version; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Name; public uint Formats; public ushort Channels, Reserved; public uint Support; }
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern uint waveInGetDevCapsW(UIntPtr id, out WaveInCaps caps, uint size);
-    [DllImport("winmm.dll", CharSet = CharSet.Unicode)] private static extern uint waveOutGetDevCapsW(UIntPtr id, out WaveOutCaps caps, uint size);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint waveInGetDevCapsW(UIntPtr id, out WaveInCaps caps, uint size);
+    [DllImport("winmm.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint waveOutGetDevCapsW(UIntPtr id, out WaveOutCaps caps, uint size);
     public static IReadOnlyList<AudioDeviceInfo> Devices(bool input)
     {
         var devices = new List<AudioDeviceInfo> { new(-1, "System default", true) };

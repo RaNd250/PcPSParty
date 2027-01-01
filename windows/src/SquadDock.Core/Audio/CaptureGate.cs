@@ -19,6 +19,15 @@ public sealed class CaptureGate
     public bool Start() { lock (_gate) { if (!_live || _active) return false; Reset(); _active = true; return true; } }
     public void Stop() { lock (_gate) Reset(); }
     private void Reset() { _active = false; _count = 0; Array.Clear(_frame); }
+    public void SendSilence()
+    {
+        lock (_gate)
+        {
+            if (!_live || !_active) return;
+            try { if (!_bridge.SendMicrophone(new short[SamplesPerFrame]).IsOk()) Reset(); }
+            catch (Exception) { Reset(); }
+        }
+    }
     public void Feed(ReadOnlySpan<byte> pcm)
     {
         lock (_gate)

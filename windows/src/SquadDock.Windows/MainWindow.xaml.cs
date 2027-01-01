@@ -4,6 +4,9 @@ using Microsoft.UI.Xaml.Controls;
 using SquadDock.Core.Models;
 using SquadDock.Core.ViewModels;
 using SquadDock.Windows.Audio;
+using SquadDock.Windows.Desktop;
+using Microsoft.UI.Windowing;
+using WinRT.Interop;
 
 namespace SquadDock.Windows;
 
@@ -36,6 +39,11 @@ public sealed partial class MainWindow : Window
     private readonly PartyViewModel _partyViewModel;
     private readonly FriendsViewModel _friendsViewModel;
     private readonly WindowsPartyAudio? _audio;
+    private TrayController? _tray;
+    private PartyOverlay? _overlay;
+    private bool _reallyClose;
+    private readonly ControllerEdge _controllerEdge = new();
+    private readonly DispatcherTimer _controllerTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer _partyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
     private bool _operation, _localAudioTest;
     private DateTimeOffset _friendsDue = DateTimeOffset.MinValue, _invitesDue = DateTimeOffset.MinValue;
@@ -79,7 +87,52 @@ public sealed partial class MainWindow : Window
         _approvalTimer.Tick += async (_, _) => await _accountViewModel.PollQrStateAsync();
         _partyTimer.Tick += async (_, _) => await PartyTickAsync();
         _partyTimer.Start();
-        Closed += (_, _) => { _approvalTimer.Stop(); _partyTimer.Stop(); };
+        _controllerTimer.Tick += (_, _) => PollController();
+        _controllerTimer.Start();
+        AppWindow.Closing += (_, e) =>
+        {
+            if (!_reallyClose && _tray?.Available == true)
+            {
+                e.Cancel = true; AppWindow.Hide();
+            }
+        };
+        Closed += (_, _) =>
+        {
+            _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
+            _tray?.Dispose(); _overlay?.Close(); _overlay = null;
+        };
+    }
+
+    public void InitializeTray()
+    {
+        try { _tray = new TrayController(WindowNative.GetWindowHandle(this), RestoreFromTray, () => MuteButton_Click(this, null!), ExitFromTray); }
+        catch (Exception) { _tray = null; }
+    }
+    private void RestoreFromTray() { AppWindow.Show(); Activate(); }
+    private void ExitFromTray() { _reallyClose = true; _audio?.SetLive(false); Close(); }
+    private void Overlay_Click(object sender, RoutedEventArgs e)
+    {
+        if (_overlay is not null) { _overlay.Close(); _overlay = null; OverlayButton.Content = "Show overlay"; return; }
+        try
+        {
+            var overlay = new PartyOverlay(() => MuteButton_Click(this, null!));
+            _overlay = overlay;
+            overlay.Closed += (_, _) => { _overlay = null; OverlayButton.Content = "Show overlay"; };
+            overlay.Activate(); OverlayButton.Content = "Hide overlay"; UpdateControls();
+        }
+        catch (Exception) { _overlay = null; OverlayButton.Content = "Show overlay"; }
+    }
+    private void PollController()
+    {
+        try
+        {
+            bool pressed = global::Windows.Gaming.Input.Gamepad.Gamepads.Any(g => (g.GetCurrentReading().Buttons & global::Windows.Gaming.Input.GamepadButtons.View) != 0);
+            bool live = _accountViewModel.IsSignedIn && _partyViewModel.IsLive;
+            if (!_controllerEdge.Update(pressed, ControllerToggle.IsChecked == true, live) || _operation) return;
+            if (_audio?.Capturing == true) MuteButton_Click(this, null!);
+            else if (EnableMicButton.IsEnabled) EnableMicButton_Click(this, null!);
+        }
+        catch (Exception) { _controllerEdge.Update(false, false, false); }
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -130,6 +183,18 @@ public sealed partial class MainWindow : Window
     private async void StartApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.StartQrSignInAsync();
     private async void CancelApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.CancelQrSignInAsync();
 
+    private void CopyApprovalCode_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_accountViewModel.CanOpenQrApprovalUrl || _accountViewModel.QrUserCode is not string code) return;
+        try
+        {
+            var data = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
+            data.SetText(code); global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+            ApprovalStatusText.Text = "Code copied.";
+        }
+        catch (Exception) { ApprovalStatusText.Text = "Could not copy code."; }
+    }
+
     private async void OpenApproval_Click(object sender, RoutedEventArgs e)
     {
         Uri? uri = _accountViewModel.QrApprovalUrl;
@@ -162,6 +227,7 @@ public sealed partial class MainWindow : Window
             }
         });
     }
+    private void Silence_Click(object sender, RoutedEventArgs e) { _audio?.SendTestSilence(); UpdateControls(); }
     private async void MuteButton_Click(object sender, RoutedEventArgs e) { _audio?.StopMic(); await RunOperation(_partyViewModel.MuteAsync); }
     private void Speaker_Click(object sender, RoutedEventArgs e)
     {
@@ -243,6 +309,7 @@ public sealed partial class MainWindow : Window
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn;
         OpenApprovalButton.IsEnabled = _accountViewModel.CanOpenQrApprovalUrl;
         CancelApprovalButton.IsEnabled = _accountViewModel.CanCancelQrSignIn;
+        CopyApprovalCodeButton.IsEnabled = _accountViewModel.CanOpenQrApprovalUrl && _accountViewModel.QrUserCode is not null;
         ApprovalPanel.Visibility = _accountViewModel.IsQrSignInActive ? Visibility.Visible : Visibility.Collapsed;
         ApprovalCodeText.Text = _accountViewModel.QrUserCode ?? string.Empty;
         if (_accountViewModel.IsQrSignInActive) _approvalTimer.Start(); else _approvalTimer.Stop();
@@ -285,13 +352,16 @@ public sealed partial class MainWindow : Window
         LeaveButton.IsEnabled = party && _partyViewModel.InParty;
         bool capture = _audio?.Capturing == true;
         bool speaker = _audio?.SpeakerOn == true;
-        MuteButton.IsEnabled = party && live && capture;
+        MuteButton.IsEnabled = party && live && (capture || !_partyViewModel.IsMicrophoneMuted);
+        SilenceButton.IsEnabled = party && live && capture;
         EnableMicButton.IsEnabled = party && live && !capture && !_localAudioTest && _audio is not null;
         SpeakerButton.IsEnabled = party && live && !_localAudioTest && _audio is not null;
         SpeakerButton.Content = speaker ? "Party speaker: on" : "Party speaker: off";
         SpeakerMuteButton.IsEnabled = party && live && _audio is not null;
         SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
         AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}";
+        _tray?.SetMicState(capture);
+        _overlay?.Render(_partyViewModel.Members, capture, speaker);
         MicDeviceBox.IsEnabled = !capture && !_localAudioTest;
         SpeakerDeviceBox.IsEnabled = !speaker && !_localAudioTest;
         MicTestButton.IsEnabled = !capture && !_localAudioTest;

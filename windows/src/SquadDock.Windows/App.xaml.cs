@@ -49,6 +49,7 @@ public partial class App : Application
             _bridge = null;
         };
         _window.Activate();
+        _window.InitializeTray();
 
         _ = _accountViewModel.RefreshAsync();
         _ = _partyViewModel.RefreshAsync();
