@@ -248,12 +248,16 @@ internal sealed class SquadBridgeNativeApi : ISquadBridgeNativeApi
 /// loader's normal search order (which can include the process's current
 /// working directory and PATH) — an untrusted-DLL planting risk for an
 /// interop surface with this name. If neither application-local candidate
-/// loads, this returns <see cref="IntPtr.Zero"/>, which tells the CLR to fall
-/// back to its own default probing for this one P/Invoke; that residual
-/// fallback is constrained to the application directory and OS-safe
-/// directories by the assembly-level
-/// <see cref="DefaultDllImportSearchPathsAttribute"/> in AssemblyInfo.cs, so
-/// it still cannot load from PATH or the current working directory.
+/// loads, this fails closed: it throws <see cref="DllNotFoundException"/>
+/// instead of returning <see cref="IntPtr.Zero"/>, so the CLR never falls
+/// back to its own default probing (which, even constrained by the
+/// assembly-level <see cref="DefaultDllImportSearchPathsAttribute"/> in
+/// AssemblyInfo.cs to <c>ApplicationDirectory | SafeDirectories</c>, would
+/// still search Windows' System32/system directories — broader than an
+/// application-local-only policy). <see cref="SquadBridgeClient.TryOpen"/>
+/// already catches <see cref="DllNotFoundException"/> from the underlying
+/// P/Invoke call and turns it into a <c>(null, reason)</c> result, so this
+/// does not change that public contract.
 /// </summary>
 internal static class SquadBridgeLibraryResolver
 {
@@ -279,29 +283,54 @@ internal static class SquadBridgeLibraryResolver
             .Select(name => Path.Combine(AppContext.BaseDirectory, name))
             .ToArray();
 
+    /// <summary>Matches the shape of <see cref="NativeLibrary.TryLoad(string, out IntPtr)"/>, injectable for tests.</summary>
+    internal delegate bool TryLoadLibrary(string path, out IntPtr handle);
+
     /// <summary>
-    /// The <see cref="DllImportResolver"/> callback. Returning
-    /// <see cref="IntPtr.Zero"/> tells the runtime to fall back to its own
-    /// default probing, so any library other than <see cref="SquadBridgeNative.LibraryName"/>,
-    /// and any resolution on a non-Windows OS (where the default loader
-    /// already knows the "lib"+".so"/".dylib" convention), is left untouched.
+    /// The <see cref="DllImportResolver"/> callback registered for this
+    /// assembly. Delegates the actual decision to <see cref="ResolveCore"/>
+    /// so it can be exercised offline without touching the real native
+    /// loader or <see cref="OperatingSystem.IsWindows"/>.
     /// </summary>
-    internal static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    internal static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath) =>
+        ResolveCore(libraryName, OperatingSystem.IsWindows(), NativeLibrary.TryLoad);
+
+    /// <summary>
+    /// Testable resolution policy, parameterized on the OS check and the
+    /// native load call so offline tests can exercise every branch:
+    /// <list type="bullet">
+    /// <item>Any library name other than <see cref="SquadBridgeNative.LibraryName"/>
+    /// is untouched: returns <see cref="IntPtr.Zero"/> so the CLR uses its
+    /// normal default probing.</item>
+    /// <item>On a non-Windows <paramref name="isWindows"/>, also returns
+    /// <see cref="IntPtr.Zero"/> untouched — the default loader on Linux/macOS
+    /// already knows the "lib"+".so"/".dylib" convention.</item>
+    /// <item>On Windows, for the recognized library name: tries each
+    /// application-local candidate in order and returns the first handle
+    /// that loads.</item>
+    /// <item>On Windows, for the recognized library name, if neither
+    /// candidate loads: fails closed by throwing
+    /// <see cref="DllNotFoundException"/> with a sanitized message (no file
+    /// paths), rather than returning <see cref="IntPtr.Zero"/> and letting
+    /// the CLR fall back to broader default probing.</item>
+    /// </list>
+    /// </summary>
+    internal static IntPtr ResolveCore(string libraryName, bool isWindows, TryLoadLibrary tryLoad)
     {
-        if (!string.Equals(libraryName, SquadBridgeNative.LibraryName, StringComparison.Ordinal)
-            || !OperatingSystem.IsWindows())
+        if (!string.Equals(libraryName, SquadBridgeNative.LibraryName, StringComparison.Ordinal) || !isWindows)
         {
             return IntPtr.Zero;
         }
 
         foreach (string candidatePath in GetCandidateAbsolutePaths(libraryName))
         {
-            if (NativeLibrary.TryLoad(candidatePath, out IntPtr handle))
+            if (tryLoad(candidatePath, out IntPtr handle))
             {
                 return handle;
             }
         }
 
-        return IntPtr.Zero;
+        throw new DllNotFoundException(
+            "squadbridge native library was not found in the application directory");
     }
 }

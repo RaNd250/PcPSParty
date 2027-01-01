@@ -142,6 +142,42 @@ jobs:
           Write-Host "Negative self-test (corrupt resources.pri) correctly failed with exit code 1, as expected."
           exit 0
 
+      - name: "Negative self-test: confirm failure when resources.pri is truncated but keeps a valid magic"
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-truncated-pri'
+          Copy-Item -LiteralPath $src -Destination $neg -Recurse
+          $priPath = Join-Path $neg 'resources.pri'
+          # Keep the real published resources.pri's first 64 bytes (a valid
+          # "mrm_priN" magic plus a little header) but drop everything after:
+          # too small to hold a resource map or any compiled XAML resource
+          # name, so this exercises the minimum-size/content checks rather
+          # than the magic check the other negative tests already cover.
+          $original = [System.IO.File]::ReadAllBytes($priPath)
+          $truncated = $original[0..63]
+          [System.IO.File]::WriteAllBytes($priPath, $truncated)
+          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-truncated.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
+            -RedirectStandardOutput $stdout
+          $summary = Get-Content -LiteralPath $stdout -Raw
+          Write-Host $summary
+          if ($proc.ExitCode -ne 1) {
+            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is truncated, but it exited $($proc.ExitCode). Output: $summary"
+          }
+          $json = $summary | ConvertFrom-Json
+          if ($json.checks.xamlResourcesPresent.passed -ne $false) {
+            throw "Expected the xamlResourcesPresent check to be the one that failed when resources.pri is truncated. Output: $summary"
+          }
+          foreach ($name in @('coreAssemblyLoaded', 'squadBridgeExports', 'psnAuthorizeUrl')) {
+            if ($json.checks.$name.passed -ne $true) {
+              throw "Expected the $name check to still pass when only resources.pri is truncated. Output: $summary"
+            }
+          }
+          Write-Host "Negative self-test (truncated resources.pri with valid magic) correctly failed with exit code 1, as expected."
+          exit 0
+
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

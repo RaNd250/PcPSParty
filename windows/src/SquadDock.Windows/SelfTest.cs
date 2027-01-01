@@ -113,6 +113,34 @@ internal static class SelfTest
     };
 
     /// <summary>
+    /// Compiled XAML page names (<c>App.xaml</c>/<c>MainWindow.xaml</c> →
+    /// <c>App.xbf</c>/<c>MainWindow.xbf</c>, see
+    /// SquadDock.Windows/App.xaml and MainWindow.xaml) that a WinUI 3 MRT Core
+    /// resource index stores as resource-map entry names. MRT Core encodes
+    /// every resource name as UTF-16LE (the native <c>WCHAR</c> string type
+    /// the Windows resource APIs use throughout), so these bytes are searched
+    /// for directly rather than parsed out of a resource map schema — the PRI
+    /// binary layout itself is undocumented (see the class remarks on
+    /// <see cref="KnownPriMagicSignatures"/>), but the per-resource name
+    /// strings inside it are plain UTF-16LE text regardless of schema
+    /// version, so this is resilient to schema differences that would break
+    /// a structural parse.
+    /// </summary>
+    private static readonly string[] RequiredXamlResourceNames = { "App.xbf", "MainWindow.xbf" };
+
+    /// <summary>
+    /// Conservative minimum size for a genuine published <c>resources.pri</c>.
+    /// The pinned SDK's actual published index is 1,337,048 bytes; this floor
+    /// is set far below that (by two orders of magnitude) so it tolerates
+    /// legitimate size variation across SDK/config changes without ever
+    /// being satisfiable by a truncated or hand-crafted file that merely
+    /// keeps a valid 8-byte magic. A file this small cannot contain both a
+    /// resource map and the two required UTF-16LE resource name strings
+    /// below by chance.
+    /// </summary>
+    private const long MinimumPlausiblePriSizeBytes = 8192;
+
+    /// <summary>
     /// Checks the actual published WinUI 3 resource output, not managed
     /// manifest resources (<c>Assembly.GetManifestResourceNames()</c> checks
     /// an unrelated mechanism and would pass even with a gutted UI: see
@@ -120,13 +148,13 @@ internal static class SelfTest
     /// publish, the compiled XAML/PRI index always lands as
     /// <c>resources.pri</c> next to the executable; compiled page markup
     /// (<c>*.xbf</c>) is embedded inside it rather than published as loose
-    /// files. resources.pri existing, being non-empty and starting with a
-    /// known PRI magic signature is necessary evidence that XAML compilation
-    /// and resource packaging actually ran; it reliably fails the moment
-    /// resources.pri is deleted or replaced with garbage bytes, both of which
-    /// CI verifies with dedicated negative tests. This does not parse the
-    /// resource index itself, so it cannot confirm every expected resource
-    /// entry is present — only that a plausible PRI file was published.
+    /// files. Passing requires all of: resources.pri exists, starts with a
+    /// known PRI magic signature, is at least <see cref="MinimumPlausiblePriSizeBytes"/>
+    /// bytes, and contains the UTF-16LE resource names in
+    /// <see cref="RequiredXamlResourceNames"/>. Together these reject an
+    /// index that is missing, deleted, replaced with garbage, or truncated
+    /// after a valid magic (all of which CI verifies with dedicated negative
+    /// tests) — not just a bare 8-byte signature match.
     /// </summary>
     private static (string, bool, string) CheckXamlResourcesPresent()
     {
@@ -138,37 +166,66 @@ internal static class SelfTest
                 return ("xamlResourcesPresent", false, $"resources.pri not found at {priPath}");
             }
 
-            long length = new FileInfo(priPath).Length;
+            byte[] bytes = File.ReadAllBytes(priPath);
             int magicLength = KnownPriMagicSignatures[0].Length;
-            if (length < magicLength)
+            if (bytes.Length < magicLength)
             {
                 return ("xamlResourcesPresent", false,
-                    $"resources.pri is too small ({length} bytes) to contain a PRI header at {priPath}");
+                    $"resources.pri is too small ({bytes.Length} bytes) to contain a PRI header at {priPath}");
             }
 
-            byte[] header = new byte[magicLength];
-            using (FileStream stream = File.OpenRead(priPath))
-            {
-                int read = stream.Read(header, 0, magicLength);
-                if (read != magicLength)
-                {
-                    return ("xamlResourcesPresent", false, $"resources.pri header could not be read at {priPath}");
-                }
-            }
-
-            bool knownMagic = KnownPriMagicSignatures.Any(signature => header.AsSpan().SequenceEqual(signature));
+            bool knownMagic = KnownPriMagicSignatures.Any(signature =>
+                bytes.AsSpan(0, magicLength).SequenceEqual(signature));
             if (!knownMagic)
             {
                 return ("xamlResourcesPresent", false,
                     $"resources.pri at {priPath} does not start with a known PRI header");
             }
 
-            return ("xamlResourcesPresent", true, $"resources.pri present with a valid PRI header ({length} bytes)");
+            if (bytes.Length < MinimumPlausiblePriSizeBytes)
+            {
+                return ("xamlResourcesPresent", false,
+                    $"resources.pri at {priPath} is only {bytes.Length} bytes, too small to be a real compiled " +
+                    $"resource index (expected at least {MinimumPlausiblePriSizeBytes} bytes)");
+            }
+
+            string[] missing = RequiredXamlResourceNames
+                .Where(name => !ContainsUtf16LeString(bytes, name))
+                .ToArray();
+            if (missing.Length > 0)
+            {
+                return ("xamlResourcesPresent", false,
+                    $"resources.pri at {priPath} does not contain the expected compiled XAML resource name(s): " +
+                    string.Join(", ", missing));
+            }
+
+            return ("xamlResourcesPresent", true,
+                $"resources.pri present ({bytes.Length} bytes) with a valid PRI header and all expected XAML resource names");
         }
         catch (Exception ex)
         {
             return ("xamlResourcesPresent", false, ex.Message);
         }
+    }
+
+    /// <summary>Byte-level substring search for <paramref name="value"/> encoded as UTF-16LE within <paramref name="haystack"/>.</summary>
+    private static bool ContainsUtf16LeString(byte[] haystack, string value)
+    {
+        byte[] needle = Encoding.Unicode.GetBytes(value);
+        if (needle.Length == 0 || haystack.Length < needle.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            if (haystack.AsSpan(i, needle.Length).SequenceEqual(needle))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string BuildSummaryJson(bool ok, List<(string Name, bool Passed, string Detail)> checks)
