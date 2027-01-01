@@ -57,8 +57,17 @@ jobs:
             -c Release -p:Platform=x64 -r win-x64 --self-contained true `
             -p:WindowsPackageType=None -o $out
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          [xml]$project = Get-Content 'windows/src/SquadDock.Windows/SquadDock.Windows.csproj' -Raw
+          $version = [string]($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          if ($version -notmatch '^\d{4}\.\d{1,2}\.\d+\.0$') { throw 'Invalid canonical app version.' }
+          $info = (Get-Item -LiteralPath (Join-Path $out 'SquadDock.Windows.exe')).VersionInfo
+          if ($info.ProductName -cne 'SquadDock' -or $info.FileVersion -cne $version -or $info.ProductVersion -cne $version) {
+            throw "PE metadata mismatch: product=$($info.ProductName), file=$($info.FileVersion), productVersion=$($info.ProductVersion), expected=$version"
+          }
+          Write-Host "Validated PE $($info.ProductName) $version, FileVersion=$($info.FileVersion)"
           @"
           SquadDock.Windows — UNSIGNED QA PROTOTYPE, NOT A RELEASE
+          Version: $version
           Research build: not a Sony-sanctioned integration. PSN sign-in is
           research-only; no sanctioned PSN party connection.
           Commit: $env:GITHUB_SHA
@@ -302,8 +311,18 @@ jobs:
         shell: powershell
         run: |
           $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
-          & ./windows/tests/smoke-desktop.ps1 -Executable $exe
+          [xml]$project = Get-Content 'windows/src/SquadDock.Windows/SquadDock.Windows.csproj' -Raw
+          $version = [string]($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          & ./windows/tests/smoke-desktop.ps1 -Executable $exe -ExpectedVersion $version -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-ui-smoke')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+      - name: Upload actual offline UI screenshots
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SquadDock-Windows-UI-screenshots
+          path: ${{ runner.temp }}/squaddock-ui-smoke/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

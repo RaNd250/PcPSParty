@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-param([Parameter(Mandatory=$true)][string]$Executable)
+param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory)
 $ErrorActionPreference = 'Stop'
 $summary = [ordered]@{ interactiveUi = 'not-run'; account = 'not-run'; navigation = 'not-run'; tray = 'not-run' }
 # Windows service session cannot exercise WinUI window controls. Do not claim a
@@ -10,15 +10,46 @@ if ($session -eq 0 -or -not [Environment]::UserInteractive) {
     $summary | ConvertTo-Json -Compress
     exit 0
 }
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,System.Drawing,System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
 public static class SquadDockSmokeWindow {
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd, uint msg, UIntPtr wparam, IntPtr lparam);
+  [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int width, int height, uint flags);
+  [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
 }
 '@
+function Resize-Window([IntPtr]$Hwnd, [int]$DesiredWidth, [int]$DesiredHeight) {
+    $area = [System.Windows.Forms.Screen]::FromHandle($Hwnd).WorkingArea
+    $width = [Math]::Min($DesiredWidth, $area.Width - 20)
+    $height = [Math]::Min($DesiredHeight, $area.Height - 20)
+    if (-not [SquadDockSmokeWindow]::SetWindowPos($Hwnd, [IntPtr]::Zero, $area.Left + 10, $area.Top + 10, $width, $height, 0x0044)) { throw 'Could not resize normal app window' }
+    [void][SquadDockSmokeWindow]::SetForegroundWindow($Hwnd)
+    Start-Sleep -Milliseconds 500
+    Write-Host "Window resized to ${width}x${height}"
+}
+function Save-Screenshot([IntPtr]$Hwnd, [string]$Name) {
+    if (-not $ScreenshotDirectory) { return }
+    New-Item -ItemType Directory -Force -Path $ScreenshotDirectory | Out-Null
+    $rect = [SquadDockSmokeWindow+Rect]::new()
+    if (-not [SquadDockSmokeWindow]::GetWindowRect($Hwnd, [ref]$rect)) { throw 'Could not locate app screenshot bounds' }
+    $width = $rect.Right - $rect.Left; $height = $rect.Bottom - $rect.Top
+    if ($width -le 0 -or $height -le 0) { throw 'Invalid screenshot bounds' }
+    [void][SquadDockSmokeWindow]::SetForegroundWindow($Hwnd)
+    Start-Sleep -Milliseconds 300
+    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    try {
+        $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, [System.Drawing.Size]::new($width, $height))
+        $file = Join-Path $ScreenshotDirectory ($Name + '.png')
+        $bitmap.Save($file, [System.Drawing.Imaging.ImageFormat]::Png)
+        Write-Host "Saved app screenshot ${Name}: ${width}x${height}"
+    } finally { $graphics.Dispose(); $bitmap.Dispose() }
+}
 function Wait-Until([scriptblock]$Predicate, [string]$Description, [int]$Seconds = 25) {
     $deadline = (Get-Date).AddSeconds($Seconds)
     do {
@@ -61,16 +92,26 @@ try {
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $process.MainWindowHandle }
         return $null
     } 'normal WinUI main window appeared' 40
+    Resize-Window $hwnd 1180 820
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
+    Write-Host "Visible window title: $($root.Current.Name)"
     $start = Wait-Until { Visible-Name $root 'Sign in (code)' } 'default Account & Login approval control'
     if (-not $start.Current.IsEnabled) { throw 'Existing native bridge approval control is disabled on normal startup' }
     $null = Wait-Until { Visible-Name $root 'Signed out.' } 'native bridge signed-out state'
+    Save-Screenshot $hwnd '01-account-login'
     $summary.account = 'default-account-page-signed-out'
     Write-Host 'PASS: normal app default Account & Login, native bridge signed out, approval button enabled'
     Select-Nav $root 'Party & Friends'
     $null = Wait-Until { Visible-Name $root 'Create party' } 'party and friends page'
+    Save-Screenshot $hwnd '02-party-friends-wide'
+    Resize-Window $hwnd 760 640
+    $null = Wait-Until { Visible-Name $root 'Create party' } 'party and friends narrow width'
+    Save-Screenshot $hwnd '03-party-friends-narrow'
+    Resize-Window $hwnd 1180 820
     Select-Nav $root 'Settings'
     $null = Wait-Until { Visible-Name $root 'Test microphone' } 'settings and local audio page'
+    Save-Screenshot $hwnd '04-settings'
     Select-Nav $root 'Account & Login'
     $null = Wait-Until { Visible-Name $root 'Sign in (code)' } 'return to Account & Login'
     $summary.navigation = 'three-pages-visible'

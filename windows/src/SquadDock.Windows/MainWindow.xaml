@@ -19,8 +19,8 @@
                  IsOpen="True"
                  IsClosable="False"
                  Severity="Informational"
-                 Title="Research build — Milestone 2"
-                 Message="Windows preview. Live PSN and audio are not verified." />
+                 Title="SquadDock"
+                 Message="Connect your account to manage parties and friends." />
 
         <InfoBar x:Name="BridgeUnavailableBanner"
                  Grid.Row="1"
@@ -140,7 +140,7 @@
                 <StackPanel x:Name="SettingsPanel" Spacing="12" Padding="16" Visibility="Collapsed">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap"
-                               Text="Research prototype: not a Sony-sanctioned integration. This build has not been tested against live PlayStation Network; automated tests use a fake bridge only." />
+                               Text="Independent PlayStation companion. Live account and physical audio testing pending." />
                     <Button Content="Clear local session data" Click="ClearStoredTokensButton_Click" />
 
                     <TextBlock Text="Voice &amp; Devices" Style="{StaticResource SubtitleTextBlockStyle}" />

@@ -64,7 +64,9 @@ public sealed partial class MainWindow : Window
         SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
         MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
 
-        Title = "SquadDock | Research build — Milestone 2";
+        string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(4) ?? "unknown";
+        Title = $"SquadDock {version}";
+        ResearchBanner.Title = $"SquadDock {version}";
 
         if (bridgeUnavailableReason is not null)
         {

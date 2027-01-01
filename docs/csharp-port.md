@@ -398,3 +398,8 @@ Desktop parity: the close button hides into the native tray only if the notifica
 
 
 Windows interactive QA: `WindowsPackageType=None`, `WindowsAppSDKSelfContained=true` and self-contained .NET x64 publish keep managed and native framework files adjacent to the executable; extract the entire folder, not only the exe. [Microsoft deployment guidance](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/self-contained-deploy/deploy-self-contained-apps). CI launches the normal app and uses Windows UI Automation for the account page, signed-out bridge, navigation and close-to-tray/app-owned restore callback only when an interactive session exists. Service session and missing Explorer shell are separately reported; headless success is not claimed as interactive launch. Actual Sony approval, party, hardware capture, physical controller mapping and fullscreen overlay remain user QA.
+
+
+### Versioned WinUI QA
+
+The C# client retains the actual approved WinUI left navigation (Account & Login, Party & Friends, Settings) and system theme. Visible title, file/product version and CI manifest derive from the canonical `Version` property, using the existing YYYY.M.NNN.0 sequence. The next iteration follows the Python baseline's 2027.1.3.0 without another final client. The interactive smoke captures actual offline UI screenshots at wide and narrow sizes; launch `SquadDock.Windows.exe` from the extracted full QA folder, not the old Python `SquadDock.exe` shortcut.
