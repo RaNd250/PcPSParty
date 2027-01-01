@@ -56,7 +56,7 @@
        genuine index from one truncated to a prefix that happens to retain
        the magic and the two resource names (see SelfTest.cs remarks on
        CheckXamlResourcesPresent). Writing the published file's own SHA-256
-       next to it gives --self-test a deterministic, content-addressed check
+       next to it gives the self-test a deterministic, content-addressed check
        that cannot be fooled by any prefix/padding trick: the hash only
        matches the exact bytes that were actually published. -->
   <Target Name="WriteResourcesPriHash" AfterTargets="Publish" Condition="Exists('$(PublishDir)resources.pri')">
