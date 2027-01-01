@@ -232,10 +232,10 @@ jobs:
           while :; do
             changed=0
             for dll in "$BUNDLE"/*.dll; do
-              imports="$(objdump -p "$dll" | awk '/DLL Name:/ {print $NF}')"
+              imports="$(LC_ALL=C objdump -p "$dll" | tr -d '\r' | awk '/DLL Name:/ {print $NF}')"
               while IFS= read -r dep; do
                 [[ -z "$dep" ]] && continue
-                [[ "${dep,,}" =~ ^[a-z0-9._-]+[.]dll$ ]] || { echo "Invalid PE import name"; exit 1; }
+                [[ "${dep,,}" =~ ^[a-z0-9._-]+[.]dll$ ]] || { printf 'Invalid PE import name %q in %s\n' "$dep" "$(basename "$dll")"; exit 1; }
                 is_windows_system "$dep" && continue
                 [[ -n "$(find "$BUNDLE" -maxdepth 1 -type f -iname "$dep" -print -quit)" ]] && continue
                 found=""
