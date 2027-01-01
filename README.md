@@ -15,7 +15,7 @@ An independent, open-source research project exploring a desktop client for Play
 
 Do not commit official PlayStation APKs, proprietary code/assets, service credentials, account/session data, intercepted traffic, or private logs. No real PSN login, unauthorized service access, or circumvention is part of the bootstrap. Any future interoperability work must respect applicable law and platform terms, and be independently reviewed before contacting live services.
 
-See [research milestones](docs/research.md).
+See [research milestones](docs/research.md). See also the [product roadmap](docs/roadmap.md), including the future Xbox console target.
 
 ## License
 
