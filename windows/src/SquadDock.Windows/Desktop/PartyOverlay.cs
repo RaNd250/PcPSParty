@@ -16,7 +16,7 @@ internal sealed class PartyOverlay : Window
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap };
     public PartyOverlay(Action mute)
     {
-        Title = "SquadDock Party";
+        Title = "Squadock Party";
         // Supported Windows App SDK window backdrop: translucent blurred desktop when
         // transparency is enabled, system fallback when unsupported or high contrast.
         try { SystemBackdrop = new DesktopAcrylicBackdrop(); } catch (Exception) { }

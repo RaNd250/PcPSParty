@@ -109,8 +109,8 @@ public sealed partial class MainWindow : Window
         string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(4) ?? "unknown";
         _runningVersion = version;
         UpdateVersionText.Text = $"Installed version: {version}";
-        Title = $"SquadDock {version}";
-        StatusHeaderTitle.Text = $"SquadDock {version}";
+        Title = $"Squadock {version}";
+        StatusHeaderTitle.Text = $"Squadock {version}";
 #if SQUADDOCK_QA_FIXTURE
         Title += " — synthetic QA fixture";
         StatusHeaderTitle.Text += " — synthetic QA fixture";
@@ -688,7 +688,7 @@ public sealed partial class MainWindow : Window
         AccountIdentity? identity = signedIn ? _accountViewModel.Identity : null;
         string identityLabel = identity?.Title ?? (signedIn ? "Signed in · profile unavailable" : "Not signed in");
         SignedInIdentityText.Text = identityLabel;
-        Title = $"SquadDock {_runningVersion}" + (signedIn ? $" | {identityLabel}" : string.Empty);
+        Title = $"Squadock {_runningVersion}" + (signedIn ? $" | {identityLabel}" : string.Empty);
 #if SQUADDOCK_QA_FIXTURE
         Title += " — synthetic QA fixture";
 #endif

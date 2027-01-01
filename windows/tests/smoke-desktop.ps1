@@ -127,6 +127,7 @@ try {
     if (($initial.Right-$initial.Left) -gt [System.Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea.Width) { throw 'Startup window exceeds work area' }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
+    if (-not $root.Current.Name.StartsWith("Squadock ")) { throw "Visible title lacks canonical brand: $($root.Current.Name)" }
     Write-Host "Visible window title: $($root.Current.Name)"
     if ($SyntheticFixture) {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
@@ -197,7 +198,7 @@ try {
 
         Invoke-Name $root 'Show overlay'
         $desktop = [System.Windows.Automation.AutomationElement]::RootElement
-        $overlay = Wait-Until { Visible-Name $desktop 'SquadDock Party' } 'app-owned overlay'
+        $overlay = Wait-Until { Visible-Name $desktop 'Squadock Party' } 'app-owned overlay'
         $overlayHwnd = [IntPtr] $overlay.Current.NativeWindowHandle
         Save-Screenshot $overlayHwnd '09-synthetic-overlay'
         Invoke-Name $root 'Hide overlay'

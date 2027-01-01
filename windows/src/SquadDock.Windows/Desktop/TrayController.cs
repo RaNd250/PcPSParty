@@ -15,7 +15,7 @@ internal sealed class TrayController : IDisposable
     private readonly IntPtr _icon;
     private readonly bool _ownsIcon;
     private bool _added, _installed, _disposed;
-    private string _tooltip = "SquadDock";
+    private string _tooltip = "Squadock";
     public bool Available => _added && !_disposed;
 
     public TrayController(IntPtr hwnd, Action restore, Action mute, Action exit, string iconPath)
@@ -33,7 +33,7 @@ internal sealed class TrayController : IDisposable
 
     public void SetMicState(bool active, bool recording = false)
     {
-        string next = (active ? "SquadDock — microphone ON" : "SquadDock — microphone off") + (recording ? " · RECORDING PARTY VOICE" : "");
+        string next = (active ? "Squadock — microphone ON" : "Squadock — microphone off") + (recording ? " · RECORDING PARTY VOICE" : "");
         if (next == _tooltip) return;
         _tooltip = next;
         if (Available) Send(Modify);
@@ -72,7 +72,7 @@ internal sealed class TrayController : IDisposable
         if (menu == IntPtr.Zero) return;
         try
         {
-            AppendMenuW(menu, 0, (UIntPtr)1, "Open SquadDock");
+            AppendMenuW(menu, 0, (UIntPtr)1, "Open Squadock");
             AppendMenuW(menu, 0, (UIntPtr)2, "Mute microphone");
             AppendMenuW(menu, 0, (UIntPtr)3, "Exit");
             GetCursorPos(out Point point); SetForegroundWindow(_hwnd);

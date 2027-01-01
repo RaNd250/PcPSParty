@@ -39,7 +39,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Border Background="#729DDA" Width="6" Height="26" CornerRadius="3"/>
-                    <TextBlock x:Name="StatusHeaderTitle" Text="SquadDock" FontWeight="SemiBold" FontSize="16" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusHeaderTitle" Text="Squadock" FontWeight="SemiBold" FontSize="16" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
                     <TextBlock x:Name="SignedInIdentityText" Text="Not signed in" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource SquadDockHeaderTextBrush}" AutomationProperties.LiveSetting="Polite" />
