@@ -4,13 +4,17 @@ SquadDock's original work is AGPL-3.0-or-later ([full license](LICENSE)).
 Previously released MIT material retains its permissions in [LICENSES/MIT.txt](LICENSES/MIT.txt).
 Each dependency retains its own copyright and license; the project license is not a relicensing of upstream code.
 
-## Upstream code used in development and research
+## Historical upstream code used in early development and research
 
-The main branch currently contains documentation only. The following components
-have been compiled from separate pinned upstream checkouts in draft research
-branches; no upstream binaries or source trees are bundled in main or in the
-offline source installer. The native audio adapter and peer proof of concept are
-not connected to the desktop UI, microphone, PSN or any external service.
+The main branch contains documentation only. This table records historical
+research milestones and their pinned dependencies, not the contents of the
+current Windows WinUI QA build. The historical isolated native audio and peer
+prototype did not connect to PSN, a live microphone, or the desktop UI. For
+the actual 2027.1.6.0 unsigned WinUI QA package, use its
+[exact source revision's third-party and runtime notices](https://github.com/RaNd250/SquadDock/blob/95ac818ed112aa43145d1a55a7c51262f1c787e4/THIRD_PARTY_NOTICES.md).
+Those identify the pinned Chiaki-ng-core source and redistributable runtime
+closure. Every dependency retains its own license; a public beta requires an
+exact distribution-license and corresponding-source audit.
 
 | Upstream repository | Version or revision | License | Research use |
 | --- | --- | --- | --- |
@@ -28,9 +32,9 @@ Development evidence: [offline native audio](https://github.com/RaNd250/SquadDoc
 and [unsigned integrated Windows QA](https://github.com/RaNd250/SquadDock/pull/7).
 The Linux synthetic peer test ran in an isolated loopback network. Windows
 peer QA compiles/links the provider, but intentionally refuses transport
-execution. This is not a working PlayStation Party service.
+execution. These early isolated prototypes were not a working PlayStation Party service; they are not the current WinUI QA build.
 
-## Runtime and build-tool projects
+## Historical runtime and build-tool projects
 
 - [python/cpython](https://github.com/python/cpython), [Python license](https://docs.python.org/3/license.html):
   Python 3.11+ host runtime; Python 3.14.11 used for the unsigned portable QA build.
@@ -40,8 +44,8 @@ execution. This is not a working PlayStation Party service.
   optional, separately installed SDL2 runtime for DualSense controller controls.
 - [pyinstaller/pyinstaller](https://github.com/pyinstaller/pyinstaller), version 6.22.3,
   [license and distribution exception](https://pyinstaller.org/en/stable/license.html):
-  Windows portable packaging tool used in QA only. The unsigned QA executable
-  includes Python/Tcl/Tk, not the native research libraries.
+  Windows portable packaging tool used in QA only. That historical unsigned QA executable
+  included Python/Tcl/Tk, not the native research libraries.
 
 ## Related projects surveyed, not copied
 
