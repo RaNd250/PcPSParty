@@ -18,4 +18,13 @@ public sealed record PsnTokens(
     string? AccountId)
 {
     public bool IsExpired(DateTimeOffset now) => now.ToUnixTimeSeconds() >= ExpiresAtUnixSeconds;
+
+    /// <summary>
+    /// Overrides the record-generated <c>ToString()</c>, which would otherwise
+    /// print <see cref="AccessToken"/> and <see cref="RefreshToken"/> in full:
+    /// never log or display this value's tokens.
+    /// </summary>
+    public override string ToString() =>
+        $"PsnTokens {{ AccessToken = <redacted>, RefreshToken = {(RefreshToken is null ? "<none>" : "<redacted>")}, "
+        + $"ExpiresAtUnixSeconds = {ExpiresAtUnixSeconds}, AccountId = {AccountId} }}";
 }

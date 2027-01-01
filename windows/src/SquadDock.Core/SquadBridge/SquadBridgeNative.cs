@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+using System.Reflection;
 using System.Runtime.InteropServices;
 
 namespace SquadDock.Core.SquadBridge;
@@ -17,10 +18,22 @@ namespace SquadDock.Core.SquadBridge;
 internal static class SquadBridgeNative
 {
     // Resolved by the .NET native library loader: "squaddock_party_bridge_shared"
-    // on Windows probes squaddock_party_bridge_shared.dll; on Linux/macOS it
-    // probes libsquaddock_party_bridge_shared.{so,dylib}, matching the shared
-    // target names pcpsparty/squadbridge.py already loads.
+    // on Linux/macOS probes libsquaddock_party_bridge_shared.{so,dylib}, matching
+    // the shared target names pcpsparty/squadbridge.py already loads. Windows has
+    // no equivalent "lib" prefix convention built into the default probing, and
+    // the project's MinGW CI build produces libsquaddock_party_bridge_shared.dll
+    // (see native/chiaki-party/CMakeLists.txt / party-bridge-windows-full.yml), so
+    // SquadBridgeLibraryResolver below is registered to also probe that name.
     internal const string LibraryName = "squaddock_party_bridge_shared";
+
+    // A static constructor runs at most once, before the first access to any
+    // static member of this type (including the first sb_* P/Invoke call), so
+    // registering the resolver here guarantees it is in place before .NET ever
+    // attempts to load LibraryName.
+    static SquadBridgeNative()
+    {
+        NativeLibrary.SetDllImportResolver(typeof(SquadBridgeNative).Assembly, SquadBridgeLibraryResolver.Resolve);
+    }
 
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     internal delegate void SbStatusFn(IntPtr statusJsonUtf8, IntPtr user);
@@ -217,4 +230,62 @@ internal sealed class SquadBridgeNativeApi : ISquadBridgeNativeApi
 
     public int InviteFriends(IntPtr bridge, string accountIdsCsv) =>
         SquadBridgeNative.sb_invite_friends(bridge, accountIdsCsv);
+}
+
+/// <summary>
+/// Resolves <see cref="SquadBridgeNative.LibraryName"/> on Windows by probing
+/// both the plain DLL name and the MinGW/GCC-style "lib"-prefixed DLL name
+/// that the project's Windows native build actually produces. Registered once
+/// via <see cref="NativeLibrary.SetDllImportResolver"/> by
+/// <see cref="SquadBridgeNative"/>'s static constructor, before any sb_*
+/// P/Invoke call can run.
+/// </summary>
+internal static class SquadBridgeLibraryResolver
+{
+    /// <summary>
+    /// Candidate file names for <paramref name="libraryName"/> on Windows, in
+    /// probe order: the plain name first (matches a future official build),
+    /// then the "lib"-prefixed MinGW/GCC name CI currently produces.
+    /// </summary>
+    internal static IReadOnlyList<string> GetCandidateFileNames(string libraryName) => new[]
+    {
+        libraryName + ".dll",
+        "lib" + libraryName + ".dll",
+    };
+
+    /// <summary>
+    /// The <see cref="DllImportResolver"/> callback. Returning
+    /// <see cref="IntPtr.Zero"/> tells the runtime to fall back to its own
+    /// default probing, so any library other than <see cref="SquadBridgeNative.LibraryName"/>,
+    /// and any resolution on a non-Windows OS (where the default loader
+    /// already knows the "lib"+".so"/".dylib" convention), is left untouched.
+    /// </summary>
+    internal static IntPtr Resolve(string libraryName, Assembly assembly, DllImportSearchPath? searchPath)
+    {
+        if (!string.Equals(libraryName, SquadBridgeNative.LibraryName, StringComparison.Ordinal)
+            || !OperatingSystem.IsWindows())
+        {
+            return IntPtr.Zero;
+        }
+
+        string baseDirectory = AppContext.BaseDirectory;
+        foreach (string candidate in GetCandidateFileNames(libraryName))
+        {
+            string candidatePath = Path.Combine(baseDirectory, candidate);
+            if (NativeLibrary.TryLoad(candidatePath, out IntPtr handle))
+            {
+                return handle;
+            }
+        }
+
+        foreach (string candidate in GetCandidateFileNames(libraryName))
+        {
+            if (NativeLibrary.TryLoad(candidate, assembly, searchPath, out IntPtr handle))
+            {
+                return handle;
+            }
+        }
+
+        return IntPtr.Zero;
+    }
 }

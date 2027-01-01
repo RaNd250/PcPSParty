@@ -261,9 +261,16 @@ for `--self-test` *before* calling `Application.Start` and instead runs
 or the display — that the `SquadDock.Core` assembly loads, that
 `SquadBridgeNative` still declares every expected `sb_*` P/Invoke method,
 that `PsnOAuthClient.BuildAuthorizeUrl()` produces a well-formed URL, and
-that the executable's compiled XAML resources are present; it prints a
-one-line JSON summary and exits 0 or 1 accordingly. CI treats a non-zero
-exit as a build failure.
+that `resources.pri` — the compiled XAML/PRI resource index an unpackaged
+(`WindowsPackageType=None`) publish always places next to the executable,
+with compiled page markup (`*.xbf`) embedded inside it rather than published
+as loose files — exists next to the executable and is non-empty (this
+deliberately does *not* use `Assembly.GetManifestResourceNames()`, which
+checks an unrelated managed-resource mechanism and would pass even with no
+WinUI resources published at all); it prints a one-line JSON summary and
+exits 0 or 1 accordingly. CI treats a non-zero exit as a build failure, and
+runs a second, negative self-test against a copy of the publish output with
+`resources.pri` deleted to confirm the check actually fails closed.
 
 ## 8. Feature-parity checklist vs PR #22
 

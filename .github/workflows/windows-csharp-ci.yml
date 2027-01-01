@@ -39,7 +39,7 @@ jobs:
 
       - name: Restore
         shell: pwsh
-        run: dotnet restore windows/SquadDock.sln
+        run: dotnet restore windows/SquadDock.sln -p:Platform=x64
 
       - name: Build (Release, x64)
         shell: pwsh
@@ -79,6 +79,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "SquadDock.Windows.exe --self-test exited with code $LASTEXITCODE"
           }
+
+      - name: "Negative self-test: confirm failure when resources.pri is missing"
+        shell: pwsh
+        run: |
+          $src = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-missing-pri'
+          Copy-Item -LiteralPath $src -Destination $neg -Recurse
+          Remove-Item -LiteralPath (Join-Path $neg 'resources.pri') -Force
+          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          & $exe --self-test
+          if ($LASTEXITCODE -eq 0) {
+            throw "Expected SquadDock.Windows.exe --self-test to fail with resources.pri missing, but it exited 0"
+          }
+          Write-Host "Negative self-test correctly failed with exit code $LASTEXITCODE, as expected."
 
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

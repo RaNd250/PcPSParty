@@ -6,7 +6,25 @@ public sealed record PsnHttpRequest(
     string Method,
     string Url,
     IReadOnlyList<KeyValuePair<string, string>> Headers,
-    byte[]? Body = null);
+    byte[]? Body = null)
+{
+    /// <summary>
+    /// Overrides the record-generated <c>ToString()</c>, which would otherwise
+    /// print the full <see cref="Url"/> (PSN OAuth calls carry tokens and
+    /// codes in the query string), every <see cref="Headers"/> value
+    /// (including Authorization) and the raw <see cref="Body"/> bytes. Only
+    /// scheme, host and path survive; never log or display the original value.
+    /// </summary>
+    public override string ToString()
+    {
+        string redactedUrl = Uri.TryCreate(Url, UriKind.Absolute, out Uri? uri)
+            ? $"{uri.Scheme}://{uri.Host}{uri.AbsolutePath}"
+            : "<redacted>";
+        string body = Body is null ? "null" : $"<redacted:{Body.Length} bytes>";
+        return $"PsnHttpRequest {{ Method = {Method}, Url = {redactedUrl}, "
+            + $"Headers = <redacted:{Headers.Count} header(s)>, Body = {body} }}";
+    }
+}
 
 /// <summary>One HTTP response, mirroring pcpsparty/psn.py's PsnResponse dataclass.</summary>
 public sealed record PsnHttpResponse(int Status, string ContentType, byte[] Body);

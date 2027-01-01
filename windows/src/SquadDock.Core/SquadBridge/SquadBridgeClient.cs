@@ -69,27 +69,47 @@ public sealed class SquadBridgeClient : ISquadBridge
 
         if (onStatus is not null)
         {
+            // This trampoline is invoked by native code on a bridge-owned thread:
+            // an exception escaping here would cross back into native code and
+            // crash the process, so a throwing subscriber must never propagate.
             statusTrampoline = (statusJsonUtf8, _) =>
-                onStatus(statusJsonUtf8 == IntPtr.Zero
-                    ? string.Empty
-                    : Marshal.PtrToStringUTF8(statusJsonUtf8) ?? string.Empty);
+            {
+                try
+                {
+                    onStatus(statusJsonUtf8 == IntPtr.Zero
+                        ? string.Empty
+                        : Marshal.PtrToStringUTF8(statusJsonUtf8) ?? string.Empty);
+                }
+                catch (Exception)
+                {
+                    // Contained: never let a subscriber's exception cross back into native code.
+                }
+            };
             statusHandle = GCHandle.Alloc(statusTrampoline);
         }
 
         if (onPlayback is not null)
         {
+            // Same exception boundary as statusTrampoline above.
             playbackTrampoline = (samples, count, _) =>
             {
-                int n = count > (nuint)int.MaxValue ? int.MaxValue : (int)count;
-                if (samples == IntPtr.Zero || n == 0)
+                try
                 {
-                    onPlayback(ReadOnlyMemory<short>.Empty);
-                    return;
+                    int n = count > (nuint)int.MaxValue ? int.MaxValue : (int)count;
+                    if (samples == IntPtr.Zero || n == 0)
+                    {
+                        onPlayback(ReadOnlyMemory<short>.Empty);
+                        return;
+                    }
+                    // samples is only valid for the duration of this call: copy now.
+                    short[] copy = new short[n];
+                    Marshal.Copy(samples, copy, 0, n);
+                    onPlayback(copy);
                 }
-                // samples is only valid for the duration of this call: copy now.
-                short[] copy = new short[n];
-                Marshal.Copy(samples, copy, 0, n);
-                onPlayback(copy);
+                catch (Exception)
+                {
+                    // Contained: never let a subscriber's exception cross back into native code.
+                }
             };
             playbackHandle = GCHandle.Alloc(playbackTrampoline);
         }
@@ -99,6 +119,15 @@ public sealed class SquadBridgeClient : ISquadBridge
         try
         {
             handle = native.Open(statusTrampoline, playbackTrampoline, IntPtr.Zero, out errOut);
+        }
+        catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException)
+        {
+            // The native library is missing or incompatible: degrade to a
+            // (null, reason) result instead of throwing, same contract as
+            // pcpsparty/squadbridge.py's SquadBridge.try_open.
+            if (statusHandle.IsAllocated) statusHandle.Free();
+            if (playbackHandle.IsAllocated) playbackHandle.Free();
+            return (null, DescribeNativeLoadFailure(ex));
         }
         catch
         {
@@ -119,6 +148,18 @@ public sealed class SquadBridgeClient : ISquadBridge
             statusHandle, playbackHandle);
         return (client, null);
     }
+
+    /// <summary>
+    /// A short, sanitized reason for a native load failure: never includes the
+    /// raw exception text (which can contain a local file system path).
+    /// </summary>
+    private static string DescribeNativeLoadFailure(Exception ex) => ex switch
+    {
+        DllNotFoundException => "native squadbridge library not found",
+        EntryPointNotFoundException => "native squadbridge library is missing required exports",
+        BadImageFormatException => "native squadbridge library is incompatible (wrong architecture or corrupt)",
+        _ => "native squadbridge library failed to load",
+    };
 
     public bool IsClosed
     {

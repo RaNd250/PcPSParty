@@ -8,7 +8,18 @@ namespace SquadDock.Core.SquadBridge;
 /// <param name="Json">Heap JSON payload on success; null on failure.</param>
 /// <param name="Error">SquadBridgeError.Ok on success.</param>
 /// <param name="NativeMessage">Optional static message the bridge supplied on failure.</param>
-public readonly record struct SquadBridgeJsonResult(string? Json, SquadBridgeError Error, string? NativeMessage);
+public readonly record struct SquadBridgeJsonResult(string? Json, SquadBridgeError Error, string? NativeMessage)
+{
+    /// <summary>
+    /// Overrides the record-generated <c>ToString()</c>, which would otherwise
+    /// print <see cref="Json"/> in full — this can be a QR sign-in's approval
+    /// URL and user code, or a friends/invitations payload: never log or
+    /// display the original value. Only its length and the error code survive.
+    /// </summary>
+    public override string ToString() =>
+        $"SquadBridgeJsonResult {{ Json = {(Json is null ? "null" : $"<redacted:{Json.Length} char(s)>")}, "
+        + $"Error = {Error}, NativeMessage = {(NativeMessage is null ? "null" : "<redacted>")} }}";
+}
 
 /// <summary>
 /// Clean managed surface over the native squadbridge C ABI

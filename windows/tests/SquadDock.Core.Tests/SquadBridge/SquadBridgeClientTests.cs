@@ -248,4 +248,53 @@ public class SquadBridgeClientTests
         Assert.Equal(SquadBridgeError.InvalidArg, client!.AcceptInvitation("", "abc"));
         Assert.Equal(SquadBridgeError.InvalidArg, client.AcceptInvitation("party", ""));
     }
+
+    [Theory]
+    [InlineData(typeof(DllNotFoundException))]
+    [InlineData(typeof(EntryPointNotFoundException))]
+    [InlineData(typeof(BadImageFormatException))]
+    public void TryOpen_NativeLoadException_ReturnsNullClientAndNonEmptyReason_InsteadOfThrowing(Type exceptionType)
+    {
+        var fake = new FakeSquadBridgeNativeApi { OpenThrows = (Exception)Activator.CreateInstance(exceptionType)! };
+
+        (SquadBridgeClient? client, string? error) =
+            SquadBridgeClient.TryOpen(_ => { }, _ => { }, fake);
+
+        Assert.Null(client);
+        Assert.False(string.IsNullOrEmpty(error));
+    }
+
+    [Fact]
+    public void TryOpen_UnexpectedException_StillPropagates()
+    {
+        var fake = new FakeSquadBridgeNativeApi { OpenThrows = new InvalidOperationException("unexpected") };
+
+        Assert.Throws<InvalidOperationException>(() => SquadBridgeClient.TryOpen(null, null, fake));
+    }
+
+    [Fact]
+    public void StatusCallback_ThrowingSubscriber_IsContainedAndNeverPropagates()
+    {
+        var fake = new FakeSquadBridgeNativeApi();
+        (SquadBridgeClient? client, _) =
+            SquadBridgeClient.TryOpen(_ => throw new InvalidOperationException("boom"), null, fake);
+
+        Exception? thrown = Record.Exception(() => fake.RaiseStatus("{\"signed_in\":false}"));
+
+        Assert.Null(thrown);
+        client!.Dispose();
+    }
+
+    [Fact]
+    public void PlaybackCallback_ThrowingSubscriber_IsContainedAndNeverPropagates()
+    {
+        var fake = new FakeSquadBridgeNativeApi();
+        (SquadBridgeClient? client, _) =
+            SquadBridgeClient.TryOpen(null, _ => throw new InvalidOperationException("boom"), fake);
+
+        Exception? thrown = Record.Exception(() => fake.RaisePlayback(new short[] { 1, 2, 3 }));
+
+        Assert.Null(thrown);
+        client!.Dispose();
+    }
 }

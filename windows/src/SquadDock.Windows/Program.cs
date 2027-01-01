@@ -23,7 +23,7 @@ public static class Program
         }
 
         ComWrappersSupport.InitializeComWrappers();
-        Application.Start(_ =>
+        Application.Start(initializationParams =>
         {
             DispatcherQueueSynchronizationContext context = new(DispatcherQueue.GetForCurrentThread());
             System.Threading.SynchronizationContext.SetSynchronizationContext(context);

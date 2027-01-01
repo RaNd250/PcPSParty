@@ -17,6 +17,7 @@ internal sealed class FakeSquadBridgeNativeApi : ISquadBridgeNativeApi
 
     public bool OpenShouldFail;
     public string? OpenErrorMessage = "fake bridge refused to open";
+    public Exception? OpenThrows;
     public int CloseCallCount;
     public int FreeStringCallCount;
     private readonly HashSet<IntPtr> _liveAllocations = new();
@@ -46,6 +47,10 @@ internal sealed class FakeSquadBridgeNativeApi : ISquadBridgeNativeApi
     {
         StatusCallback = onStatus;
         PlaybackCallback = onPlayback;
+        if (OpenThrows is not null)
+        {
+            throw OpenThrows;
+        }
         if (OpenShouldFail)
         {
             errOut = OpenErrorMessage is null ? IntPtr.Zero : Allocate(OpenErrorMessage);

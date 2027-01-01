@@ -96,13 +96,34 @@ internal static class SelfTest
         }
     }
 
+    /// <summary>
+    /// Checks the actual published WinUI 3 resource output, not managed
+    /// manifest resources (<c>Assembly.GetManifestResourceNames()</c> checks
+    /// an unrelated mechanism and would pass even with a gutted UI: see
+    /// docs/csharp-port.md). In an unpackaged (<c>WindowsPackageType=None</c>)
+    /// publish, the compiled XAML/PRI index always lands as
+    /// <c>resources.pri</c> next to the executable; compiled page markup
+    /// (<c>*.xbf</c>) is embedded inside it rather than published as loose
+    /// files, so resources.pri existing and being non-empty is both necessary
+    /// and sufficient evidence that XAML compilation and resource packaging
+    /// actually ran — and it reliably fails the moment resources.pri is
+    /// deleted, which CI verifies with a dedicated negative test.
+    /// </summary>
     private static (string, bool, string) CheckXamlResourcesPresent()
     {
         try
         {
-            string[] resources = typeof(SelfTest).Assembly.GetManifestResourceNames();
-            bool ok = resources.Length > 0;
-            return ("xamlResourcesPresent", ok, ok ? string.Join(",", resources) : "no embedded resources found");
+            string priPath = Path.Combine(AppContext.BaseDirectory, "resources.pri");
+            if (!File.Exists(priPath))
+            {
+                return ("xamlResourcesPresent", false, $"resources.pri not found at {priPath}");
+            }
+            long length = new FileInfo(priPath).Length;
+            if (length <= 0)
+            {
+                return ("xamlResourcesPresent", false, $"resources.pri is empty at {priPath}");
+            }
+            return ("xamlResourcesPresent", true, $"resources.pri present ({length} bytes)");
         }
         catch (Exception ex)
         {
