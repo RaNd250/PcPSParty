@@ -40,6 +40,8 @@ SB_ERR_NOT_IN_PARTY = -10
 SB_ERR_ALREADY_IN_PARTY = -11
 SB_ERR_MIC_DISABLED = -12
 SB_ERR_PSN_FAILED = -13
+SB_ERR_BUSY = -14
+SB_ERR_CONSOLE_UNAVAILABLE = -15
 
 ERROR_TEXT = {
     SB_OK: "ok",
@@ -56,7 +58,32 @@ ERROR_TEXT = {
     SB_ERR_ALREADY_IN_PARTY: "already in a party; leave first",
     SB_ERR_MIC_DISABLED: "microphone not enabled or the visit is not live",
     SB_ERR_PSN_FAILED: "PSN did not answer the request",
+    SB_ERR_BUSY: "a QR sign-in is already running",
+    SB_ERR_CONSOLE_UNAVAILABLE: "no PS5 console is available for this join",
 }
+
+# Human text for the QR sign-in failure kinds emitted by the native bridge
+# (the stable "failure" keys of the qr_state snapshot).
+QR_FAILURE_TEXT = {
+    "invalid_request": "the sign-in request was not usable",
+    "cancelled": "the sign-in was cancelled",
+    "transport": "the network failed during the sign-in",
+    "rejected": "PSN rejected the sign-in",
+    "rate_limited": "PSN rate-limited the sign-in",
+    "unavailable": "PSN is unavailable",
+    "malformed": "PSN's reply could not be read",
+    "declined": "the approval was declined on the phone",
+    "verification_required": "PSN kept asking for verification until no code was left",
+    "expired": "the code expired before it was approved",
+    "layout_changed": "Sony's sign-in page changed; the bridge could not read it",
+}
+
+
+def qr_failure_text(kind: str | None) -> str:
+    """One-line human text for a QR sign-in failure kind."""
+    if not kind:
+        return "the sign-in failed"
+    return QR_FAILURE_TEXT.get(kind, f"the sign-in failed ({kind})")
 
 SAMPLES_PER_FRAME = 960  # 20 ms at 48 kHz, int16 mono
 
@@ -113,6 +140,32 @@ def parse_friends(text: str | None) -> list[dict] | None:
     except (TypeError, ValueError):
         return None
     return value if isinstance(value, list) else None
+
+
+def parse_invitations(text: str | None) -> list[dict] | None:
+    """Decode a native invitations snapshot; None when absent or malformed."""
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, list) else None
+
+
+def parse_qr_state(text: str | None) -> dict | None:
+    """Decode a native QR sign-in state snapshot; None when absent or malformed.
+
+    The snapshot's ``user_code`` and ``approval_url`` are secrets meant for
+    the person signing in only: display them, never log or persist them.
+    """
+    if not text:
+        return None
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def silence_frame() -> bytes:
@@ -294,10 +347,22 @@ class SquadBridge:
         lib.sb_friends_json.restype = ctypes.c_int
         lib.sb_friends_json.argtypes = [void_p, ctypes.POINTER(void_p),
                                         ctypes.POINTER(ctypes.c_char_p)]
+        lib.sb_invitations_json.restype = ctypes.c_int
+        lib.sb_invitations_json.argtypes = [void_p, ctypes.POINTER(void_p),
+                                            ctypes.POINTER(ctypes.c_char_p)]
         lib.sb_start_party.argtypes = [void_p, ctypes.c_int]
         lib.sb_start_party.restype = ctypes.c_int
         lib.sb_invite_friends.argtypes = [void_p, ctypes.c_char_p]
         lib.sb_invite_friends.restype = ctypes.c_int
+        lib.sb_qr_sign_in_start.argtypes = [void_p, ctypes.c_char_p]
+        lib.sb_qr_sign_in_start.restype = ctypes.c_int
+        lib.sb_qr_sign_in_cancel.argtypes = [void_p]
+        lib.sb_qr_state_json.restype = ctypes.c_int
+        lib.sb_qr_state_json.argtypes = [void_p, ctypes.POINTER(void_p),
+                                         ctypes.POINTER(ctypes.c_char_p)]
+        lib.sb_accept_invitation.argtypes = [void_p, ctypes.c_char_p,
+                                             ctypes.c_char_p]
+        lib.sb_accept_invitation.restype = ctypes.c_int
         lib.sb_free_string.argtypes = [void_p]
 
     @property
@@ -387,6 +452,32 @@ class SquadBridge:
         finally:
             self._lib.sb_free_string(raw)
 
+    def invitations_json(self) -> tuple[list[dict] | None, int]:
+        """Fetch incoming PSN invitations; ``(invitations, code)``.
+
+        ``invitations`` is None on failure, when ``code`` explains why. The
+        list blocks on a PSN round trip, so call it from a worker thread.
+        """
+        if self._closed or not self._handle:
+            return None, SB_ERR_NOT_OPEN
+        raw = ctypes.c_void_p()
+        err = ctypes.c_char_p()
+        try:
+            code = self._lib.sb_invitations_json(self._handle, ctypes.byref(raw),
+                                                 ctypes.byref(err))
+        except AttributeError:
+            # An older library without this symbol degrades like an error.
+            return None, SB_ERR_INTERNAL
+        if code != SB_OK or not raw:
+            return None, code if code != SB_OK else SB_ERR_INTERNAL
+        try:
+            text = ctypes.cast(raw, ctypes.c_char_p).value
+            invitations = parse_invitations(
+                text.decode("utf-8", "replace") if text else None)
+            return invitations, SB_OK if invitations is not None else SB_ERR_INTERNAL
+        finally:
+            self._lib.sb_free_string(raw)
+
     def start_party(self, *, bridge_only: bool = True) -> int:
         if self._closed:
             return SB_ERR_NOT_OPEN
@@ -397,6 +488,83 @@ class SquadBridge:
             return SB_ERR_NOT_OPEN
         return self._lib.sb_invite_friends(self._handle,
                                            account_ids_csv.encode("utf-8"))
+
+    def qr_sign_in_start(self, device_name: str | None = None) -> int:
+        """Start the QR/code-approval sign-in on a native worker thread.
+
+        The user approves a six-digit code on their phone; no password or
+        NPSSO is needed. Returns at once — track progress with :meth:`qr_state`
+        and stop with :meth:`qr_sign_in_cancel`. ``device_name`` is optional
+        (``None`` keeps the library default); an unusable name fails with
+        ``SB_ERR_INVALID_ARG`` before anything is sent. Starting does not
+        disturb a current sign-in: another account is replaced only if the
+        QR sign-in succeeds.
+        """
+        if self._closed:
+            return SB_ERR_NOT_OPEN
+        try:
+            return self._lib.sb_qr_sign_in_start(
+                self._handle,
+                device_name.encode("utf-8") if device_name is not None else None)
+        except AttributeError:
+            # An older library without QR sign-in degrades like an error.
+            return SB_ERR_INTERNAL
+
+    def qr_sign_in_cancel(self) -> None:
+        """Ask a running QR sign-in to stop; idempotent, never raises."""
+        if self._closed:
+            return
+        try:
+            self._lib.sb_qr_sign_in_cancel(self._handle)
+        except AttributeError:
+            pass  # An older library has nothing to cancel.
+
+    def qr_state(self) -> tuple[dict | None, int]:
+        """Current QR sign-in snapshot; ``(state, code)``.
+
+        ``state`` is None on failure, when ``code`` explains why. This only
+        reads bridge memory (no PSN round trip), so it is cheap enough to
+        poll. The snapshot's ``user_code``/``approval_url`` are secrets for
+        the signer only; ``active`` is false once the exchange ends, with
+        the terminal ``step`` ("signed_in" or "failed") and ``failure`` kind
+        then held for display.
+        """
+        if self._closed or not self._handle:
+            return None, SB_ERR_NOT_OPEN
+        raw = ctypes.c_void_p()
+        err = ctypes.c_char_p()
+        try:
+            code = self._lib.sb_qr_state_json(self._handle, ctypes.byref(raw),
+                                              ctypes.byref(err))
+        except AttributeError:
+            # An older library without this symbol degrades like an error.
+            return None, SB_ERR_INTERNAL
+        if code != SB_OK or not raw:
+            return None, code if code != SB_OK else SB_ERR_INTERNAL
+        try:
+            text = ctypes.cast(raw, ctypes.c_char_p).value
+            state = parse_qr_state(text.decode("utf-8", "replace") if text else None)
+            return state, SB_OK if state is not None else SB_ERR_INTERNAL
+        finally:
+            self._lib.sb_free_string(raw)
+
+    def accept_invitation(self, kind: str, session_id: str) -> int:
+        """Accept one of the listed invitations; ``(kind, session_id)``.
+
+        ``"party"`` joins the party's voice chat here (the same visit
+        :meth:`join` starts); ``"game"`` commands the account's PS5 cloud
+        console to join the session through PSN and blocks until it reports
+        back (up to about a minute plus ten seconds). Run on a worker thread:
+        both block for PSN round trips.
+        """
+        if self._closed:
+            return SB_ERR_NOT_OPEN
+        try:
+            return self._lib.sb_accept_invitation(
+                self._handle, kind.encode("utf-8"), session_id.encode("utf-8"))
+        except AttributeError:
+            # An older library without this symbol degrades like an error.
+            return SB_ERR_INTERNAL
 
     def close(self) -> None:
         if not self._closed and self._handle:

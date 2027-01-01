@@ -5,9 +5,11 @@
 #include "bridge_internal.hpp"
 #include "squadbridge.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -110,6 +112,60 @@ void test_status_json() {
   CHECK(json.find("\"you\":true") != std::string::npos);
 }
 
+void test_qr_state_json() {
+  // Never ran: inactive with default fields.
+  const auto idle =
+      squaddock::build_qr_state_json(false, libchiaking::users::QrSignInState{});
+  CHECK(idle.find("\"active\":false") != std::string::npos);
+  CHECK(idle.find("\"attempt\":0") != std::string::npos);
+  CHECK(idle.find("\"step\":\"preparing\"") != std::string::npos);
+  CHECK(idle.find("\"user_code\":\"\"") != std::string::npos);
+  CHECK(idle.find("\"approval_url\":\"\"") != std::string::npos);
+  CHECK(idle.find("\"expires_at\":0") != std::string::npos);
+  CHECK(idle.find("\"failure\":null") != std::string::npos);
+
+  // Awaiting approval: the code, URL and expiry are present.
+  const libchiaking::users::QrSignInState awaiting(
+      2u, libchiaking::users::QrSignInStep::awaiting_approval,
+      libchiaking::SecretString("https://sign-in.sony.com/approval?x=1&y=2"),
+      libchiaking::SecretString("123456"),
+      std::chrono::system_clock::time_point{std::chrono::milliseconds(
+          1735689600123)},
+      std::nullopt);
+  const auto json = squaddock::build_qr_state_json(true, awaiting);
+  CHECK(json.find("\"active\":true") != std::string::npos);
+  CHECK(json.find("\"attempt\":2") != std::string::npos);
+  CHECK(json.find("\"step\":\"awaiting_approval\"") != std::string::npos);
+  CHECK(json.find("\"user_code\":\"123456\"") != std::string::npos);
+  CHECK(json.find("\"expires_at\":1735689600123") != std::string::npos);
+  CHECK(json.find("\"failure\":null") != std::string::npos);
+  CHECK(json.find("https://sign-in.sony.com/approval?x=1&y=2") !=
+        std::string::npos);
+
+  // Failed with a kind: the stable failure key is present.
+  const libchiaking::users::QrSignInState failed(
+      1u, libchiaking::users::QrSignInStep::failed,
+      libchiaking::SecretString{}, libchiaking::SecretString{}, std::nullopt,
+      libchiaking::users::SignInErrorKind::declined);
+  const auto failed_json = squaddock::build_qr_state_json(false, failed);
+  CHECK(failed_json.find("\"step\":\"failed\"") != std::string::npos);
+  CHECK(failed_json.find("\"failure\":\"declined\"") != std::string::npos);
+
+  // Step and failure names are stable keys.
+  CHECK(squaddock::qr_step_name(
+            libchiaking::users::QrSignInStep::signed_in) == "signed_in");
+  CHECK(squaddock::qr_step_name(
+            libchiaking::users::QrSignInStep::signing_in) == "signing_in");
+  CHECK(squaddock::qr_failure_name(
+            libchiaking::users::SignInErrorKind::verification_required) ==
+        "verification_required");
+  CHECK(squaddock::qr_failure_name(
+            libchiaking::users::SignInErrorKind::transport) == "transport");
+  CHECK(squaddock::qr_failure_name(
+            libchiaking::users::SignInErrorKind::layout_changed) ==
+        "layout_changed");
+}
+
 void test_c_abi_null_safety() {
   sb_close(nullptr);
   sb_sign_out(nullptr);
@@ -135,9 +191,23 @@ void test_c_abi_null_safety() {
   CHECK(sb_friends_json(nullptr, &friends, &err) == SB_ERR_NOT_OPEN);
   CHECK(friends == nullptr);
   CHECK(sb_friends_json(nullptr, nullptr, nullptr) == SB_ERR_NOT_OPEN);
+  char* invitations = reinterpret_cast<char*>(1);
+  CHECK(sb_invitations_json(nullptr, &invitations, &err) == SB_ERR_NOT_OPEN);
+  CHECK(invitations == nullptr);
+  CHECK(sb_invitations_json(nullptr, nullptr, nullptr) == SB_ERR_NOT_OPEN);
   CHECK(sb_start_party(nullptr, 1) == SB_ERR_NOT_OPEN);
   CHECK(sb_invite_friends(nullptr, "1") == SB_ERR_INVALID_ARG);
   CHECK(sb_invite_friends(nullptr, nullptr) == SB_ERR_INVALID_ARG);
+  CHECK(sb_qr_sign_in_start(nullptr, "name") == SB_ERR_NOT_OPEN);
+  CHECK(sb_qr_sign_in_start(nullptr, nullptr) == SB_ERR_NOT_OPEN);
+  sb_qr_sign_in_cancel(nullptr);  // must not crash
+  char* qrjson = reinterpret_cast<char*>(1);
+  CHECK(sb_qr_state_json(nullptr, &qrjson, &err) == SB_ERR_NOT_OPEN);
+  CHECK(qrjson == nullptr);
+  CHECK(sb_qr_state_json(nullptr, nullptr, nullptr) == SB_ERR_NOT_OPEN);
+  CHECK(sb_accept_invitation(nullptr, "game", "1") == SB_ERR_NOT_OPEN);
+  CHECK(sb_accept_invitation(nullptr, nullptr, "1") == SB_ERR_NOT_OPEN);
+  CHECK(sb_accept_invitation(nullptr, "game", nullptr) == SB_ERR_NOT_OPEN);
 }
 
 void test_open_flow() {
@@ -163,11 +233,40 @@ void test_open_flow() {
   CHECK(sb_friends_json(bridge, &frjson, &frerr) == SB_ERR_NOT_SIGNED_IN);
   CHECK(frjson == nullptr);
   CHECK(frerr != nullptr);
+  const char* inerr = nullptr;
+  char* injson = reinterpret_cast<char*>(1);
+  CHECK(sb_invitations_json(bridge, &injson, &inerr) == SB_ERR_NOT_SIGNED_IN);
+  CHECK(injson == nullptr);
+  CHECK(inerr != nullptr);
   CHECK(sb_start_party(bridge, 1) == SB_ERR_NOT_SIGNED_IN);
   CHECK(sb_invite_friends(bridge, "1") == SB_ERR_NOT_SIGNED_IN);
   CHECK(sb_invite_friends(bridge, "") == SB_ERR_INVALID_ARG);
   CHECK(sb_invite_friends(bridge, "abc") == SB_ERR_INVALID_ARG);
   CHECK(sb_invite_friends(bridge, nullptr) == SB_ERR_INVALID_ARG);
+  // QR sign-in: the state is readable without any exchange running, cancel
+  // is a safe no-op, and a bad device name is refused before a worker runs
+  // (all of this stays off the network).
+  char* qrjson = reinterpret_cast<char*>(1);
+  CHECK(sb_qr_state_json(bridge, &qrjson, &err) == SB_OK);
+  CHECK(qrjson != nullptr);
+  if (qrjson != nullptr) {
+    CHECK(std::strstr(qrjson, "\"active\":false") != nullptr);
+    CHECK(std::strstr(qrjson, "\"step\":\"preparing\"") != nullptr);
+    sb_free_string(qrjson);
+  }
+  sb_qr_sign_in_cancel(bridge);
+  CHECK(sb_qr_sign_in_start(bridge, "") == SB_ERR_INVALID_ARG);
+  CHECK(sb_qr_sign_in_start(bridge, std::string(65, 'x').c_str()) ==
+        SB_ERR_INVALID_ARG);
+  CHECK(sb_qr_sign_in_start(bridge, "\x01" "bad") == SB_ERR_INVALID_ARG);
+  // Accepting is fail-closed while signed out, with no PSN call.
+  CHECK(sb_accept_invitation(bridge, "game", "session-1") ==
+        SB_ERR_NOT_SIGNED_IN);
+  CHECK(sb_accept_invitation(bridge, "party", "session-1") ==
+        SB_ERR_NOT_SIGNED_IN);
+  CHECK(sb_accept_invitation(bridge, "bogus", "session-1") ==
+        SB_ERR_INVALID_ARG);
+  CHECK(sb_accept_invitation(bridge, "game", "") == SB_ERR_INVALID_ARG);
   char* json = sb_status_json(bridge);
   CHECK(json != nullptr);
   if (json != nullptr) {
@@ -204,6 +303,9 @@ void test_injected_factory_sign_in_fails_offline() {
   auto friends = bridge.friends_json();
   CHECK(!friends.has_value());
   if (!friends) CHECK_EQ(friends.error(), SB_ERR_NOT_SIGNED_IN);
+  auto invitations = bridge.invitations_json();
+  CHECK(!invitations.has_value());
+  if (!invitations) CHECK_EQ(invitations.error(), SB_ERR_NOT_SIGNED_IN);
   CHECK_EQ(bridge.start_party(true), SB_ERR_NOT_SIGNED_IN);
   CHECK_EQ(bridge.invite_friends("1"), SB_ERR_NOT_SIGNED_IN);
   CHECK_EQ(bridge.invite_friends(" 1 , 2 "), SB_ERR_NOT_SIGNED_IN);
@@ -217,14 +319,62 @@ void test_injected_factory_sign_in_fails_offline() {
   CHECK(json.find("\"party\":null") != std::string::npos);
 }
 
+void test_qr_sign_in_fails_offline() {
+  RefusingHttp http;
+  NoCrypto crypto;
+  pf::DefaultPlatformFactory factory{
+      pf::PlatformProviders{.crypto = &crypto, .http = &http}};
+  squaddock::BridgeCallbacks callbacks;
+  auto created = squaddock::Bridge::create(std::move(callbacks), &factory);
+  CHECK(created.has_value());
+  if (!created) return;
+  auto& bridge = **created;
+
+  // The default device name is usable; the exchange then fails at the first
+  // request against the refusing provider, never reaching a real network.
+  CHECK_EQ(bridge.qr_sign_in_start(std::nullopt), SB_OK);
+  // While the worker runs, a second start is refused as busy (the worker
+  // may also have finished already against the fast-refusing provider; both
+  // outcomes are valid, the lifecycle assertions below are not).
+  const int second = bridge.qr_sign_in_start(std::nullopt);
+  CHECK(second == SB_ERR_BUSY || second == SB_OK);
+  // Wait for the worker to reach a terminal snapshot (bounded, no hang).
+  std::string state_json;
+  for (int i = 0; i < 3000; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto snap = bridge.qr_state_json();
+    if (snap && snap->find("\"active\":false") != std::string::npos) {
+      state_json = *snap;
+      break;
+    }
+  }
+  CHECK(!state_json.empty());
+  CHECK(state_json.find("\"step\":\"failed\"") != std::string::npos);
+  CHECK(state_json.find("\"active\":false") != std::string::npos);
+  CHECK(!bridge.is_signed_in());
+  // After the exchange ended, starting again is allowed (not busy) and the
+  // state remains readable.
+  CHECK_EQ(bridge.qr_sign_in_start(std::nullopt), SB_OK);
+  for (int i = 0; i < 3000; ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    const auto snap = bridge.qr_state_json();
+    if (snap && snap->find("\"active\":false") != std::string::npos) break;
+  }
+  const auto final_state = bridge.qr_state_json();
+  CHECK(final_state.has_value());
+  CHECK(!bridge.is_signed_in());
+}
+
 }  // namespace
 
 int main() {
   test_pure_helpers();
   test_status_json();
+  test_qr_state_json();
   test_c_abi_null_safety();
   test_open_flow();
   test_injected_factory_sign_in_fails_offline();
+  test_qr_sign_in_fails_offline();
   if (failures == 0) {
     std::printf("squaddock_bridge_test: all checks passed\n");
     return 0;

@@ -52,6 +52,8 @@ enum {
   SB_ERR_ALREADY_IN_PARTY = -11, /* leave before joining another party */
   SB_ERR_MIC_DISABLED = -12,     /* microphone not enabled or visit not live */
   SB_ERR_PSN_FAILED = -13,       /* PSN did not answer or refused the call */
+  SB_ERR_BUSY = -14,             /* a QR sign-in is already running */
+  SB_ERR_CONSOLE_UNAVAILABLE = -15, /* no PS5 console available for the join */
 };
 
 typedef struct SbBridge SbBridge;
@@ -78,6 +80,36 @@ void SQUADBRIDGE_API sb_sign_out(SbBridge* bridge);
 int SQUADBRIDGE_API sb_is_signed_in(SbBridge* bridge);
 /* 1 when party voice can be used with this build and platform, else 0. */
 int SQUADBRIDGE_API sb_party_available(SbBridge* bridge);
+
+/* QR/code-approval sign-in (chiaki-ng-core's sign_in_with_qr): the user
+   approves a six-digit code on their phone; no password or NPSSO is needed.
+   sb_qr_sign_in_start runs the blocking exchange on a bridge worker thread
+   and returns at once; SB_ERR_BUSY when a QR sign-in is already running.
+   device_name is optional (NULL keeps the library default); an empty or
+   otherwise unusable name fails with SB_ERR_INVALID_ARG before anything is
+   sent. Starting does not disturb a current sign-in: another account is
+   replaced only if the QR sign-in succeeds, and sb_sign_out or a new
+   sb_sign_in_npsso cancels a running QR sign-in. sb_qr_sign_in_cancel asks
+   a running sign-in to stop; it is idempotent and does nothing when none
+   runs. Track progress with sb_qr_state_json; the exchange ends there as
+   "step":"signed_in" or "step":"failed". */
+int SQUADBRIDGE_API sb_qr_sign_in_start(SbBridge* bridge,
+                                        const char* device_name);
+void SQUADBRIDGE_API sb_qr_sign_in_cancel(SbBridge* bridge);
+
+/* JSON snapshot of the QR sign-in state; same threading and error policy
+   as sb_friends_json. On SB_OK, *json_out is a heap-allocated JSON object
+   (free with sb_free_string), stable keys:
+   {"active":true|false,"attempt":<n, counted from 1 per code>,
+    "step":"preparing"|"awaiting_approval"|"signing_in"|"signed_in"|"failed",
+    "user_code":"<six digits or empty>","approval_url":"<url or empty>",
+    "expires_at":<epoch milliseconds or 0>,"failure":"<kind or null>"}
+   "active" is false when no exchange is running and the remaining fields
+   hold the last snapshot (defaults when none ever ran). The user code and
+   approval URL are secrets meant for the person signing in only: show them
+   to that person, never log or persist them. */
+int SQUADBRIDGE_API sb_qr_state_json(SbBridge* bridge, char** json_out,
+                                     const char** err_out);
 
 /* party_id is the numeric party id string from the party invite.
    bridge_only != 0 restricts the visit to PlayStation's bridge relays and
@@ -115,6 +147,33 @@ void SQUADBRIDGE_API sb_free_string(char* text);
    a static message explaining why (the same policy as sb_open's err_out). */
 int SQUADBRIDGE_API sb_friends_json(SbBridge* bridge, char** json_out,
                                     const char** err_out);
+
+/* Lists the incoming invitations (game sessions and parties) the signed-in
+   account received from PSN. Same threading and error policy as
+   sb_friends_json. On SB_OK, *json_out is a heap-allocated JSON array
+   (free with sb_free_string), stable keys:
+   [{"kind":"game"|"party","session_id":"<id>","inviter":"<name or empty>",
+     "session_name":"<name or empty>","sent":<epoch milliseconds>,
+     "players":<n>,"max_players":<n, 0 when unknown>,"unread":true|false,
+     "joining":"joinable"|"already_joined"|"full"|"cannot_join"}] */
+int SQUADBRIDGE_API sb_invitations_json(SbBridge* bridge, char** json_out,
+                                        const char** err_out);
+
+/* Accepts one of the incoming invitations sb_invitations_json listed.
+   kind is "game" or "party" and session_id that invitation's session id.
+   "party" joins the party's voice chat here — the same visit sb_join
+   starts (SB_ERR_ALREADY_IN_PARTY while another visit is active,
+   SB_ERR_PARTY_UNAVAILABLE when this build lacks party voice). "game"
+   commands the account's PS5 cloud console to join the session through
+   PSN and blocks until the console reports back: up to about a minute to
+   find a cloud console plus ten seconds for the join command. Run either
+   on a worker thread; both block for PSN round trips. Failures:
+   SB_ERR_CONSOLE_UNAVAILABLE when no console can take the command,
+   SB_ERR_JOIN_REFUSED when PSN or the console refuses, SB_ERR_INVALID_PARTY
+   when the session is gone, full or otherwise unjoinable, SB_ERR_PSN_FAILED
+   on timeout or transport failure. */
+int SQUADBRIDGE_API sb_accept_invitation(SbBridge* bridge, const char* kind,
+                                         const char* session_id);
 
 /* Starts a new invite-only party with the signed-in user as its first
    member and voice chat on, and joins it as the active visit. The party's

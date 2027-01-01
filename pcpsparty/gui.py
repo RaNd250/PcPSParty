@@ -211,11 +211,49 @@ class PartyWindow:
         self.party_signin = ttk.Button(npsso_row, text="Sign in",
                                        command=self.party_sign_in, state="disabled")
         self.party_signin.pack(side="left", padx=4)
+        self.party_qr_signin = ttk.Button(npsso_row, text="Sign in (code)",
+                                          command=self.party_qr_sign_in_clicked,
+                                          state="disabled")
+        self.party_qr_signin.pack(side="left", padx=4)
         self.party_signout = ttk.Button(npsso_row, text="Sign out",
                                         command=self.party_sign_out, state="disabled")
         self.party_signout.pack(side="left", padx=4)
+        # QR/code-approval sign-in panel: hidden until an exchange runs. The
+        # code and approval URL are secrets shown to the signer only; they
+        # are never logged or persisted.
+        self.party_qr_frame = ttk.LabelFrame(party_frame, text="Sign-in code approval",
+                                             padding=4)
+        self.party_qr_display = tk.StringVar(value="")
+        tk.Label(self.party_qr_frame, textvariable=self.party_qr_display,
+                 font=("TkDefaultFont", 16, "bold"), anchor="w").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=4)
+        self.party_qr_hint = tk.StringVar(value="")
+        ttk.Label(self.party_qr_frame, textvariable=self.party_qr_hint,
+                  wraplength=560).grid(row=1, column=0, columnspan=3,
+                                       sticky="w", padx=4)
+        self.party_qr_url = tk.StringVar(value="")
+        ttk.Label(self.party_qr_frame, textvariable=self.party_qr_url,
+                  wraplength=560).grid(row=2, column=0, columnspan=3,
+                                       sticky="w", padx=4)
+        qr_buttons = ttk.Frame(self.party_qr_frame)
+        qr_buttons.grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
+        self.party_qr_open = ttk.Button(qr_buttons, text="Open approval page",
+                                        command=self.party_qr_open_clicked,
+                                        state="disabled")
+        self.party_qr_open.pack(side="left", padx=4)
+        self.party_qr_copy = ttk.Button(qr_buttons, text="Copy code",
+                                        command=self.party_qr_copy_code,
+                                        state="disabled")
+        self.party_qr_copy.pack(side="left", padx=4)
+        self.party_qr_cancel = ttk.Button(qr_buttons, text="Cancel sign-in",
+                                          command=self.party_qr_cancel_clicked,
+                                          state="disabled")
+        self.party_qr_cancel.pack(side="left", padx=4)
+        self.party_qr_active = False
+        self.party_qr_state = None
+        self.party_qr_frame.grid_remove()
         join_row = ttk.Frame(party_frame)
-        join_row.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        join_row.grid(row=2, column=0, sticky="ew", pady=(6, 0))
         ttk.Label(join_row, text="Party ID:").pack(side="left")
         self.party_id = ttk.Entry(join_row, width=16)
         self.party_id.pack(side="left", padx=4)
@@ -232,7 +270,7 @@ class PartyWindow:
                                        command=self.party_create_clicked, state="disabled")
         self.party_create.pack(side="left", padx=4)
         mic_row = ttk.Frame(party_frame)
-        mic_row.grid(row=2, column=0, sticky="ew", pady=(6, 0))
+        mic_row.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         self.party_mic = ttk.Button(mic_row, text="Enable mic",
                                     command=self.party_enable_mic, state="disabled")
         self.party_mic.pack(side="left", padx=4)
@@ -247,8 +285,9 @@ class PartyWindow:
             mic_row, text="Party speaker: off",
             command=self.party_speaker_clicked, state="disabled")
         self.party_speaker_button.pack(side="left", padx=4)
-        friends_frame = ttk.LabelFrame(party_frame, text="PSN friends", padding=4)
-        friends_frame.grid(row=3, column=0, sticky="ew", pady=(6, 0))
+        friends_frame = ttk.LabelFrame(party_frame, text="PSN friends & invites",
+                                       padding=4)
+        friends_frame.grid(row=4, column=0, sticky="ew", pady=(6, 0))
         friends_frame.columnconfigure(0, weight=1)
         friends_buttons = ttk.Frame(friends_frame)
         friends_buttons.grid(row=0, column=0, sticky="w")
@@ -260,6 +299,10 @@ class PartyWindow:
             friends_buttons, text="Invite selected",
             command=self.party_invite_clicked, state="disabled")
         self.party_invite.pack(side="left", padx=4)
+        self.party_refresh_invites = ttk.Button(
+            friends_buttons, text="Refresh invites",
+            command=self.party_refresh_invites_clicked, state="disabled")
+        self.party_refresh_invites.pack(side="left", padx=4)
         self.friends_note = tk.StringVar(value="Load the friends list after signing in.")
         ttk.Label(friends_buttons, textvariable=self.friends_note,
                   wraplength=560).pack(side="left", padx=8)
@@ -274,21 +317,49 @@ class PartyWindow:
         self.friends_tree.column("status", width=80)
         self.friends_tree.column("playing", width=240)
         self.party_friend_ids = {}
+        self.party_invite_items = {}  # invites_tree iid -> invitation dict
+        invites_buttons = ttk.Frame(friends_frame)
+        invites_buttons.grid(row=2, column=0, sticky="w", pady=(6, 0))
+        self.party_accept_invite = ttk.Button(
+            invites_buttons, text="Accept selected",
+            command=self.party_accept_invite_clicked, state="disabled")
+        self.party_accept_invite.pack(side="left", padx=4)
+        self.invites_note = tk.StringVar(
+            value="Load incoming invites after signing in.")
+        ttk.Label(invites_buttons, textvariable=self.invites_note,
+                  wraplength=560).pack(side="left", padx=8)
+        self.invites_tree = ttk.Treeview(
+            friends_frame, columns=("kind", "from", "session", "players", "join"),
+            height=4, selectmode="browse")
+        self.invites_tree.bind("<Double-Button-1>",
+                               lambda _e: self.party_accept_invite_clicked())
+        self.invites_tree.grid(row=3, column=0, sticky="ew", pady=(4, 0))
+        self.invites_tree.heading("kind", text="Type")
+        self.invites_tree.heading("from", text="From")
+        self.invites_tree.heading("session", text="Session")
+        self.invites_tree.heading("players", text="Players")
+        self.invites_tree.heading("join", text="Join")
+        self.invites_tree.column("kind", width=60)
+        self.invites_tree.column("from", width=140)
+        self.invites_tree.column("session", width=260)
+        self.invites_tree.column("players", width=70)
+        self.invites_tree.column("join", width=80)
         self.party_status = tk.StringVar(value="Native bridge not loaded")
         ttk.Label(party_frame, textvariable=self.party_status,
-                  wraplength=820).grid(row=4, column=0, sticky="w", padx=4, pady=(6, 0))
+                  wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(6, 0))
         self.party_audio_status = tk.StringVar(value="capture off • speaker off")
         ttk.Label(party_frame, textvariable=self.party_audio_status,
-                  wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(2, 0))
+                  wraplength=820).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
         ttk.Label(
             party_frame,
-            text="Research build: paste an NPSSO from playstation.net (Sign-in Security "
-                 "\u2192 Generate). It is held in memory only, never logged or saved. "
+            text="Research build: sign in with a six-digit code approved on your phone "
+                 "(no password), or paste an NPSSO from playstation.net (Sign-in Security "
+                 "\u2192 Generate). Both are held in memory only, never logged or saved. "
                  "Not a Sony-sanctioned integration. Microphone capture runs only "
                  "after Enable mic and stops on Mute/Leave; party audio plays only "
-                 "while the speaker is on. Friends are fetched live from PSN and "
-                 "shown in memory only.",
-            wraplength=820).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
+                 "while the speaker is on. Friends and invites are fetched live from "
+                 "PSN and shown in memory only.",
+            wraplength=820).grid(row=7, column=0, sticky="w", padx=4, pady=(2, 0))
         self.party_bridge = None
         self.party_busy = False
         self.party_note = ""
@@ -545,7 +616,8 @@ class PartyWindow:
         if self.party_bridge is None:
             self.party_status.set(f"Native bridge unavailable — {reason}")
             return
-        self.party_status.set("Native bridge loaded. Sign in with an NPSSO to start.")
+        self.party_status.set("Native bridge loaded. Sign in with a code or an "
+                              "NPSSO to start.")
 
     def _party_playback(self, data: bytes) -> None:
         """Native playback thread -> speaker sink; never touches the bridge."""
@@ -553,7 +625,7 @@ class PartyWindow:
         if sink is not None:
             sink.push(data)
 
-    def _party_call(self, action, on_ok=None):
+    def _party_call(self, action, on_ok=None, event="friends"):
         if self.party_busy or self.party_bridge is None or self.exiting:
             return
         self.party_busy = True
@@ -572,7 +644,7 @@ class PartyWindow:
                 self.party_events.put(("code", code))
                 return
             if code == squadbridge.SB_OK and isinstance(result, list):
-                self.party_events.put(("friends", result))
+                self.party_events.put((event, result))
             if code == squadbridge.SB_OK and on_ok is not None:
                 try:
                     on_ok()  # local follow-up (e.g. start a voice session)
@@ -598,6 +670,8 @@ class PartyWindow:
                     self.party_note = ""
                 elif kind == "friends":
                     self._render_friends(value)
+                elif kind == "invitations":
+                    self._render_invitations(value)
                 elif kind == "code":
                     self.party_busy = False
                     if value != squadbridge.SB_OK:
@@ -607,6 +681,7 @@ class PartyWindow:
                     self.party_note = f"bridge error — {value}"
         except queue.Empty:
             pass
+        self._poll_qr_state()
         cap = self.party_capture
         if cap is not None and not cap.running and cap.error and not self.party_note:
             self.party_note = f"capture stopped — {cap.error}"
@@ -636,6 +711,13 @@ class PartyWindow:
         party = status.get("party") or {}
         live = party.get("stage") == "live"
         mic_on = live and not party.get("microphone_muted", True)
+        # NPSSO sign-in is only offered while signed out; the code-approval
+        # sign-in may start any time (it replaces the session on success),
+        # but never while another call holds the bridge or one is running.
+        self.party_signin.configure(
+            state="normal" if not signed_in and not busy else "disabled")
+        self.party_qr_signin.configure(
+            state="normal" if not busy and not self.party_qr_active else "disabled")
         self.party_signout.configure(
             state="normal" if signed_in and not busy else "disabled")
         self.party_join.configure(
@@ -645,6 +727,10 @@ class PartyWindow:
         self.party_create.configure(
             state="normal" if signed_in and not party and not busy else "disabled")
         self.party_refresh_friends.configure(
+            state="normal" if signed_in and not busy else "disabled")
+        self.party_refresh_invites.configure(
+            state="normal" if signed_in and not busy else "disabled")
+        self.party_accept_invite.configure(
             state="normal" if signed_in and not busy else "disabled")
         self.party_invite.configure(
             state="normal" if live and not busy and self.party_friend_ids
@@ -662,12 +748,130 @@ class PartyWindow:
                   "Party speaker: on" if speaker_on else "Party speaker: off"),
             state="normal" if (live or speaker_on) and not busy else "disabled")
 
+    # --- QR / code-approval sign-in -------------------------------------
+    # The native bridge runs the blocking exchange on its own worker thread;
+    # the GUI polls sb_qr_state_json (bridge memory only, no PSN round trip)
+    # and renders the six-digit code and approval URL for the signer. The
+    # code and URL are secrets shown to the signer only — never logged.
+
+    def party_qr_sign_in_clicked(self):
+        bridge = self.party_bridge
+        if bridge is None or self.party_busy or self.party_qr_active:
+            return
+        code = bridge.qr_sign_in_start()
+        if code == squadbridge.SB_OK:
+            self.party_note = ""
+        elif code == squadbridge.SB_ERR_BUSY:
+            self.party_note = "A QR sign-in is already running."
+        else:
+            self.party_note = squadbridge.error_text(code)
+
+    def party_qr_cancel_clicked(self):
+        bridge = self.party_bridge
+        if bridge is None:
+            return
+        bridge.qr_sign_in_cancel()
+        self.party_note = "Cancelling the QR sign-in…"
+
+    def party_qr_open_clicked(self):
+        url = self.party_qr_url.get().strip()
+        if not url:
+            return
+        try:
+            opened = bool(webbrowser.open(url, new=2))
+        except (OSError, webbrowser.Error):
+            opened = False
+        if opened:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(url)
+            self.party_note = ("Browser unavailable — approval URL copied to the "
+                               "clipboard. Open it on your phone.")
+        except tk.TclError:
+            self.party_note = "Could not open a browser for the approval URL."
+
+    def party_qr_copy_code(self):
+        code = str((self.party_qr_state or {}).get("user_code") or "")
+        if not code:
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(code)
+            self.party_note = "Code copied to the clipboard."
+        except tk.TclError:
+            self.party_note = "Could not copy the code."
+
+    def _poll_qr_state(self):
+        """Refresh the QR sign-in panel from the native state snapshot.
+
+        Runs on the Tk thread while the bridge is not busy: qr_state_json
+        only reads bridge memory, so it is cheap for the 300 ms timer. The
+        panel appears while an exchange runs and shows the terminal step once
+        it ends; the code and URL are never logged.
+        """
+        bridge = self.party_bridge
+        if bridge is None or self.party_busy or self.exiting:
+            return
+        try:
+            state, code = bridge.qr_state()
+        except Exception:
+            return
+        if code != squadbridge.SB_OK or not isinstance(state, dict):
+            return
+        if not state.get("active"):
+            if self.party_qr_active:  # the exchange just ended
+                self.party_qr_active = False
+                step = state.get("step")
+                if step == "signed_in":
+                    self.party_note = "QR sign-in complete — welcome."
+                else:
+                    self.party_note = ("QR sign-in failed — "
+                                       + squadbridge.qr_failure_text(
+                                           state.get("failure")))
+                self.party_qr_frame.grid_remove()
+                self.party_qr_display.set("")
+                self.party_qr_hint.set("")
+                self.party_qr_url.set("")
+                self.party_qr_state = None
+                self.party_qr_open.configure(state="disabled")
+                self.party_qr_copy.configure(state="disabled")
+                self.party_qr_cancel.configure(state="disabled")
+            return
+        # An exchange is running: show its panel and current step.
+        self.party_qr_active = True
+        self.party_qr_state = state
+        self.party_qr_frame.grid(row=1, column=0, sticky="ew", pady=(6, 0))
+        step = state.get("step")
+        hint = ""
+        if step == "awaiting_approval":
+            user_code = str(state.get("user_code") or "")
+            self.party_qr_display.set(user_code or "Waiting for approval…")
+            self.party_qr_url.set(str(state.get("approval_url") or ""))
+            expires = state.get("expires_at") or 0
+            if expires:
+                stamp = time.strftime("%H:%M:%S", time.localtime(expires / 1000))
+                hint = (f"Approve on your phone before {stamp}; this window "
+                        "signs you in as soon as you do.")
+        elif step == "preparing":
+            self.party_qr_display.set("Preparing the sign-in code…")
+        elif step == "signing_in":
+            self.party_qr_display.set("Code approved — signing in…")
+        else:
+            self.party_qr_display.set("Signing in…")
+        self.party_qr_hint.set(hint)
+        awaiting = step == "awaiting_approval"
+        self.party_qr_open.configure(state="normal" if awaiting else "disabled")
+        self.party_qr_copy.configure(state="normal" if awaiting else "disabled")
+        self.party_qr_cancel.configure(state="normal")
+
     def party_sign_in(self):
         npsso = self.party_npsso.get().strip()
         self.party_npsso.delete(0, tk.END)  # in memory only; never persisted
         if not npsso:
             self.party_note = ("Paste an NPSSO first (playstation.net → Sign-in "
-                               "Security → Generate).")
+                               "Security → Generate), or use 'Sign in (code)' "
+                               "and approve the code on your phone.")
             return
         self.party_last_status = None
         bridge = self.party_bridge
@@ -678,6 +882,20 @@ class PartyWindow:
         self.friends_tree.delete(*self.friends_tree.get_children())
         self.party_friend_ids.clear()
         self.friends_note.set("Load the friends list after signing in.")
+        self.invites_tree.delete(*self.invites_tree.get_children())
+        self.party_invite_items.clear()
+        self.invites_note.set("Load incoming invites after signing in.")
+        # Signing out also cancels a running QR exchange on the native side;
+        # drop the panel now so its terminal snapshot raises no stale note.
+        self.party_qr_active = False
+        self.party_qr_state = None
+        self.party_qr_frame.grid_remove()
+        self.party_qr_display.set("")
+        self.party_qr_hint.set("")
+        self.party_qr_url.set("")
+        self.party_qr_open.configure(state="disabled")
+        self.party_qr_copy.configure(state="disabled")
+        self.party_qr_cancel.configure(state="disabled")
         self._stop_party_capture()
         self._stop_party_speaker()
         bridge = self.party_bridge
@@ -730,6 +948,63 @@ class PartyWindow:
                         friend.get("playing") or ""))
             self.party_friend_ids[iid] = account_id
         self.friends_note.set(f"{len(self.party_friend_ids)} friends loaded.")
+
+    def party_refresh_invites_clicked(self):
+        bridge = self.party_bridge
+        self.invites_note.set("Loading PSN invitations…")
+        self._party_call(bridge.invitations_json, event="invitations")
+
+    def _render_invitations(self, invitations):
+        self.invites_tree.delete(*self.invites_tree.get_children())
+        self.party_invite_items.clear()
+        join_text = {
+            "joinable": "yes",
+            "already_joined": "already in",
+            "full": "full",
+            "cannot_join": "no",
+        }
+        for invitation in invitations:
+            if not isinstance(invitation, dict):
+                continue
+            kind = "party" if invitation.get("kind") == "party" else "game"
+            inviter = invitation.get("inviter") or "?"
+            session = (invitation.get("session_name")
+                       or invitation.get("session_id") or "?")
+            players = invitation.get("players") or 0
+            maximum = invitation.get("max_players") or 0
+            players_text = f"{players}/{maximum}" if maximum else str(players)
+            joining = join_text.get(str(invitation.get("joining")), "?")
+            iid = self.invites_tree.insert(
+                "", tk.END, values=(kind, inviter, session, players_text, joining))
+            self.party_invite_items[iid] = invitation
+        count = len(self.invites_tree.get_children())
+        self.invites_note.set(f"{count} invitation(s) loaded.")
+
+    def party_accept_invite_clicked(self):
+        selected = self.invites_tree.selection()
+        if not selected:
+            self.invites_note.set("Select an invitation to accept first.")
+            return
+        invitation = self.party_invite_items.get(selected[0])
+        if not isinstance(invitation, dict):
+            return
+        if invitation.get("joining") != "joinable":
+            self.invites_note.set("This invitation cannot be joined right now.")
+            return
+        kind = "party" if invitation.get("kind") == "party" else "game"
+        session_id = str(invitation.get("session_id") or "")
+        if not session_id:
+            self.invites_note.set("This invitation carries no session id.")
+            return
+        bridge = self.party_bridge
+        if kind == "party":
+            self.invites_note.set("Joining the party…")
+            self._stop_party_capture()
+            self._stop_party_speaker()
+        else:
+            self.invites_note.set("Accepting — asking the PS5 cloud console to "
+                                  "join; this can take up to a minute…")
+        self._party_call(lambda: bridge.accept_invitation(kind, session_id))
 
     def party_create_clicked(self):
         bridge = self.party_bridge

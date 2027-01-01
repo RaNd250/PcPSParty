@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #include "bridge_internal.hpp"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <random>
+#include <string>
 #include <utility>
 
 namespace squaddock {
@@ -77,6 +79,38 @@ int map_unanswered(const users::Unanswered& failure) {
       // remote_play_access_missing, old_service_refused: one opaque code.
       return SB_ERR_PSN_FAILED;
   }
+}
+
+// Maps an invitation join failure onto the C result codes. The session's
+// own state (gone, full, unjoinable) reads as an unusable party; a missing
+// console gets its own code; everything PSN-side stays opaque.
+int map_invitation_join_failure(
+    const consoles::InvitationJoinFailure& failure) {
+  using Reason = consoles::InvitationJoinFailure::Reason;
+  switch (failure.reason) {
+    case Reason::no_cloud_console:
+    case Reason::console_unavailable:
+      return SB_ERR_CONSOLE_UNAVAILABLE;
+    case Reason::already_joined:
+      return SB_ERR_ALREADY_IN_PARTY;
+    case Reason::full:
+    case Reason::cannot_join:
+    case Reason::session_ended:
+    case Reason::invalid_session:
+      return SB_ERR_INVALID_PARTY;
+    case Reason::refused:
+      return SB_ERR_JOIN_REFUSED;
+    case Reason::failed:
+    case Reason::timed_out:
+      return SB_ERR_PSN_FAILED;
+    case Reason::cancelled:
+      // Nothing through this ABI cancels a join; only an internal fault.
+      return SB_ERR_INTERNAL;
+    case Reason::unanswered:
+      return failure.unanswered ? map_unanswered(*failure.unanswered)
+                                : SB_ERR_PSN_FAILED;
+  }
+  return SB_ERR_PSN_FAILED;
 }
 
 }  // namespace
@@ -212,6 +246,83 @@ std::string build_status_json(bool signed_in, bool microphone_enabled,
   return json;
 }
 
+std::string qr_step_name(users::QrSignInStep step) {
+  switch (step) {
+    case users::QrSignInStep::preparing:
+      return "preparing";
+    case users::QrSignInStep::awaiting_approval:
+      return "awaiting_approval";
+    case users::QrSignInStep::signing_in:
+      return "signing_in";
+    case users::QrSignInStep::signed_in:
+      return "signed_in";
+    case users::QrSignInStep::failed:
+      return "failed";
+  }
+  return "failed";
+}
+
+std::string qr_failure_name(users::SignInErrorKind kind) {
+  switch (kind) {
+    case users::SignInErrorKind::invalid_request:
+      return "invalid_request";
+    case users::SignInErrorKind::cancelled:
+      return "cancelled";
+    case users::SignInErrorKind::transport:
+      return "transport";
+    case users::SignInErrorKind::rejected:
+      return "rejected";
+    case users::SignInErrorKind::rate_limited:
+      return "rate_limited";
+    case users::SignInErrorKind::unavailable:
+      return "unavailable";
+    case users::SignInErrorKind::malformed:
+      return "malformed";
+    case users::SignInErrorKind::declined:
+      return "declined";
+    case users::SignInErrorKind::verification_required:
+      return "verification_required";
+    case users::SignInErrorKind::expired:
+      return "expired";
+    case users::SignInErrorKind::layout_changed:
+      return "layout_changed";
+  }
+  return "failed";
+}
+
+std::string build_qr_state_json(bool active,
+                                const users::QrSignInState& state) {
+  std::string json = "{\"active\":";
+  json += bool_json(active);
+  json += ",\"attempt\":";
+  json += std::to_string(state.attempt());
+  json += ",\"step\":\"";
+  json += qr_step_name(state.step());
+  json += "\",\"user_code\":\"";
+  json += escape_json(state.user_code());
+  json += "\",\"approval_url\":\"";
+  json += escape_json(state.approval_url());
+  json += "\",\"expires_at\":";
+  if (state.expires_at()) {
+    json += std::to_string(
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            state.expires_at()->time_since_epoch())
+            .count());
+  } else {
+    json += "0";
+  }
+  json += ",\"failure\":";
+  if (state.failure()) {
+    json += "\"";
+    json += qr_failure_name(*state.failure());
+    json += "\"";
+  } else {
+    json += "null";
+  }
+  json += "}";
+  return json;
+}
+
 cn::ChiakiNg::Stores Bridge::stores() noexcept {
   return cn::ChiakiNg::Stores{credentials_, consoles_, datacenters_, nullptr,
                               records_};
@@ -237,7 +348,15 @@ auto Bridge::create(BridgeCallbacks callbacks, pf::PlatformFactory* factory)
 
 Bridge::~Bridge() {
   // Body runs before members are destroyed (reverse declaration order):
-  // leave the visit first, then wipe the sign-in while the wiring lives.
+  // stop and join the QR worker first so it never touches a half-destroyed
+  // bridge, then leave the visit, then wipe the sign-in while the wiring
+  // lives. The worker sees the stop before committing, so it leaves any
+  // current sign-in alone.
+  {
+    std::lock_guard lock{mutex_};
+    if (qr_active_.load() && qr_stop_) qr_stop_->request_stop();
+  }
+  if (qr_thread_.joinable()) qr_thread_.join();
   if (adapter_) adapter_->leave();
   if (chiaki_ && user_)
     (void)chiaki_->users().sign_out(user_->account_id());
@@ -250,6 +369,9 @@ int Bridge::sign_in_npsso(std::string_view npsso) {
     if (!chiaki_) return SB_ERR_NOT_OPEN;
     if (npsso.empty() || npsso.size() > users::NpssoKind::maximum_bytes)
       return SB_ERR_INVALID_ARG;
+    // A new sign-in replaces a running QR exchange too; the worker sees the
+    // stop before committing, so it cannot resurrect the old attempt.
+    if (qr_active_.load() && qr_stop_) qr_stop_->request_stop();
     if (user_) {
       // A new sign-in replaces the previous one, predictably.
       if (adapter_) adapter_->leave();
@@ -278,6 +400,9 @@ void Bridge::sign_out() {
   {
     std::lock_guard lock{mutex_};
     if (!chiaki_) return;
+    // Signing out also cancels a running QR exchange; the worker checks the
+    // stop before committing, so it cannot sign anyone back in.
+    if (qr_active_.load() && qr_stop_) qr_stop_->request_stop();
     if (adapter_) {
       adapter_->leave();
       adapter_.reset();
@@ -430,6 +555,64 @@ std::expected<std::string, int> Bridge::friends_json() {
   return json;
 }
 
+std::expected<std::string, int> Bridge::invitations_json() {
+  std::lock_guard lock{mutex_};
+  if (!chiaki_) return std::unexpected(SB_ERR_NOT_OPEN);
+  if (!user_) return std::unexpected(SB_ERR_NOT_SIGNED_IN);
+  const auto stop = threading_.create_stop_source();
+  if (!stop) return std::unexpected(SB_ERR_INTERNAL);
+  const auto result =
+      chiaki_->consoles().game_invitations(*user_, stop.value()->token());
+  if (!result) return std::unexpected(map_unanswered(result.error()));
+  std::string json = "[";
+  bool first = true;
+  for (const auto& invitation : *result) {
+    if (!first) json += ',';
+    first = false;
+    const auto sent_ms =
+        std::chrono::duration_cast<std::chrono::milliseconds>(
+            invitation.sent.time_since_epoch())
+            .count();
+    json += "{\"kind\":\"";
+    json += invitation.kind == consoles::GameInvitation::Kind::party
+                ? "party"
+                : "game";
+    json += "\",\"session_id\":\"";
+    json += escape_json(invitation.session_id);
+    json += "\",\"inviter\":\"";
+    json += escape_json(invitation.inviter);
+    json += "\",\"session_name\":\"";
+    json += escape_json(invitation.session_name);
+    json += "\",\"sent\":";
+    json += std::to_string(sent_ms);
+    json += ",\"players\":";
+    json += std::to_string(invitation.players);
+    json += ",\"max_players\":";
+    json += std::to_string(invitation.max_players);
+    json += ",\"unread\":";
+    json += bool_json(invitation.unread);
+    json += ",\"joining\":\"";
+    switch (invitation.joining) {
+      case consoles::GameInvitation::Joining::joinable:
+        json += "joinable";
+        break;
+      case consoles::GameInvitation::Joining::already_joined:
+        json += "already_joined";
+        break;
+      case consoles::GameInvitation::Joining::full:
+        json += "full";
+        break;
+      case consoles::GameInvitation::Joining::cannot_join:
+      default:
+        json += "cannot_join";
+        break;
+    }
+    json += "\"}";
+  }
+  json += "]";
+  return json;
+}
+
 int Bridge::start_party(bool bridge_only) {
   std::string snapshot;
   int code;
@@ -498,6 +681,132 @@ int Bridge::invite_friends(std::string_view account_ids_csv) {
   const auto result =
       chiaki_->consoles().invite_friends(*user_, target, ids, stop.value()->token());
   if (!result) return map_unanswered(result.error());
+  return SB_OK;
+}
+
+int Bridge::qr_sign_in_start(std::optional<std::string> device_name) {
+  // Validate the device-name choice before touching any state or spawning:
+  // an unusable name must fail without a worker or a PSN request.
+  users::QrSignInOptions options;
+  if (device_name) options.device_name(*device_name);
+  if (!options.device_name_usable()) return SB_ERR_INVALID_ARG;
+  {
+    std::lock_guard lock{mutex_};
+    if (!chiaki_) return SB_ERR_NOT_OPEN;
+    if (qr_active_.load()) return SB_ERR_BUSY;
+    // A worker that cleared qr_active_ never takes the mutex again (see the
+    // member's invariant), so joining it here cannot deadlock against it.
+    if (qr_thread_.joinable()) qr_thread_.join();
+    qr_stop_ = std::make_shared<pf::StopSource>();
+    qr_active_.store(true);
+    qr_last_state_.reset();
+    qr_thread_ =
+        std::thread([this, stop = qr_stop_,
+                     opts = std::move(options)]() mutable {
+          qr_worker(std::move(stop), std::move(opts));
+        });
+  }
+  return SB_OK;
+}
+
+void Bridge::qr_sign_in_cancel() {
+  std::lock_guard lock{mutex_};
+  // Idempotent: nothing to do when no exchange runs. The worker finalizes
+  // itself (a cancelled terminal snapshot), so this never joins.
+  if (qr_active_.load() && qr_stop_) qr_stop_->request_stop();
+}
+
+std::expected<std::string, int> Bridge::qr_state_json() {
+  std::lock_guard lock{mutex_};
+  if (!chiaki_) return std::unexpected(SB_ERR_NOT_OPEN);
+  if (!qr_last_state_)
+    return build_qr_state_json(false, users::QrSignInState{});
+  return build_qr_state_json(qr_active_.load(), *qr_last_state_);
+}
+
+void Bridge::qr_worker(std::shared_ptr<pf::StopSource> stop,
+                       users::QrSignInOptions options) {
+  std::string snapshot;
+  try {
+    // The observer runs on this thread, in order, with every state change;
+    // each snapshot is cloned into the polled state under the lock.
+    const auto observer = [this](const users::QrSignInState& state) {
+      std::lock_guard lock{mutex_};
+      qr_last_state_ = state.clone();
+    };
+    std::optional<users::SignInErrorKind> error;
+    const auto device = make_device_id();
+    if (!device) {
+      error = users::SignInErrorKind::invalid_request;
+    } else {
+      const auto result = chiaki_->users().sign_in_with_qr(
+          *device, make_correlation_id(), stop->token(), observer, options);
+      if (result) {
+        std::lock_guard lock{mutex_};
+        if (!stop->stop_requested()) {
+          // Commit only if the sign-in was not cancelled meanwhile. The
+          // adapter holds a raw user pointer, so it is torn down before the
+          // previous account is released; a same-account re-sign-in still
+          // replaces the visit, exactly like sb_sign_in_npsso.
+          if (adapter_) {
+            adapter_->leave();
+            adapter_.reset();
+          }
+          microphone_enabled_.store(false);
+          if (user_ && user_->account_id() != (*result)->account_id())
+            (void)chiaki_->users().sign_out(user_->account_id());
+          user_ = *result;
+          adapter_ = std::make_unique<PartyAdapter>(
+              chiaki_->party_voice(), user_.get(), *this);
+          snapshot = status_json_locked();
+        }
+      } else {
+        error = result.error().kind();
+      }
+    }
+    std::lock_guard lock{mutex_};
+    // The observer delivers the terminal snapshot on every path run() takes;
+    // synthesize one only if it somehow did not, so the GUI always sees a
+    // terminal step with active cleared.
+    const bool terminal =
+        qr_last_state_ &&
+        (qr_last_state_->step() == users::QrSignInStep::signed_in ||
+         qr_last_state_->step() == users::QrSignInStep::failed);
+    if (!terminal) {
+      users::QrSignInState failed_state(
+          qr_last_state_ ? qr_last_state_->attempt() : 0u,
+          users::QrSignInStep::failed, libchiaking::SecretString{},
+          libchiaking::SecretString{}, std::nullopt, error);
+      qr_last_state_ = std::move(failed_state);
+    }
+    qr_active_.store(false);
+  } catch (...) {
+    // A fault inside the exchange (or the observer) must still end with a
+    // terminal snapshot, never a thread that dies mid-sign-in.
+    std::lock_guard lock{mutex_};
+    qr_last_state_ = users::QrSignInState(
+        0u, users::QrSignInStep::failed, libchiaking::SecretString{},
+        libchiaking::SecretString{}, std::nullopt, std::nullopt);
+    qr_active_.store(false);
+  }
+  if (!snapshot.empty()) dispatch_status(snapshot);
+}
+
+int Bridge::accept_invitation(std::string_view kind,
+                              std::string_view session_id) {
+  if (session_id.empty()) return SB_ERR_INVALID_ARG;
+  if (kind == "party") return join(session_id, /*bridge_only=*/true);
+  if (kind != "game") return SB_ERR_INVALID_ARG;
+  std::lock_guard lock{mutex_};
+  if (!chiaki_) return SB_ERR_NOT_OPEN;
+  if (!user_) return SB_ERR_NOT_SIGNED_IN;
+  // A local stop source: nothing through this ABI cancels a join yet, but
+  // join_in_cloud requires a token and one that is never triggered keeps
+  // the call bounded by PSN's own deadlines.
+  const pf::StopSource stop;
+  const auto result = chiaki_->consoles().join_in_cloud(
+      *user_, session_id, nullptr, stop.token());
+  if (!result) return map_invitation_join_failure(result.error());
   return SB_OK;
 }
 
@@ -686,6 +995,34 @@ extern "C" int sb_friends_json(SbBridge* bridge, char** json_out,
   }
 }
 
+extern "C" int sb_invitations_json(SbBridge* bridge, char** json_out,
+                                   const char** err_out) {
+  if (json_out != nullptr) *json_out = nullptr;
+  if (bridge == nullptr) {
+    if (err_out != nullptr) *err_out = "squadbridge: null bridge handle";
+    return SB_ERR_NOT_OPEN;
+  }
+  try {
+    const auto json = bridge->bridge->invitations_json();
+    if (!json) {
+      // Static message: err_out must outlive the returned error string.
+      if (err_out != nullptr)
+        *err_out = json.error() == SB_ERR_NOT_SIGNED_IN
+                       ? "squadbridge: sign in first"
+                       : "squadbridge: PSN did not answer the invitations request";
+      return json.error();
+    }
+    auto* text = static_cast<char*>(std::malloc(json->size() + 1));
+    if (text == nullptr) return SB_ERR_INTERNAL;
+    std::memcpy(text, json->data(), json->size() + 1);
+    if (json_out != nullptr) *json_out = text;
+    return SB_OK;
+  } catch (...) {
+    if (err_out != nullptr) *err_out = "squadbridge: unexpected internal error";
+    return SB_ERR_INTERNAL;
+  }
+}
+
 extern "C" int sb_start_party(SbBridge* bridge, int bridge_only) {
   if (bridge == nullptr) return SB_ERR_NOT_OPEN;
   try {
@@ -699,6 +1036,62 @@ extern "C" int sb_invite_friends(SbBridge* bridge, const char* account_ids_csv) 
   if (bridge == nullptr || account_ids_csv == nullptr) return SB_ERR_INVALID_ARG;
   try {
     return bridge->bridge->invite_friends(account_ids_csv);
+  } catch (...) {
+    return SB_ERR_INTERNAL;
+  }
+}
+
+extern "C" int sb_qr_sign_in_start(SbBridge* bridge, const char* device_name) {
+  if (bridge == nullptr) return SB_ERR_NOT_OPEN;
+  try {
+    return bridge->bridge->qr_sign_in_start(
+        device_name != nullptr
+            ? std::optional<std::string>{device_name}
+            : std::nullopt);
+  } catch (...) {
+    return SB_ERR_INTERNAL;
+  }
+}
+
+extern "C" void sb_qr_sign_in_cancel(SbBridge* bridge) {
+  if (bridge == nullptr) return;
+  try {
+    bridge->bridge->qr_sign_in_cancel();
+  } catch (...) {
+  }
+}
+
+extern "C" int sb_qr_state_json(SbBridge* bridge, char** json_out,
+                                const char** err_out) {
+  if (json_out != nullptr) *json_out = nullptr;
+  if (bridge == nullptr) {
+    if (err_out != nullptr) *err_out = "squadbridge: null bridge handle";
+    return SB_ERR_NOT_OPEN;
+  }
+  try {
+    const auto json = bridge->bridge->qr_state_json();
+    if (!json) {
+      // Static message: err_out must outlive the returned error string.
+      if (err_out != nullptr) *err_out = "squadbridge: bridge is not open";
+      return json.error();
+    }
+    auto* text = static_cast<char*>(std::malloc(json->size() + 1));
+    if (text == nullptr) return SB_ERR_INTERNAL;
+    std::memcpy(text, json->data(), json->size() + 1);
+    if (json_out != nullptr) *json_out = text;
+    return SB_OK;
+  } catch (...) {
+    if (err_out != nullptr) *err_out = "squadbridge: unexpected internal error";
+    return SB_ERR_INTERNAL;
+  }
+}
+
+extern "C" int sb_accept_invitation(SbBridge* bridge, const char* kind,
+                                    const char* session_id) {
+  if (bridge == nullptr) return SB_ERR_NOT_OPEN;
+  if (kind == nullptr || session_id == nullptr) return SB_ERR_INVALID_ARG;
+  try {
+    return bridge->bridge->accept_invitation(kind, session_id);
   } catch (...) {
     return SB_ERR_INTERNAL;
   }

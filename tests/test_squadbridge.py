@@ -89,6 +89,47 @@ class PureHelperTests(unittest.TestCase):
         self.assertIsNone(squadbridge.parse_friends("not json"))
         self.assertIsNone(squadbridge.parse_friends('{"signed_in":false}'))
 
+    def test_parse_invitations(self):
+        self.assertEqual(
+            squadbridge.parse_invitations(
+                '[{"kind":"party","session_id":"1","inviter":"a",'
+                '"session_name":"","sent":0,"players":1,"max_players":0,'
+                '"unread":true,"joining":"joinable"}]'),
+            [{"kind": "party", "session_id": "1", "inviter": "a",
+              "session_name": "", "sent": 0, "players": 1, "max_players": 0,
+              "unread": True, "joining": "joinable"}])
+        self.assertEqual(squadbridge.parse_invitations("[]"), [])
+        self.assertIsNone(squadbridge.parse_invitations(None))
+        self.assertIsNone(squadbridge.parse_invitations(""))
+        self.assertIsNone(squadbridge.parse_invitations("not json"))
+        self.assertIsNone(squadbridge.parse_invitations('{"signed_in":false}'))
+
+    def test_parse_qr_state(self):
+        self.assertEqual(
+            squadbridge.parse_qr_state(
+                '{"active":true,"attempt":1,"step":"awaiting_approval",'
+                '"user_code":"123456","approval_url":"https://x.example",'
+                '"expires_at":1735689600123,"failure":null}'),
+            {"active": True, "attempt": 1, "step": "awaiting_approval",
+             "user_code": "123456", "approval_url": "https://x.example",
+             "expires_at": 1735689600123, "failure": None})
+        self.assertEqual(squadbridge.parse_qr_state('{"active":false}'),
+                         {"active": False})
+        self.assertIsNone(squadbridge.parse_qr_state(None))
+        self.assertIsNone(squadbridge.parse_qr_state(""))
+        self.assertIsNone(squadbridge.parse_qr_state("not json"))
+        self.assertIsNone(squadbridge.parse_qr_state('[{"active":false}]'))
+
+    def test_qr_failure_text(self):
+        self.assertIn("declined", squadbridge.qr_failure_text("declined"))
+        self.assertIn("expired", squadbridge.qr_failure_text("expired"))
+        self.assertIn("verification",
+                      squadbridge.qr_failure_text("verification_required"))
+        # Unknown kinds and missing values still produce readable text.
+        self.assertIn("weird", squadbridge.qr_failure_text("weird"))
+        self.assertTrue(squadbridge.qr_failure_text(None))
+        self.assertTrue(squadbridge.qr_failure_text(""))
+
     def test_silence_frame_shape(self):
         frame = squadbridge.silence_frame()
         self.assertEqual(len(frame), squadbridge.SAMPLES_PER_FRAME * 2)
@@ -203,11 +244,38 @@ class LibraryDegradationTests(unittest.TestCase):
             friends, code = bridge.friends_json()
             self.assertIsNone(friends)
             self.assertEqual(code, squadbridge.SB_ERR_NOT_SIGNED_IN)
+            invitations, code = bridge.invitations_json()
+            self.assertIsNone(invitations)
+            self.assertEqual(code, squadbridge.SB_ERR_NOT_SIGNED_IN)
             self.assertEqual(bridge.start_party(),
                              squadbridge.SB_ERR_NOT_SIGNED_IN)
             self.assertEqual(bridge.invite_friends("1"),
                              squadbridge.SB_ERR_NOT_SIGNED_IN)
             self.assertEqual(bridge.invite_friends(""),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            # QR sign-in: the state is readable with no exchange running,
+            # cancel is a safe no-op, and bad device names are refused
+            # before a worker starts (all off the network).
+            qr_state, code = bridge.qr_state()
+            self.assertEqual(code, squadbridge.SB_OK)
+            self.assertIsInstance(qr_state, dict)
+            self.assertFalse(qr_state.get("active"))
+            self.assertEqual(qr_state.get("step"), "preparing")
+            bridge.qr_sign_in_cancel()
+            self.assertEqual(bridge.qr_sign_in_start(""),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            self.assertEqual(bridge.qr_sign_in_start("x" * 65),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            self.assertEqual(bridge.qr_sign_in_start("\x01bad"),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            # Accepting invitations is fail-closed while signed out.
+            self.assertEqual(bridge.accept_invitation("game", "session-1"),
+                             squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.accept_invitation("party", "session-1"),
+                             squadbridge.SB_ERR_NOT_SIGNED_IN)
+            self.assertEqual(bridge.accept_invitation("bogus", "session-1"),
+                             squadbridge.SB_ERR_INVALID_ARG)
+            self.assertEqual(bridge.accept_invitation("game", ""),
                              squadbridge.SB_ERR_INVALID_ARG)
             status = bridge.status()
             self.assertIsInstance(status, dict)
@@ -221,6 +289,13 @@ class LibraryDegradationTests(unittest.TestCase):
         self.assertEqual(bridge.invite_friends("1"), squadbridge.SB_ERR_NOT_OPEN)
         self.assertIsNone(bridge.status())
         self.assertEqual(bridge.friends_json(), (None, squadbridge.SB_ERR_NOT_OPEN))
+        self.assertEqual(bridge.invitations_json(),
+                         (None, squadbridge.SB_ERR_NOT_OPEN))
+        self.assertEqual(bridge.qr_sign_in_start(), squadbridge.SB_ERR_NOT_OPEN)
+        bridge.qr_sign_in_cancel()  # inert after close
+        self.assertEqual(bridge.qr_state(), (None, squadbridge.SB_ERR_NOT_OPEN))
+        self.assertEqual(bridge.accept_invitation("game", "1"),
+                         squadbridge.SB_ERR_NOT_OPEN)
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows Tk lifecycle only")
@@ -242,10 +317,15 @@ class WindowsPartyGuiTests(unittest.TestCase):
             buttons = (app.party_signin, app.party_signout, app.party_join,
                        app.party_leave, app.party_mic, app.party_mute,
                        app.party_silence, app.party_create,
-                       app.party_refresh_friends, app.party_invite)
+                       app.party_refresh_friends, app.party_invite,
+                       app.party_refresh_invites, app.party_qr_signin,
+                       app.party_qr_cancel, app.party_qr_open,
+                       app.party_qr_copy, app.party_accept_invite)
             for button in buttons:
                 self.assertEqual(str(button["state"]), "disabled")
             self.assertIn("Native bridge", app.party_status.get())
+            # The QR panel stays grid-removed (hidden) without a bridge.
+            self.assertEqual(app.party_qr_frame.winfo_manager(), "")
             app.party_sign_in()
             self.assertIn("NPSSO", app.party_status.get() + app.party_note)
         finally:
