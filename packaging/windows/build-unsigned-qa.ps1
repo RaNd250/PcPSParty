@@ -54,7 +54,7 @@ try {
     $revision = (& git rev-parse HEAD).Trim()
     if ($LASTEXITCODE -ne 0 -or $revision -notmatch '^[0-9a-f]{40}$') { throw 'Source revision missing.' }
     $version = (& python -c "from pcpsparty import APP_VERSION; print(APP_VERSION)").Trim()
-    if ($LASTEXITCODE -ne 0 -or $version -cne '0.1.0.0') { throw 'Unexpected app version.' }
+    if ($LASTEXITCODE -ne 0 -or $version -cne '2027.1.1.0') { throw 'Unexpected app version.' }
     $dist = Join-Path $out 'dist'
     $work = Join-Path $out 'work'
     $spec = Join-Path $out 'spec'
