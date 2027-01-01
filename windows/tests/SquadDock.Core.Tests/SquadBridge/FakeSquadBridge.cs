@@ -30,6 +30,10 @@ internal sealed class FakeSquadBridge : ISquadBridge
     public SquadBridgeError StartPartyResult = SquadBridgeError.Ok;
 
     public int SignOutCallCount;
+    public int QrStartCallCount;
+    public int QrCancelCallCount;
+    public SquadBridgeError QrStartResult = SquadBridgeError.Ok;
+    public SquadBridgeJsonResult QrResult = new("{\"active\":true,\"step\":\"preparing\"}", SquadBridgeError.Ok, null);
     public string? LastJoinedPartyId;
     public bool? LastJoinBridgeOnly;
     public string? LastInvitedAccountIdsCsv;
@@ -47,13 +51,11 @@ internal sealed class FakeSquadBridge : ISquadBridge
         SignedIn = false;
     }
 
-    public SquadBridgeError QrSignInStart(string? deviceName = null) => SquadBridgeError.Ok;
+    public SquadBridgeError QrSignInStart(string? deviceName = null) { QrStartCallCount++; return QrStartResult; }
 
-    public void QrSignInCancel()
-    {
-    }
+    public void QrSignInCancel() { QrCancelCallCount++; }
 
-    public SquadBridgeJsonResult QrState() => new("{\"active\":false}", SquadBridgeError.Ok, null);
+    public SquadBridgeJsonResult QrState() => QrResult;
 
     public SquadBridgeError Join(string partyId, bool bridgeOnly)
     {

@@ -34,6 +34,7 @@ public sealed partial class MainWindow : Window
     private readonly AccountViewModel _accountViewModel;
     private readonly PartyViewModel _partyViewModel;
     private readonly FriendsViewModel _friendsViewModel;
+    private readonly DispatcherTimer _approvalTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
     public MainWindow(
         AccountViewModel accountViewModel,
@@ -66,6 +67,8 @@ public sealed partial class MainWindow : Window
         UpdateFriendsUi();
 
         Nav.SelectedItem = AccountNavItem;
+        _approvalTimer.Tick += async (_, _) => await _accountViewModel.PollQrStateAsync();
+        Closed += (_, _) => _approvalTimer.Stop();
     }
 
     private void Nav_SelectionChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
@@ -113,6 +116,21 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    private async void StartApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.StartQrSignInAsync();
+    private async void CancelApproval_Click(object sender, RoutedEventArgs e) => await _accountViewModel.CancelQrSignInAsync();
+
+    private async void OpenApproval_Click(object sender, RoutedEventArgs e)
+    {
+        Uri? uri = _accountViewModel.QrApprovalUrl;
+        if (!_accountViewModel.CanOpenQrApprovalUrl || uri is null) return;
+        try
+        {
+            if (!await global::Windows.System.Launcher.LaunchUriAsync(uri))
+                ApprovalStatusText.Text = "Could not open your browser.";
+        }
+        catch (Exception) { ApprovalStatusText.Text = "Could not open your browser."; }
+    }
+
     private async void SignOutButton_Click(object sender, RoutedEventArgs e) => await _accountViewModel.SignOutAsync();
 
     private async void JoinButton_Click(object sender, RoutedEventArgs e) =>
@@ -148,6 +166,13 @@ public sealed partial class MainWindow : Window
     private void UpdateAccountUi()
     {
         AccountStatusText.Text = _accountViewModel.StatusMessage;
+        ApprovalStatusText.Text = _accountViewModel.QrStatusMessage;
+        StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn;
+        OpenApprovalButton.IsEnabled = _accountViewModel.CanOpenQrApprovalUrl;
+        CancelApprovalButton.IsEnabled = _accountViewModel.CanCancelQrSignIn;
+        ApprovalPanel.Visibility = _accountViewModel.IsQrSignInActive ? Visibility.Visible : Visibility.Collapsed;
+        ApprovalCodeText.Text = _accountViewModel.QrUserCode ?? string.Empty;
+        if (_accountViewModel.IsQrSignInActive) _approvalTimer.Start(); else _approvalTimer.Stop();
         SignOutButton.IsEnabled = _accountViewModel.CanSignOut;
         UpdateControls();
     }

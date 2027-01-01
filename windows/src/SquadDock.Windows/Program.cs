@@ -17,6 +17,11 @@ public static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (Array.IndexOf(args, "--self-test-native") >= 0)
+        {
+            return NativeBridgeSmoke.Run();
+        }
+
         if (Array.IndexOf(args, "--self-test") >= 0)
         {
             return SelfTest.Run();

@@ -382,3 +382,10 @@ milestone's scope.
 Account & Login is the default page; Party & Friends is responsive, and Settings holds disabled audio controls. Conversation remains hidden until actual bridge support. A missing bridge is reported as unavailable; a loaded bridge that is signed out shows Signed out. Party, friends and invitation operations run from explicit actions, with error handling and fake-bridge unit tests. The shell does not initiate a network refresh automatically. Mic capture and code sign-in are not wired in this WinUI milestone, so those controls stay disabled; relay-only party controls are gated by current account and party state.
 
 The file token store encrypts before writing, with a CurrentUser DPAPI implementation for Windows and a fake protector for offline tests. The runtime keeps the in-memory store until the persistence lifecycle is validated. Existing authentication and native transport remain unchanged. No live PlayStation Network, audio or Windows hardware interaction was tested by automated tests; Windows CI compiles and packages the unsigned QA preview.
+
+
+## Single-client migration — approval and native dependency
+
+WinUI is the intended single Windows client; Python is the parity reference, not a second final client. This increment wires the existing bridge approval adapter to user-initiated start, status polling, cancel and browser-open actions. Approval codes and URLs are transient UI values only, never persisted or logged. A loaded bridge with unavailable status is not reported as missing or confirmed signed out. The unchanged native bridge tree and existing exact bundle digest are pinned for CI. The DLL closure is application-local; a separate headless smoke opens an empty bridge, reads the signed-out status and closes it, without sign-in or PSN traffic.
+
+Remaining migration: validate actual user approval/login and join; party-create/refresh and invitation UX, audio capture/playback and device selection, local tests, avatars, tray/overlay/controller parity and physical Windows tests. This remains an unsigned draft QA candidate, not an installed replacement until those checks and the user's acceptance.

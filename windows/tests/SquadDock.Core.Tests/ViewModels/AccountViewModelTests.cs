@@ -47,9 +47,20 @@ public class AccountViewModelTests
         Assert.False(vm.IsSignedIn);
 
         bridge.SignedIn = true;
+        bridge.Status = "{\"signed_in\":true}";
         await vm.RefreshAsync();
 
         Assert.True(vm.IsSignedIn);
+    }
+
+    [Fact]
+    public async Task RefreshWhenLoadedButStatusUnavailableDoesNotClaimSignedOut()
+    {
+        var bridge = new FakeSquadBridge { Status = null };
+        var vm = new AccountViewModel(bridge);
+        await vm.RefreshAsync();
+        Assert.True(vm.IsBridgeAvailable);
+        Assert.Contains("status unavailable", vm.StatusMessage);
     }
 
     [Fact]

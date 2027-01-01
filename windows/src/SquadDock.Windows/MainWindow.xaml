@@ -51,9 +51,14 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="SignOutButton" Content="Sign out" IsEnabled="False" Click="SignOutButton_Click" />
                     </StackPanel>
-                    <TextBlock TextWrapping="Wrap" Opacity="0.7"
-                               Text="Sign in (code) is explicitly unavailable: the QR/code-approval sign-in flow is not wired up to this UI yet. No NPSSO or credential entry is available here." />
-                    <Button Content="Sign in (code) — unavailable" IsEnabled="False" />
+                    <Button x:Name="StartApprovalButton" Content="Sign in (code)" IsEnabled="False" Click="StartApproval_Click" />
+                    <TextBlock x:Name="ApprovalStatusText" TextWrapping="Wrap" />
+                    <StackPanel x:Name="ApprovalPanel" Visibility="Collapsed" Spacing="8">
+                        <TextBlock TextWrapping="Wrap" Text="1. Press Open approval page. 2. Sign in with your PSN account. 3. On Device found, press OK." />
+                        <TextBlock x:Name="ApprovalCodeText" Style="{StaticResource TitleTextBlockStyle}" />
+                        <Button x:Name="OpenApprovalButton" Content="Open approval page" IsEnabled="False" Click="OpenApproval_Click" />
+                        <Button x:Name="CancelApprovalButton" Content="Cancel sign-in" IsEnabled="False" Click="CancelApproval_Click" />
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- Party & Friends (integrated: two columns when wide, stacked when narrow) -->
