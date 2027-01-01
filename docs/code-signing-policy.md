@@ -8,7 +8,7 @@ would identify SignPath Foundation as publisher, not Sony or the Chiaki team.
 ## Release policy
 
 - Sign only original SquadDock release artifacts built from the reviewed
-  public repository (RaNd250/SquadDock) by GitHub-hosted CI, with origin
+  public repository (RaNd250/squadock) by GitHub-hosted CI, with origin
   verification enabled. Never use another project's signing account/key.
 - The release executable and installer must identify SquadDock and the same
   release version. Respect the license and signing status of upstream files;
@@ -31,7 +31,7 @@ SignPath role configuration and MFA compliance must be confirmed at enrollment.
 ## Privacy and support
 
 See [Privacy](privacy.md). SquadDock is independent of PlayStation and Sony.
-For project support use the [repository issues](https://github.com/RaNd250/SquadDock/issues)
+For project support use the [repository issues](https://github.com/RaNd250/squadock/issues)
 or hello@squadock.cc. Do not post passwords, access tokens or account logs.
 
 See our [release signing setup](signpath/README.md) for the remaining work.

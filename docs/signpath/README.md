@@ -13,7 +13,7 @@ after the steps below have been completed.
    releases, project reputation, maintenance and documentation. Do not claim
    acceptance; do not release just to satisfy this checklist without approval.
 3. Apply using [SignPath Foundation's form](https://signpath.org/apply).
-   Repository: https://github.com/RaNd250/SquadDock. Project: SquadDock.
+   Repository: https://github.com/RaNd250/squadock. Project: SquadDock.
    Provide truthful release, licensing and maintainer information.
 4. After admission, configure GitHub trusted origin for this repository,
    install the SignPath GitHub App only for this repository if required,

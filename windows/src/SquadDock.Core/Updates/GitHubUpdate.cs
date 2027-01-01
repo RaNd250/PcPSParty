@@ -33,7 +33,7 @@ public interface IInstallerTrust
 
 public sealed class GitHubUpdate : IDisposable
 {
-    public const string Repository = "RaNd250/SquadDock";
+    public const string Repository = "RaNd250/squadock";
     public const string ReleasesEndpoint = "https://api.github.com/repos/" + Repository + "/releases/latest";
     public const long MaxInstallerBytes = 512L * 1024 * 1024;
     private const int MaxMetadataBytes = 1024 * 1024;

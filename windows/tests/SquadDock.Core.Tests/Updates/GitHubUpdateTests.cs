@@ -13,24 +13,24 @@ public class GitHubUpdateTests
     private const string Next = "2027.1.10.0";
     private const string Prefix = "SquadDock-" + Next + "-Windows-x64";
     private static readonly byte[] Installer = [1, 2, 3, 4];
-    private static byte[] Manifest(string version = Next) => JsonSerializer.SerializeToUtf8Bytes(new
+    private static byte[] Manifest(string version = Next, string repository = GitHubUpdate.Repository) => JsonSerializer.SerializeToUtf8Bytes(new
     {
-        schema = 1, repository = GitHubUpdate.Repository, version,
+        schema = 1, repository, version,
         asset = Prefix + "-Setup.exe", size = Installer.Length,
         sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant()
     });
     private static byte[] Release(int signatureSize = 384, bool draft = false, bool prerelease = false,
-        string host = "github.com", long? size = null, bool includeInstaller = true)
+        string host = "github.com", long? size = null, bool includeInstaller = true, string repository = GitHubUpdate.Repository, int? manifestSize = null)
     {
         var names = new[] { Prefix + ".update.json", Prefix + ".update.sig", Prefix + "-Setup.exe" };
-        var sizes = new[] { (long)Manifest().Length, signatureSize, size ?? Installer.Length };
+        var sizes = new[] { (long)(manifestSize ?? Manifest().Length), signatureSize, size ?? Installer.Length };
         return JsonSerializer.SerializeToUtf8Bytes(new
         {
             draft, prerelease, tag_name = "v" + Next,
             assets = names.Take(includeInstaller ? 3 : 2).Select((name, i) => new
             {
                 name, size = sizes[i], state = "uploaded",
-                browser_download_url = $"https://{host}/{GitHubUpdate.Repository}/releases/download/v{Next}/{name}"
+                browser_download_url = $"https://{host}/{repository}/releases/download/v{Next}/{name}"
             })
         });
     }
@@ -70,7 +70,39 @@ public class GitHubUpdateTests
         Assert.Equal(UpdateStatus.NewReleaseWithInstaller, GitHubUpdate.ParseStatus(Release(), current).Status);
     }
 
-    private sealed class Handler(bool validSignature, RSA signer, byte[]? body = null, bool badRedirect = false, bool badInstaller = false)
+    [Theory]
+    [InlineData("RaNd250/SquadDock")]
+    [InlineData("RaNd250/SQUADOCK")]
+    [InlineData("RaNd250/squadock-extra")]
+    [InlineData("OtherOwner/squadock")]
+    [InlineData("RaNd250/squadock%2f..")]
+    public void RejectsNonCanonicalRepositoryAssetPaths(string repository)
+    {
+        Assert.Equal("https://api.github.com/repos/RaNd250/squadock/releases/latest", GitHubUpdate.ReleasesEndpoint);
+        var current = GitHubUpdate.ParseVersion(Running);
+        Assert.Throws<InvalidDataException>(() => GitHubUpdate.ParseRelease(Release(repository: repository), current));
+    }
+
+    [Fact]
+    public async Task RejectsMetadataRedirectInsteadOfFollowingFormerRepository()
+    {
+        using var rsa = RSA.Create(3072);
+        using var updater = new GitHubUpdate(new Handler(true, rsa, metadataRedirect: true), null, null);
+        await Assert.ThrowsAsync<HttpRequestException>(() => updater.ProbeAsync(Running));
+    }
+
+    [Fact]
+    public async Task RejectsCorrectlySignedManifestForLegacyRepositoryBeforeInstallerDownload()
+    {
+        using var rsa = RSA.Create(3072);
+        var handler = new Handler(true, rsa, body: Manifest(repository: "RaNd250/SquadDock"));
+        using var updater = new GitHubUpdate(handler, rsa.ExportSubjectPublicKeyInfoPem(), new Trust(true));
+        var candidate = (await updater.CheckAsync(Running))!;
+        await Assert.ThrowsAsync<InvalidDataException>(() => updater.StageAsync(candidate, Running, "unused", true));
+        Assert.Equal(0, handler.InstallerRequests);
+    }
+
+    private sealed class Handler(bool validSignature, RSA signer, byte[]? body = null, bool badRedirect = false, bool badInstaller = false, bool metadataRedirect = false)
         : HttpMessageHandler
     {
         public int InstallerRequests;
@@ -78,7 +110,16 @@ public class GitHubUpdateTests
         {
             var uri = request.RequestUri!.AbsoluteUri;
             byte[] bytes;
-            if (uri == GitHubUpdate.ReleasesEndpoint) bytes = Release();
+            if (uri == GitHubUpdate.ReleasesEndpoint)
+            {
+                if (metadataRedirect)
+                {
+                    var redirect = new HttpResponseMessage(HttpStatusCode.MovedPermanently) { RequestMessage = request };
+                    redirect.Headers.Location = new Uri("https://api.github.com/repos/RaNd250/SquadDock/releases/latest");
+                    return Task.FromResult(redirect);
+                }
+                bytes = Release(manifestSize: body?.Length);
+            }
             else if (uri.EndsWith(".update.json")) bytes = body ?? Manifest();
             else if (uri.EndsWith(".update.sig"))
             {
