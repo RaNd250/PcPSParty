@@ -26,6 +26,13 @@ public sealed class PartyViewModel : ViewModelBase
     private bool _hasParty;
     private bool _isLive;
     private bool _busy;
+    private bool _statusKnown;
+    private bool _signedInStatus;
+    private bool _verifiedInviteStatus;
+    private Dictionary<string, Uri?> _friendAvatars = new(StringComparer.Ordinal);
+    private string _stage = "";
+    private DateTimeOffset _awaitingPartyUntil;
+    private string _stateSummary = "Checking party status…";
     private bool _isMicrophoneEnabled;
     private bool _isMicrophoneMuted;
     private string? _partyId;
@@ -76,6 +83,11 @@ public sealed class PartyViewModel : ViewModelBase
     public bool InParty { get => _hasParty; private set => Set(ref _hasParty, value); }
     public bool IsLive { get => _isLive; private set => Set(ref _isLive, value); }
     public bool IsBusy { get => _busy; private set => Set(ref _busy, value); }
+    public bool StatusKnown { get => _statusKnown; private set => Set(ref _statusKnown, value); }
+    public string Stage { get => _stage; private set => Set(ref _stage, value); }
+    public bool AwaitingParty => _awaitingPartyUntil > DateTimeOffset.UtcNow;
+    public bool CanInvite => _verifiedInviteStatus && StatusKnown && _signedInStatus && InParty && !string.IsNullOrWhiteSpace(PartyId) && IsActivePartyStage(Stage);
+    public string StateSummary { get => _stateSummary; private set => Set(ref _stateSummary, value); }
 
     public IReadOnlyList<PartyMemberInfo> Members
     {
@@ -92,35 +104,58 @@ public sealed class PartyViewModel : ViewModelBase
     /// <summary>Applies a status_json snapshot; ignores a malformed payload. See <see cref="AccountViewModel.ApplyStatusJson"/>.</summary>
     public void ApplyStatusJson(string? statusJson)
     {
-        using JsonDocument? document = TryParseObject(statusJson);
+        using JsonDocument? document = TryParseBridgeStatus(statusJson);
+        _verifiedInviteStatus = VerifiedInvitePartyId(statusJson) is not null;
+        _signedInStatus = document is not null && IsBool(document.RootElement, "signed_in") && GetBoolOrDefault(document.RootElement, "signed_in");
+        StatusKnown = document is not null && IsBool(document.RootElement, "signed_in") && document.RootElement.TryGetProperty("party", out _);
         if (document is null)
         {
+            InParty = false; IsLive = false; PartyId = null; Stage = ""; IsMicrophoneMuted = true;
+            IsMicrophoneEnabled = false; Members = Array.Empty<PartyMemberInfo>();
+            StateSummary = "Party status unavailable — waiting for valid bridge status.";
+            RaiseOnUiThread(nameof(CanInvite));
             return;
         }
-
         IsMicrophoneEnabled = GetBoolOrDefault(document.RootElement, "microphone_enabled");
-
-        if (!document.RootElement.TryGetProperty("party", out JsonElement partyElement)
-            || partyElement.ValueKind != JsonValueKind.Object)
+        if (!document.RootElement.TryGetProperty("party", out JsonElement partyElement) || partyElement.ValueKind != JsonValueKind.Object)
         {
-            InParty = false;
-            IsLive = false;
-            PartyId = null;
-            Problem = null;
-            IsMicrophoneMuted = false;
+            if (partyElement.ValueKind is not JsonValueKind.Null) StatusKnown = false;
+            InParty = false; IsLive = false; PartyId = null; Stage = ""; Problem = null; IsMicrophoneMuted = true;
             Members = Array.Empty<PartyMemberInfo>();
+            StateSummary = !StatusKnown ? "Party status unavailable." : !_signedInStatus ? "Sign in to start a party." : AwaitingParty ? "Party requested — waiting for server confirmation." : "No active party.";
+            RaiseOnUiThread(nameof(AwaitingParty)); RaiseOnUiThread(nameof(CanInvite));
             return;
         }
-
-        InParty = true;
-        IsLive = GetStringOrEmpty(partyElement, "stage") == "live";
-        PartyId = TryGetString(partyElement, "party_id", out string partyId) && partyId.Length > 0 ? partyId : null;
+        Stage = GetStringOrEmpty(partyElement, "stage");
+        bool recognized = IsActivePartyStage(Stage) || Stage is "leaving" or "left" or "failed";
+        if (!recognized) StatusKnown = false;
+        InParty = (IsActivePartyStage(Stage) || Stage == "leaving") && (!StatusKnown || _signedInStatus);
+        IsLive = StatusKnown && _signedInStatus && Stage == "live";
+        PartyId = InParty && TryGetString(partyElement, "party_id", out string partyId) && partyId.Length > 0 ? partyId : null;
+        if (recognized) _awaitingPartyUntil = DateTimeOffset.MinValue;
         IsMicrophoneMuted = GetBoolOrDefault(partyElement, "microphone_muted", true);
-        Problem = partyElement.TryGetProperty("problem", out JsonElement problemElement)
-            && problemElement.ValueKind == JsonValueKind.String
-                ? problemElement.GetString()
-                : null;
-        Members = ParseMembers(partyElement);
+        Problem = partyElement.TryGetProperty("problem", out JsonElement problemElement) && problemElement.ValueKind == JsonValueKind.String ? problemElement.GetString() : null;
+        // Never show stale participants on an invalid/signed-out snapshot.
+        IReadOnlyList<PartyMemberInfo> members = InParty ? ParseMembers(partyElement) : Array.Empty<PartyMemberInfo>();
+        if (!members.SequenceEqual(Members)) Members = members;
+        StateSummary = !StatusKnown ? "Party status unavailable." : !_signedInStatus ? "Signed out." : Stage switch
+        {
+            "joining" or "connecting" when PartyId is null => "Creating or joining — waiting for party ID.",
+            "joining" or "connecting" => "Party established — connecting voice.",
+            "live" => "Party voice connected.",
+            "leaving" => "Leaving party…",
+            "left" => "Party ended.",
+            "failed" => "Party connection failed. Check status and retry.",
+            _ => "No active party."
+        };
+        RaiseOnUiThread(nameof(AwaitingParty)); RaiseOnUiThread(nameof(CanInvite));
+    }
+
+    public void MergeFriendAvatars(IReadOnlyList<FriendInfo> friends)
+    {
+        _friendAvatars = friends.Where(x => x.AvatarUrl is not null).GroupBy(x => x.AccountId).ToDictionary(x => x.Key, x => x.First().AvatarUrl);
+        PartyMemberInfo[] members = Members.Select(m => m.AvatarUrl is null && _friendAvatars.TryGetValue(m.AccountId, out Uri? uri) ? m with { AvatarUrl = uri } : m).ToArray();
+        if (!members.SequenceEqual(Members)) Members = members;
     }
 
     public async Task RefreshAsync()
@@ -166,6 +201,7 @@ public sealed class PartyViewModel : ViewModelBase
         SquadBridgeError error = await Task.Run(() => SafeCall(() => action(bridge), SquadBridgeError.Internal))
             .ConfigureAwait(true);
         StatusMessage = error.IsOk() ? $"{actionName} succeeded." : $"{actionName} failed: {error.ToErrorText()}.";
+        if (error.IsOk() && actionName is "Create party" or "Join") _awaitingPartyUntil = DateTimeOffset.UtcNow.AddSeconds(25);
 
         string? statusJson = await Task.Run(() => SafeCall(bridge.StatusJson, null)).ConfigureAwait(true);
         ApplyStatusJson(statusJson);
@@ -174,7 +210,7 @@ public sealed class PartyViewModel : ViewModelBase
         finally { IsBusy = false; }
     }
 
-    private static IReadOnlyList<PartyMemberInfo> ParseMembers(JsonElement partyElement)
+    private IReadOnlyList<PartyMemberInfo> ParseMembers(JsonElement partyElement)
     {
         var members = new List<PartyMemberInfo>();
         if (!partyElement.TryGetProperty("members", out JsonElement membersElement)
@@ -195,7 +231,7 @@ public sealed class PartyViewModel : ViewModelBase
             string onlineId = GetStringOrEmpty(entry, "online_id");
             bool you = GetBoolOrDefault(entry, "you");
             bool muted = GetBoolOrDefault(entry, "muted");
-            members.Add(new PartyMemberInfo(accountId, onlineId, you, muted) { IsTalking = GetBoolOrDefault(entry, "talking"), AvatarUrl = SafeAvatarUri(GetStringOrEmpty(entry, "avatar_url")) });
+            members.Add(new PartyMemberInfo(accountId, onlineId, you, muted) { IsTalking = GetBoolOrDefault(entry, "talking"), AvatarUrl = SafeAvatarUri(GetStringOrEmpty(entry, "avatar_url")) ?? _friendAvatars.GetValueOrDefault(accountId) });
         }
         return members;
     }

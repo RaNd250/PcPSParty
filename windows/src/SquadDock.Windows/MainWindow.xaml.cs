@@ -33,7 +33,7 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private const bool ConversationTabEnabled = false;
 
-    private const double TwoColumnWidthThreshold = 900;
+    private const double TwoColumnWidthThreshold = 620;
 
     private readonly AccountViewModel _accountViewModel;
     private readonly PartyViewModel _partyViewModel;
@@ -45,7 +45,7 @@ public sealed partial class MainWindow : Window
     private readonly ControllerEdge _controllerEdge = new();
     private readonly DispatcherTimer _controllerTimer = new() { Interval = TimeSpan.FromMilliseconds(100) };
     private readonly DispatcherTimer _partyTimer = new() { Interval = TimeSpan.FromSeconds(1) };
-    private bool _operation, _localAudioTest;
+    private bool _operation, _localAudioTest, _polling;
     private DateTimeOffset _friendsDue = DateTimeOffset.MinValue, _invitesDue = DateTimeOffset.MinValue;
     private readonly DispatcherTimer _approvalTimer = new() { Interval = TimeSpan.FromSeconds(1) };
 
@@ -67,6 +67,10 @@ public sealed partial class MainWindow : Window
         string version = typeof(MainWindow).Assembly.GetName().Version?.ToString(4) ?? "unknown";
         Title = $"SquadDock {version}";
         ResearchBanner.Title = $"SquadDock {version}";
+#if SQUADDOCK_QA_FIXTURE
+        Title += " — synthetic QA fixture";
+        ResearchBanner.Title += " — synthetic QA fixture";
+#endif
 
         if (bridgeUnavailableReason is not null)
         {
@@ -269,27 +273,49 @@ public sealed partial class MainWindow : Window
     }
     private async Task PartyTickAsync()
     {
-        if (_operation || _accountViewModel.IsQrSignInActive || !_accountViewModel.IsBridgeAvailable) return;
-        await RunOperation(async () =>
+        // Background reads must not put every control into the user-action busy state.
+        if (_polling || _operation || _accountViewModel.IsQrSignInActive || !_accountViewModel.IsBridgeAvailable) return;
+        _polling = true;
+        try
         {
             await _accountViewModel.RefreshAsync(); await _partyViewModel.RefreshAsync();
-            if (!_accountViewModel.IsSignedIn) return;
+            if (!_accountViewModel.IsSignedIn)
+            {
+                if (_accountViewModel.StatusMessage == "Signed out." && (_friendsViewModel.Friends.Count > 0 || _friendsViewModel.Invitations.Count > 0)) _friendsViewModel.Clear();
+                return;
+            }
             var now = DateTimeOffset.UtcNow;
-            if (now >= _friendsDue) { await _friendsViewModel.RefreshFriendsAsync(); _friendsDue = now.AddSeconds(30); }
-            if (now >= _invitesDue) { await _friendsViewModel.RefreshInvitationsAsync(); _invitesDue = now.AddSeconds(10); }
-        });
+            if (!_operation && now >= _friendsDue) { await _friendsViewModel.RefreshFriendsAsync(); _friendsDue = DateTimeOffset.UtcNow.AddSeconds(30); }
+            if (!_operation && now >= _invitesDue) { await _friendsViewModel.RefreshInvitationsAsync(); _invitesDue = DateTimeOffset.UtcNow.AddSeconds(10); }
+        }
+        catch (Exception) { /* View models surface safe status errors; retry later. */ }
+        finally { _polling = false; UpdateControls(); }
     }
 
     private async void RefreshFriendsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshFriendsAsync);
 
     private async void RefreshInvitationsButton_Click(object sender, RoutedEventArgs e) => await RunOperation(_friendsViewModel.RefreshInvitationsAsync);
 
-    private async void InviteSelectedButton_Click(object sender, RoutedEventArgs e)
+    private async void InviteFriendsButton_Click(object sender, RoutedEventArgs e)
     {
-        if (FriendsList.SelectedItem is FriendInfo friend)
+        if (!_accountViewModel.IsSignedIn || !_partyViewModel.CanInvite || _partyViewModel.PartyId is not string confirmedParty || _operation) return;
+        FriendInfo[] available = _friendsViewModel.Friends.ToArray();
+        if (available.Length == 0) { InviteResultText.Text = "Refresh friends before inviting."; return; }
+        var list = new ListView { ItemsSource = available, SelectionMode = ListViewSelectionMode.Multiple, MaxHeight = 330, ItemTemplate = (DataTemplate)MainRoot.Resources["FriendRowTemplate"] };
+        var content = new StackPanel { Spacing = 10 };
+        content.Children.Add(new TextBlock { Text = "Select only the friends you want to invite to the current party.", TextWrapping = TextWrapping.Wrap });
+        content.Children.Add(list);
+        var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Invite friends", Content = content, PrimaryButtonText = "Send invitations", CloseButtonText = "Cancel", IsPrimaryButtonEnabled = false };
+        list.SelectionChanged += (_, _) => { int count = list.SelectedItems.Count; dialog.IsPrimaryButtonEnabled = count > 0; dialog.PrimaryButtonText = count > 0 ? $"Send {count} invitation(s)" : "Send invitations"; };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        FriendInfo[] selected = list.SelectedItems.OfType<FriendInfo>().ToArray();
+        if (_partyViewModel.PartyId != confirmedParty) { InviteResultText.Text = "Party changed; select friends again."; return; }
+        await RunOperation(async () =>
         {
-            await RunOperation(() => _friendsViewModel.InviteFriendAsync(friend));
-        }
+            InviteResultText.Text = "Sending selected invitations…";
+            await _friendsViewModel.InviteFriendsAsync(selected, _accountViewModel, _partyViewModel);
+            InviteResultText.Text = _friendsViewModel.StatusMessage;
+        });
     }
 
     private async void AcceptSelectedButton_Click(object sender, RoutedEventArgs e)
@@ -327,6 +353,12 @@ public sealed partial class MainWindow : Window
     private void UpdatePartyUi()
     {
         PartyStatusText.Text = _partyViewModel.StatusMessage;
+        PartyStateText.Text = _partyViewModel.StateSummary;
+        PartyHeaderText.Text = _partyViewModel.StateSummary;
+        PartyIdDisplay.Text = _partyViewModel.PartyId is string id ? $"Party ID: {id}" : "Party ID: not assigned";
+        RosterTitleText.Text = $"Party members ({_partyViewModel.Members.Count})";
+        RosterEmptyText.Text = _partyViewModel.InParty ? "Waiting for participant details." : "Join a party to see its participants.";
+        RosterEmptyText.Visibility = _partyViewModel.Members.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!ReferenceEquals(PartyMembersList.ItemsSource, _partyViewModel.Members))
             PartyMembersList.ItemsSource = _partyViewModel.Members;
         UpdateControls();
@@ -334,7 +366,11 @@ public sealed partial class MainWindow : Window
 
     private void UpdateFriendsUi()
     {
-        FriendsStatusText.Text = _friendsViewModel.StatusMessage;
+        FriendsStatusText.Text = _friendsViewModel.FriendsLoadStatus;
+        InvitationsStatusText.Text = _friendsViewModel.InvitationLoadStatus;
+        FriendsTitleText.Text = $"Friends ({_friendsViewModel.Friends.Count})";
+        InvitationsTitleText.Text = $"Incoming invitations ({_friendsViewModel.Invitations.Count})";
+        _partyViewModel.MergeFriendAvatars(_friendsViewModel.Friends);
         if (!ReferenceEquals(FriendsList.ItemsSource, _friendsViewModel.Friends))
             FriendsList.ItemsSource = _friendsViewModel.Friends;
         if (!ReferenceEquals(InvitationsList.ItemsSource, _friendsViewModel.Invitations))
@@ -347,15 +383,17 @@ public sealed partial class MainWindow : Window
     {
         if (_accountViewModel is null || _partyViewModel is null) return;
         bool signedIn = _accountViewModel.IsBridgeAvailable && _accountViewModel.IsSignedIn;
-        bool available = signedIn && _partyViewModel.PartyAvailable;
+        bool available = signedIn && _partyViewModel.PartyAvailable && _partyViewModel.StatusKnown;
+        ResearchBanner.Message = signedIn ? (_partyViewModel.CanInvite ? "Signed in · party ready for invitations." : "Signed in · " + _partyViewModel.StateSummary) :
+            _accountViewModel.StatusMessage.Contains("unavailable", StringComparison.OrdinalIgnoreCase) ? "Account status unavailable — checking bridge." : "Connect your account to manage parties and friends.";
         bool party = available && !_operation && !_accountViewModel.IsQrSignInActive;
         bool live = signedIn && _partyViewModel.IsLive;
         _audio?.SetLive(live);
         if (_partyViewModel.IsMicrophoneMuted && _audio?.Capturing == true) _audio.StopMic();
         SignOutButton.IsEnabled = signedIn && !_operation;
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn && !_operation;
-        PartyIdBox.IsEnabled = JoinButton.IsEnabled = party && !_partyViewModel.InParty;
-        CreatePartyButton.IsEnabled = party && !_partyViewModel.InParty;
+        PartyIdBox.IsEnabled = JoinButton.IsEnabled = party && !_partyViewModel.InParty && !_partyViewModel.AwaitingParty;
+        CreatePartyButton.IsEnabled = party && !_partyViewModel.InParty && !_partyViewModel.AwaitingParty;
         LeaveButton.IsEnabled = party && _partyViewModel.InParty;
         bool capture = _audio?.Capturing == true;
         bool speaker = _audio?.SpeakerOn == true;
@@ -373,8 +411,10 @@ public sealed partial class MainWindow : Window
         SpeakerDeviceBox.IsEnabled = !speaker && !_localAudioTest;
         MicTestButton.IsEnabled = !capture && !_localAudioTest;
         TestToneButton.IsEnabled = !speaker && !_localAudioTest;
-        RefreshFriendsButton.IsEnabled = RefreshInvitationsButton.IsEnabled = signedIn && !_operation;
-        InviteSelectedButton.IsEnabled = party && live && FriendsList.SelectedItem is FriendInfo;
+        RefreshFriendsButton.IsEnabled = signedIn && !_operation && !_friendsViewModel.IsRefreshingFriends;
+        RefreshInvitationsButton.IsEnabled = signedIn && !_operation && !_friendsViewModel.IsRefreshingInvitations;
+        InviteFriendsButton.IsEnabled = party && _partyViewModel.CanInvite && _friendsViewModel.Friends.Count > 0;
+        InviteHintText.Text = !_partyViewModel.StatusKnown ? "Waiting for confirmed party status." : !_partyViewModel.CanInvite ? "Create or join a party and wait for its ID." : _friendsViewModel.Friends.Count == 0 ? "Refresh friends to invite someone." : "Choose one or more friends, then send the invitations.";
         AcceptSelectedButton.IsEnabled = signedIn && !_operation && InvitationsList.SelectedItem is InvitationInfo { Joining: "joinable" } invitation && (invitation.Kind == "game" || (party && !_partyViewModel.InParty && invitation.Kind == "party"));
     }
 }

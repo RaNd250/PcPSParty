@@ -8,7 +8,7 @@
     <RootNamespace>SquadDock.Windows</RootNamespace>
     <AssemblyName>SquadDock.Windows</AssemblyName>
     <!-- Canonical app version (YYYY.M.NNN.0), shared by PE metadata, title and build manifest. -->
-    <Version>2027.1.4.0</Version>
+    <Version>2027.1.5.0</Version>
     <AssemblyVersion>$(Version)</AssemblyVersion>
     <FileVersion>$(Version)</FileVersion>
     <InformationalVersion>$(Version)</InformationalVersion>
@@ -52,6 +52,11 @@
          Application.Start ever touches a display/XAML island: the only way
          to get a reliable exit code on a headless CI runner. -->
     <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- Synthetic UI fixture is compiled only in a separate CI publish. Never included in the shipped QA folder. -->
+  <PropertyGroup Condition="'$(SquadDockQaFixture)' == 'true'">
+    <DefineConstants>$(DefineConstants);SQUADDOCK_QA_FIXTURE</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

@@ -34,6 +34,8 @@ internal sealed class FakeSquadBridge : ISquadBridge
     public int LastFrameSize;
     public SquadBridgeError SendResult = SquadBridgeError.Ok;
     public int StartPartyCount;
+    public int InviteCallCount;
+    public string? StatusAfterCreate;
     public int QrStartCallCount;
     public int QrCancelCallCount;
     public SquadBridgeError QrStartResult = SquadBridgeError.Ok;
@@ -88,11 +90,11 @@ internal sealed class FakeSquadBridge : ISquadBridge
         return AcceptInvitationResult;
     }
 
-    public SquadBridgeError StartParty(bool bridgeOnly) { StartPartyCount++; return StartPartyResult; }
+    public SquadBridgeError StartParty(bool bridgeOnly) { StartPartyCount++; if (StatusAfterCreate is not null) Status = StatusAfterCreate; return StartPartyResult; }
 
     public SquadBridgeError InviteFriends(string accountIdsCsv)
     {
-        LastInvitedAccountIdsCsv = accountIdsCsv;
+        InviteCallCount++; LastInvitedAccountIdsCsv = accountIdsCsv;
         return InviteFriendsResult;
     }
 

@@ -139,14 +139,15 @@ public class AccountViewModelTests
     [InlineData("[]")]
     [InlineData("{\"signed_in\":\"yes\"}")]
     [InlineData("{}")]
-    public void ApplyStatusJson_MalformedOrIrrelevantPayload_LeavesStateUnchanged(string? malformed)
+    public void ApplyStatusJson_MalformedOrIrrelevantPayload_DeniesAccountState(string? malformed)
     {
         var bridge = new FakeSquadBridge { SignedIn = true };
         var vm = new AccountViewModel(bridge);
 
         vm.ApplyStatusJson(malformed);
 
-        Assert.True(vm.IsSignedIn);
+        Assert.False(vm.IsSignedIn);
+        Assert.Contains("status unavailable", vm.StatusMessage);
     }
 
     [Fact]

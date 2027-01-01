@@ -31,6 +31,7 @@ internal static class SelfTest
         var checks = new List<(string Name, bool Passed, string Detail)>
         {
             CheckCoreAssemblyLoaded(),
+            ("fixtureExcluded", typeof(SelfTest).Assembly.GetType("SquadDock.Windows.QaFixtureBridge") is null, "shipping artifact must not contain synthetic UI fixture code"),
             CheckSquadBridgeExports(),
             CheckPsnAuthorizeUrl(),
             CheckXamlResourcesPresent(),

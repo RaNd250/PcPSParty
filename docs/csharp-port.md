@@ -403,3 +403,14 @@ Windows interactive QA: `WindowsPackageType=None`, `WindowsAppSDKSelfContained=t
 ### Versioned WinUI QA
 
 The C# client retains the actual approved WinUI left navigation (Account & Login, Party & Friends, Settings) and system theme. Visible title, file/product version and CI manifest derive from the canonical `Version` property, using the existing YYYY.M.NNN.0 sequence. The next iteration follows the Python baseline's 2027.1.3.0 without another final client. The interactive smoke captures actual offline UI screenshots at wide and narrow sizes; launch `SquadDock.Windows.exe` from the extracted full QA folder, not the old Python `SquadDock.exe` shortcut.
+
+
+## 2027.1.5.0 — verified party status and invitations
+
+The pinned native serializer's non-null party branch emits one missing outer close (`]}` instead of `]}}`); signed-out/null-party output was valid, so login/friends could succeed but starting a party broke account and party parsing. Compatibility is restricted to that exact compact status shape, including known ordered keys and types; arbitrary truncation, absent status and unknown party deny actions. Native serializer one-character correction/rebuild is a tracked upstream follow-up; no change to the installed native/auth bundle in this build. Party ID/stage are only shown from bridge status. Background polls no longer set the explicit user-action busy gate. Invite friends uses explicit selection and confirmation, checks the same current party ID again immediately before the existing native CSV method, and surfaces native errors. No auto-invite. Provider friends' avatar URLs are validated HTTPS and actually loaded with visible initials fallback; roster profiles use same-account friend data when available, because the native member status has no avatar_url.
+
+### Prioritized PS App capability matrix
+
+Supported existing bridge: account approval/sign-out, create/join/leave, current named party and roster/stage, outgoing selected friend invitations, incoming party/game invitations, friends presence and title, voice frames, local mic/speaker/mute, overlay. User-confirmed PSN approval and Create Party worked on prior build; actual invite/voice and physical controller still need user QA.
+
+Next only if an authorized supported contract becomes available: active-party list and party notifications, owner-only kick, individual mute/volume, invite links; then direct/group messages (text/voice/media), friend search/requests, block/report/privacy. These are not exposed by the current ISquadBridge exports; no fake controls or undocumented endpoint implementation. Official PS App features: https://www.playstation.com/en-ca/support/games/playstation-app-features/ ; party voice features: https://www.playstation.com/en-us/support/games/ps5-party-voice-chat/ ; blocking: https://www.playstation.com/en-gb/support/account/block-players/ . PS Store/downloads, console storage and Share Screen are out of scope.

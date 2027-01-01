@@ -31,7 +31,12 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+#if SQUADDOCK_QA_FIXTURE
+        ISquadBridge? bridge = new QaFixtureBridge();
+        string? error = null;
+#else
         (ISquadBridge? bridge, string? error) = SquadBridgeClient.TryOpen(onStatus: OnBridgeStatus, onPlayback: samples => _audio?.FeedPlayback(samples));
+#endif
         _bridge = bridge;
         _audio = bridge is null ? null : new WindowsPartyAudio(bridge);
 

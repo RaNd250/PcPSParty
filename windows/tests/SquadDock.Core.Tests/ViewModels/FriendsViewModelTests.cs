@@ -100,34 +100,23 @@ public class FriendsViewModelTests
     }
 
     [Fact]
-    public async Task InviteFriendAsync_NullBridge_IsSafeAndSetsUnavailableStatus()
+    public async Task InviteFriendsAsync_NullBridge_IsSafeAndSetsUnavailableStatus()
     {
-        var vm = new FriendsViewModel(bridge: null);
-        await vm.InviteFriendAsync(new FriendInfo("1", "alice", true, string.Empty));
+        var vm = new FriendsViewModel(null);
+        await vm.InviteFriendsAsync(new[] { new FriendInfo("1", "alice", true, "") }, new AccountViewModel(null), new PartyViewModel(null));
         Assert.Contains("unavailable", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
-    public async Task InviteFriendAsync_Success_PassesAccountIdAndReportsSuccess()
+    public async Task InviteFriendsAsync_BridgeError_ReportsMappedErrorText()
     {
-        var bridge = new FakeSquadBridge { InviteFriendsResult = SquadBridgeError.Ok };
-        var vm = new FriendsViewModel(bridge);
-
-        await vm.InviteFriendAsync(new FriendInfo("12345", "alice", true, string.Empty));
-
-        Assert.Equal("12345", bridge.LastInvitedAccountIdsCsv);
-        Assert.Contains("invited alice", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
-    }
-
-    [Fact]
-    public async Task InviteFriendAsync_Failure_ReportsMappedErrorText()
-    {
-        var bridge = new FakeSquadBridge { InviteFriendsResult = SquadBridgeError.NotInParty };
-        var vm = new FriendsViewModel(bridge);
-
-        await vm.InviteFriendAsync(new FriendInfo("1", "alice", true, string.Empty));
-
-        Assert.Contains("not in a party", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
+        var bridge = new FakeSquadBridge { SignedIn = true, InviteFriendsResult = SquadBridgeError.PsnFailed };
+        bridge.Status = PartyStateRegressionTests.ActiveStatus;
+        bridge.Friends = new("""[{"account_id":"1","online_id":"alice","online":true,"playing":""}]""", SquadBridgeError.Ok, null);
+        var vm = new FriendsViewModel(bridge); var account = new AccountViewModel(bridge); var party = new PartyViewModel(bridge);
+        await account.RefreshAsync(); await party.RefreshAsync(); await vm.RefreshFriendsAsync();
+        Assert.False(await vm.InviteFriendsAsync(vm.Friends, account, party));
+        Assert.Contains("PSN did not answer", vm.StatusMessage, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

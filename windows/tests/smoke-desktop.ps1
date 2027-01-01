@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory)
+param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory, [switch]$SyntheticFixture)
 $ErrorActionPreference = 'Stop'
 $summary = [ordered]@{ interactiveUi = 'not-run'; account = 'not-run'; navigation = 'not-run'; tray = 'not-run' }
 # Windows service session cannot exercise WinUI window controls. Do not claim a
@@ -69,6 +69,20 @@ function Visible-Name($Root, [string]$Name) {
     }
     return $null
 }
+function Invoke-Name($Root, [string]$Name) {
+    $button = Wait-Until { Visible-Name $Root $Name } "button $Name"
+    if (-not $button.Current.IsEnabled) { throw "Button disabled: $Name" }
+    $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+}
+function Select-FixtureFriend($Root, [string]$Name) {
+    $item = Wait-Until { Visible-Name $Root $Name } "fixture friend $Name"
+    for ($i=0; $i -lt 4 -and $item; $i++) {
+        $selection = $null
+        if ($item.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selection)) { $selection.AddToSelection(); return }
+        $item = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($item)
+    }
+    throw "No fixture selection pattern: $Name"
+}
 function Select-Nav($Root, [string]$Name) {
     foreach ($element in (By-Name $Root $Name)) {
         try {
@@ -96,6 +110,36 @@ try {
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
     Write-Host "Visible window title: $($root.Current.Name)"
+    if ($SyntheticFixture) {
+        if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
+        $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
+        Select-Nav $root 'Party & Friends'
+        $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
+        $null = Wait-Until { if ($invite.Current.IsEnabled) { return $true } } 'named party and four loaded friends enable invite'
+        $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
+        Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
+        Resize-Window $hwnd 760 640
+        $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'
+        Save-Screenshot $hwnd '06-synthetic-party-friends-narrow'
+        Resize-Window $hwnd 1180 820
+        Invoke-Name $root 'Invite friends'
+        $initialSend = Wait-Until { Visible-Name $root 'Send invitations' } 'fixture explicit confirmation dialog'
+        $dialogScope = $initialSend
+        for ($i=0; $i -lt 7 -and $dialogScope; $i++) { if ((By-Name $dialogScope 'QA Alice — online').Count -gt 0) { break }; $dialogScope = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($dialogScope) }
+        if (-not $dialogScope) { throw 'Fixture dialog scope not found' }
+        Select-FixtureFriend $dialogScope 'QA Alice — online'
+        Select-FixtureFriend $dialogScope 'QA Ben — offline'
+        $send = Wait-Until { Visible-Name $root 'Send 2 invitation(s)' } 'two explicit selections'
+        if (-not $send.Current.IsEnabled) { throw 'Fixture send must be enabled after explicit selection' }
+        Save-Screenshot $hwnd '07-synthetic-invite-multiple'
+        $send.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { Visible-Name $root 'Invitations sent to 2 selected friend(s).' } 'fake-only confirmed CSV invite'
+        Save-Screenshot $hwnd '08-synthetic-invite-result'
+        Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
+        $summary.interactiveUi = 'passed-synthetic-fixture-only'
+        $summary | ConvertTo-Json -Compress
+        return
+    }
     $start = Wait-Until { Visible-Name $root 'Sign in (code)' } 'default Account & Login approval control'
     if (-not $start.Current.IsEnabled) { throw 'Existing native bridge approval control is disabled on normal startup' }
     $null = Wait-Until { Visible-Name $root 'Signed out.' } 'native bridge signed-out state'

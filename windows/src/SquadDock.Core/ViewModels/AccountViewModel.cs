@@ -177,35 +177,22 @@ public sealed class AccountViewModel : ViewModelBase
     /// </summary>
     public void ApplyStatusJson(string? statusJson)
     {
-        using JsonDocument? document = TryParseObject(statusJson);
-        if (document is null)
-        {
-            return;
-        }
-        if (document.RootElement.TryGetProperty("signed_in", out JsonElement signedIn)
-            && signedIn.ValueKind is JsonValueKind.True or JsonValueKind.False)
-        {
-            IsSignedIn = signedIn.GetBoolean();
-        }
-        StatusMessage = BuildStatusMessage();
-    }
-
-    public async Task RefreshAsync()
-    {
-        if (_bridge is null)
-        {
-            return;
-        }
-        string? status = await Task.Run(() => { try { return _bridge.StatusJson(); } catch (Exception) { return null; } });
-        using JsonDocument? document = TryParseObject(status);
-        if (document is null || !document.RootElement.TryGetProperty("signed_in", out JsonElement signedIn) || signedIn.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        using JsonDocument? document = TryParseBridgeStatus(statusJson);
+        if (document is null || !IsBool(document.RootElement, "signed_in"))
         {
             IsSignedIn = false;
             StatusMessage = "Bridge loaded; account status unavailable.";
             return;
         }
-        IsSignedIn = signedIn.GetBoolean();
+        IsSignedIn = GetBoolOrDefault(document.RootElement, "signed_in");
         StatusMessage = BuildStatusMessage();
+    }
+
+    public async Task RefreshAsync()
+    {
+        if (_bridge is null) return;
+        string? status = await Task.Run(() => { try { return _bridge.StatusJson(); } catch (Exception) { return null; } });
+        ApplyStatusJson(status);
     }
 
     public async Task SignOutAsync()
