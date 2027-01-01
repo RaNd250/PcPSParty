@@ -1,0 +1,47 @@
+name: Xbox console offline compile QA
+on:
+  push:
+    branches:
+      - qa/xbox-console-offline-compile-20270101
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run offline conformance and unsigned x64 build
+        shell: powershell
+        run: .\xbox\tools\Smoke-Package.ps1
+      - name: Verify unsigned package build output
+        shell: powershell
+        run: |
+          $packages = @(Get-ChildItem xbox -Recurse -File -Filter 'SquadDock.Xbox_0.1.0.0_x64_Debug.appx' | Where-Object { $_.FullName -notmatch 'Dependencies' })
+          if ($packages.Count -ne 1) { throw 'Expected exactly one generated x64 application package.' }
+          $package = $packages[0]
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($package.FullName)
+          try {
+            if ($archive.GetEntry('AppxSignature.p7x')) { throw 'QA prototype must be unsigned.' }
+            $entry = $archive.GetEntry('AppxManifest.xml')
+            if (-not $entry) { throw 'Manifest missing.' }
+            $reader = New-Object System.IO.StreamReader($entry.Open())
+            try { [xml]$manifest = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($manifest.Package.Identity.ProcessorArchitecture -ne 'x64') { throw 'Not x64.' }
+            if ($manifest.SelectNodes("//*[local-name()='Capabilities']/*").Count -ne 0) { throw 'Unexpected app capabilities.' }
+          } finally { $archive.Dispose() }
+          $hash = (Get-FileHash $package.FullName -Algorithm SHA256).Hash
+          Write-Host "APPX $($package.Name) bytes=$($package.Length) SHA256=$hash"
+          New-Item -ItemType Directory -Force -Path qa-artifact | Out-Null
+          Copy-Item -LiteralPath $package.FullName -Destination qa-artifact/
+      - name: Retain unsigned offline QA package
+        uses: actions/upload-artifact@v4
+        with:
+          name: squaddock-xbox-unsigned-offline-qa-x64
+          path: qa-artifact/SquadDock.Xbox_0.1.0.0_x64_Debug.appx
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Original placeholder mark for the offline prototype: a dock bar under four "seats".
+     Authored for this repository; not derived from any third-party or platform artwork.
+     xbox/tools/generate_assets.py draws the same rectangles into the package PNGs. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="400" height="400" role="img" aria-label="SquadDock placeholder logo">
+  <rect width="100" height="100" fill="#101418"/>
+  <rect x="14" y="30" width="14" height="30" fill="#F2F5F8"/>
+  <rect x="32" y="30" width="14" height="30" fill="#F2F5F8"/>
+  <rect x="50" y="30" width="14" height="30" fill="#F2F5F8"/>
+  <rect x="68" y="30" width="14" height="30" fill="#F2F5F8"/>
+  <rect x="10" y="66" width="80" height="10" fill="#5CC8FF"/>
+</svg>

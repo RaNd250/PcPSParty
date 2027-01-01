@@ -1,0 +1,9 @@
+<Application
+    x:Class="SquadDock.Xbox.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    RequiresPointerMode="WhenRequested">
+    <!-- RequiresPointerMode="WhenRequested": the app never asks for Xbox mouse mode, so
+         the controller drives focus directly (gamepad / XY-focus navigation). Per Microsoft's
+         gamepad guidance as recalled by the author; confirm on real hardware. -->
+</Application>
