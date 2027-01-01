@@ -178,7 +178,7 @@ internal interface ISquadBridgeNativeApi
 }
 
 /// <summary>Production <see cref="ISquadBridgeNativeApi"/>: thin 1:1 calls into <see cref="SquadBridgeNative"/>.</summary>
-internal sealed class SquadBridgeNativeApi : ISquadBridgeNativeApi
+internal sealed partial class SquadBridgeNativeApi : ISquadBridgeNativeApi, IConversationNativeApi
 {
     public IntPtr Open(SquadBridgeNative.SbStatusFn? onStatus, SquadBridgeNative.SbPlaybackFn? onPlayback,
         IntPtr user, out IntPtr errOut) => SquadBridgeNative.sb_open(onStatus, onPlayback, user, out errOut);

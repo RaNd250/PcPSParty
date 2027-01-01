@@ -1,4 +1,4 @@
-# SquadDock roadmap
+# Squadock roadmap
 
 The intended single Windows client is WinUI/C#. See [architecture and current capability limits](csharp-port.md) and [changelog](../CHANGELOG.md). The independently scoped Xbox-console prototype is deferred while Windows QA is prioritized.
 

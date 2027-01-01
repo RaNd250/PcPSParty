@@ -11,7 +11,7 @@ namespace SquadDock.Core.Tests.SquadBridge;
 /// error mapping and callback delivery are exercised exactly as they would
 /// be against the real library, without ever loading it.
 /// </summary>
-internal sealed class FakeSquadBridgeNativeApi : ISquadBridgeNativeApi
+internal class FakeSquadBridgeNativeApi : ISquadBridgeNativeApi
 {
     public static readonly IntPtr FakeHandle = new(0x5A11);
 
@@ -163,7 +163,7 @@ internal sealed class FakeSquadBridgeNativeApi : ISquadBridgeNativeApi
         }
     }
 
-    private int Produce((string? Json, int Code, string? Error) result, out IntPtr jsonOut, out IntPtr errOut)
+    protected int Produce((string? Json, int Code, string? Error) result, out IntPtr jsonOut, out IntPtr errOut)
     {
         jsonOut = result.Json is null ? IntPtr.Zero : Allocate(result.Json);
         errOut = result.Error is null ? IntPtr.Zero : Allocate(result.Error);

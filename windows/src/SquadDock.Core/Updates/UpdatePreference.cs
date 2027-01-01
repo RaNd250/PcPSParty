@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 namespace SquadDock.Core.Updates;
 
-public sealed class UpdatePreference(string path)
+public sealed class UpdatePreference(string? path)
 {
     // Missing, unreadable or malformed preference always means opt-out.
     public bool Enabled
     {
         get
         {
+            if (path is null) return false;
             try
             {
                 using var f = File.OpenRead(path);
@@ -20,6 +21,7 @@ public sealed class UpdatePreference(string path)
 
     public bool TrySet(bool enabled)
     {
+        if (path is null) return !enabled;
         try
         {
             if (!enabled)

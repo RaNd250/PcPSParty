@@ -279,7 +279,7 @@ on `net8.0` with **zero** native library, network access, or credentials:
   with their exact titles, and that `MainShellState.Initial` starts offline.
 
 CI (`windows-csharp-ci.yml`) adds one more gate that nothing above can cover:
-a **launch self-test** of the actual compiled `SquadDock.Windows.exe`.
+a **launch self-test** of the actual compiled `Squadock.Windows.exe` (next build; older releases use `SquadDock.Windows.exe`).
 Because WinUI 3's `Application.Start` can fail on a headless
 `windows-latest` runner with no interactive desktop/XAML island,
 `Program.cs` (with `DISABLE_XAML_GENERATED_MAIN` set in the csproj) checks
@@ -405,7 +405,7 @@ Windows interactive QA: `WindowsPackageType=None`, `WindowsAppSDKSelfContained=t
 
 ### Versioned WinUI QA
 
-The C# client retains the actual approved WinUI left navigation (Account & Login, Party & Friends, Settings) and system theme. Visible title, file/product version and CI manifest derive from the canonical `Version` property, using the existing YYYY.M.NNN.0 sequence. The next iteration follows the Python baseline's 2027.1.3.0 without another final client. The interactive smoke captures actual offline UI screenshots at wide and narrow sizes; launch `SquadDock.Windows.exe` from the extracted full QA folder, not the old Python `SquadDock.exe` shortcut.
+The C# client retains the actual approved WinUI left navigation (Account & Login, Party & Friends, Settings) and system theme. Visible title, file/product version and CI manifest derive from the canonical `Version` property, using the existing YYYY.M.NNN.0 sequence. The next iteration follows the Python baseline's 2027.1.3.0 without another final client. The interactive smoke captures actual offline UI screenshots at wide and narrow sizes; launch `Squadock.Windows.exe` (next build; older releases use `SquadDock.Windows.exe`) from the extracted full QA folder, not the old Python `SquadDock.exe` shortcut.
 
 
 ## 2027.1.5.0 — verified party status and invitations

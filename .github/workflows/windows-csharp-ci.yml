@@ -62,14 +62,14 @@ jobs:
           [xml]$project = Get-Content 'windows/src/SquadDock.Windows/SquadDock.Windows.csproj' -Raw
           $version = [string]($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
           if ($version -notmatch '^\d{4}\.\d{1,2}\.\d+\.0$') { throw 'Invalid canonical app version.' }
-          $info = (Get-Item -LiteralPath (Join-Path $out 'SquadDock.Windows.exe')).VersionInfo
-          if ($info.ProductName -cne 'SquadDock' -or $info.FileVersion -cne $version -or $info.ProductVersion -cne $version) {
+          $info = (Get-Item -LiteralPath (Join-Path $out 'Squadock.Windows.exe')).VersionInfo
+          if ($info.ProductName -cne 'Squadock' -or $info.FileVersion -cne $version -or $info.ProductVersion -cne $version) {
             throw "PE metadata mismatch: product=$($info.ProductName), file=$($info.FileVersion), productVersion=$($info.ProductVersion), expected=$version"
           }
           Write-Host "Validated PE $($info.ProductName) $version, FileVersion=$($info.FileVersion)"
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           @"
-          SquadDock.Windows — UNSIGNED QA PROTOTYPE, NOT A RELEASE
+          Squadock.Windows — UNSIGNED QA PROTOTYPE, NOT A RELEASE
           Version: $version
           Research build: not a Sony-sanctioned integration. PSN sign-in is
           research-only; no sanctioned PSN party connection.
@@ -77,7 +77,7 @@ jobs:
           Built by: $env:GITHUB_WORKFLOW ($env:GITHUB_RUN_ID)
           No signing certificate is enrolled yet (see docs/signpath/README.md
           and docs/code-signing-policy.md). Do not redistribute this build as
-          an official SquadDock release.
+          an official Squadock release.
           "@ | Out-File -FilePath (Join-Path $out 'BUILD-INFO.txt') -Encoding utf8
 
       - name: Package the exact reviewed native bridge artifact
@@ -115,24 +115,24 @@ jobs:
       - name: Native bridge load and signed-out status smoke (offline)
         shell: pwsh
         run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\Squadock.Windows.exe'
           $out = Join-Path $env:RUNNER_TEMP 'self-test-native.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test-native' -Wait -PassThru -NoNewWindow -RedirectStandardOutput $out
           $summary = Get-Content -LiteralPath $out -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 0) { throw 'Native bridge offline status smoke failed' }
           $json = $summary | ConvertFrom-Json
-          if ($json.nativeBridge -ne 'ok' -or $json.signedIn -ne $false -or $json.partyAvailable -ne $true) { throw 'Unexpected native bridge readiness' }
+          if ($json.nativeBridge -ne 'ok' -or $json.signedIn -ne $false -or $json.partyAvailable -ne $true -or $json.messagingAvailable -ne $true) { throw 'Unexpected native bridge readiness' }
 
       - name: Run the published executable's headless self-test
         shell: pwsh
         run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\Squadock.Windows.exe'
           if (-not (Test-Path -LiteralPath $exe)) {
             throw "Published executable not found at $exe"
           }
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-positive.json'
-          # SquadDock.Windows.exe is a WinExe: use Start-Process -Wait -PassThru
+          # Squadock.Windows.exe is a WinExe: use Start-Process -Wait -PassThru
           # with redirected stdout rather than `& $exe`, since `&` leaves
           # $LASTEXITCODE set and pwsh's GitHub Actions wrapper exits the step
           # with that value automatically, independent of our own checks below.
@@ -141,7 +141,7 @@ jobs:
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 0) {
-            throw "SquadDock.Windows.exe --self-test exited with code $($proc.ExitCode), expected 0. Output: $summary"
+            throw "Squadock.Windows.exe --self-test exited with code $($proc.ExitCode), expected 0. Output: $summary"
           }
           Write-Host "Positive self-test passed with exit code 0, as expected."
           exit 0
@@ -153,14 +153,14 @@ jobs:
           $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-missing-pri'
           Copy-Item -LiteralPath $src -Destination $neg -Recurse
           Remove-Item -LiteralPath (Join-Path $neg 'resources.pri') -Force
-          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $exe = Join-Path $neg 'Squadock.Windows.exe'
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-missing.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $stdout
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 1) {
-            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is missing, but it exited $($proc.ExitCode). Output: $summary"
+            throw "Expected Squadock.Windows.exe --self-test to exit with code 1 when resources.pri is missing, but it exited $($proc.ExitCode). Output: $summary"
           }
           $json = $summary | ConvertFrom-Json
           if ($json.checks.xamlResourcesPresent.passed -ne $false) {
@@ -182,14 +182,14 @@ jobs:
           Copy-Item -LiteralPath $src -Destination $neg -Recurse
           $priPath = Join-Path $neg 'resources.pri'
           [System.IO.File]::WriteAllBytes($priPath, [byte[]](0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c))
-          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $exe = Join-Path $neg 'Squadock.Windows.exe'
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-corrupt.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $stdout
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 1) {
-            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is corrupt, but it exited $($proc.ExitCode). Output: $summary"
+            throw "Expected Squadock.Windows.exe --self-test to exit with code 1 when resources.pri is corrupt, but it exited $($proc.ExitCode). Output: $summary"
           }
           $json = $summary | ConvertFrom-Json
           if ($json.checks.xamlResourcesPresent.passed -ne $false) {
@@ -215,14 +215,14 @@ jobs:
           $original = [System.IO.File]::ReadAllBytes($priPath)
           $truncated = $original[0..63]
           [System.IO.File]::WriteAllBytes($priPath, $truncated)
-          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $exe = Join-Path $neg 'Squadock.Windows.exe'
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-truncated.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $stdout
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 1) {
-            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is truncated, but it exited $($proc.ExitCode). Output: $summary"
+            throw "Expected Squadock.Windows.exe --self-test to exit with code 1 when resources.pri is truncated, but it exited $($proc.ExitCode). Output: $summary"
           }
           $json = $summary | ConvertFrom-Json
           if ($json.checks.xamlResourcesPresent.passed -ne $false) {
@@ -263,14 +263,14 @@ jobs:
           $truncated = New-Object byte[] $original.Length
           [System.Array]::Copy($original, 0, $truncated, 0, $prefixLength)
           [System.IO.File]::WriteAllBytes($priPath, $truncated)
-          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $exe = Join-Path $neg 'Squadock.Windows.exe'
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-truncated-index.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $stdout
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 1) {
-            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri is a truncated, zero-padded index, but it exited $($proc.ExitCode). Output: $summary"
+            throw "Expected Squadock.Windows.exe --self-test to exit with code 1 when resources.pri is a truncated, zero-padded index, but it exited $($proc.ExitCode). Output: $summary"
           }
           $json = $summary | ConvertFrom-Json
           if ($json.checks.xamlResourcesPresent.passed -ne $false) {
@@ -291,14 +291,14 @@ jobs:
           $neg = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa-missing-manifest'
           Copy-Item -LiteralPath $src -Destination $neg -Recurse
           Remove-Item -LiteralPath (Join-Path $neg 'resources.pri.sha256') -Force
-          $exe = Join-Path $neg 'SquadDock.Windows.exe'
+          $exe = Join-Path $neg 'Squadock.Windows.exe'
           $stdout = Join-Path $env:RUNNER_TEMP 'self-test-negative-missing-manifest.json'
           $proc = Start-Process -FilePath $exe -ArgumentList '--self-test' -Wait -PassThru -NoNewWindow `
             -RedirectStandardOutput $stdout
           $summary = Get-Content -LiteralPath $stdout -Raw
           Write-Host $summary
           if ($proc.ExitCode -ne 1) {
-            throw "Expected SquadDock.Windows.exe --self-test to exit with code 1 when resources.pri.sha256 is missing, but it exited $($proc.ExitCode). Output: $summary"
+            throw "Expected Squadock.Windows.exe --self-test to exit with code 1 when resources.pri.sha256 is missing, but it exited $($proc.ExitCode). Output: $summary"
           }
           $json = $summary | ConvertFrom-Json
           if ($json.checks.xamlResourcesPresent.passed -ne $false) {
@@ -315,11 +315,28 @@ jobs:
       - name: Launch normal WinUI executable and exercise offline UI (when interactive)
         shell: powershell
         run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\SquadDock.Windows.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa\Squadock.Windows.exe'
           [xml]$project = Get-Content 'windows/src/SquadDock.Windows/SquadDock.Windows.csproj' -Raw
           $version = [string]($project.Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1)
+          # Actual normal app entry, with disposable synthetic legacy profile only.
+          $old = Join-Path $env:LOCALAPPDATA 'SquadDock'
+          $new = Join-Path $env:LOCALAPPDATA 'Squadock'
+          if ((Test-Path $old) -or (Test-Path $new)) { throw 'Storage migration test requires a fresh disposable user profile.' }
+          New-Item -ItemType Directory -Force -Path (Join-Path $old 'Diagnostics') | Out-Null
+          [IO.File]::WriteAllText((Join-Path $old 'action-history.json'), '[{"Timestamp":"2027-01-01T00:00:00+00:00","Action":0,"Result":1,"Count":null}]')
+          [IO.File]::WriteAllText((Join-Path $old 'Diagnostics\diagnostics.jsonl'), '{"synthetic":true}')
+          [IO.File]::WriteAllBytes((Join-Path $old 'startup-update-check'), [byte[]]@(0)) # opt-out; no network
+          [IO.File]::WriteAllText((Join-Path $old 'tokens.bin'), 'synthetic opaque non-credential fixture')
+          [IO.File]::WriteAllText((Join-Path $old 'qa-unrelated.txt'), 'preserve')
+          $historyHash=(Get-FileHash (Join-Path $old 'action-history.json')).Hash
+          $diagnosticsHash=(Get-FileHash (Join-Path $old 'Diagnostics\diagnostics.jsonl')).Hash
           & ./windows/tests/smoke-desktop.ps1 -Executable $exe -ExpectedVersion $version -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-ui-smoke')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-FileHash (Join-Path $new 'action-history.json')).Hash -cne $historyHash -or (Get-FileHash (Join-Path $new 'Diagnostics\diagnostics.jsonl')).Hash -cne $diagnosticsHash) { throw 'Actual normal app did not preserve migrated history/diagnostics bytes.' }
+          if (Test-Path (Join-Path $old 'action-history.json')) { throw 'Legacy history was not relocated.' }
+          if ((Get-Content (Join-Path $new 'storage-migration-v1.done') -Raw) -ne 'complete' -or [IO.File]::ReadAllBytes((Join-Path $new 'startup-update-check'))[0] -ne 0) { throw 'Migration marker or prior explicit opt-out not preserved.' }
+          if (!(Test-Path (Join-Path $old 'tokens.bin')) -or (Test-Path (Join-Path $new 'tokens.bin')) -or (Get-Content (Join-Path $old 'qa-unrelated.txt') -Raw) -ne 'preserve') { throw 'Migration touched excluded legacy files.' }
+          Write-Host 'PASS: actual normal app launch migrated one-d local paths byte-for-byte, preserved opt-out, left opaque token fixture and unknown files untouched.'
 
       - name: Build separate synthetic UI fixture (never upload executable)
         shell: pwsh
@@ -330,7 +347,7 @@ jobs:
       - name: Exercise synthetic signed-in party, friends and multi-invite UI (no native network)
         shell: powershell
         run: |
-          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-synthetic-fixture\SquadDock.Windows.exe'
+          $exe = Join-Path $env:RUNNER_TEMP 'squaddock-synthetic-fixture\Squadock.Windows.exe'
           & ./windows/tests/smoke-desktop.ps1 -Executable $exe -ExpectedVersion '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-ui-smoke') -SyntheticFixture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
@@ -338,7 +355,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SquadDock-${{ steps.publish.outputs.version }}-UI-screenshots
+          name: Squadock-${{ steps.publish.outputs.version }}-UI-screenshots
           path: ${{ runner.temp }}/squaddock-ui-smoke/
           retention-days: 7
           if-no-files-found: warn
@@ -350,22 +367,26 @@ jobs:
       - name: Install and uninstall unsigned beta in disposable Windows runner
         shell: pwsh
         run: |
-          $setup = Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup/SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          $setup = Join-Path $env:RUNNER_TEMP 'squaddock-beta-setup/Squadock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          # Immutable prior public Beta3 setup is used only as a regression fixture.
+          $previous = Join-Path $env:RUNNER_TEMP 'squaddock-previous-1.9-beta3.exe'
+          & curl.exe --fail --silent --show-error --location --max-time 120 --max-filesize 56923434 --output $previous 'https://github.com/RaNd250/squadock/releases/download/v2027.1.9.0-beta.3/SquadDock-2027.1.9.0-Windows-x64-UNSIGNED-BETA-Setup.exe'
+          if ($LASTEXITCODE -ne 0 -or (Get-Item $previous).Length -ne 56923434 -or (Get-FileHash $previous -Algorithm SHA256).Hash.ToLowerInvariant() -cne '38a214249d35fb31bbf1eaef52605f480986727c2cfde4a29ab807f883db09b1') { throw 'Prior public migration fixture integrity check failed.' }
           # Windows PowerShell provides the managed UIA/MSAA Accessibility
           # assemblies used to exercise the actual Inno wizard.
-          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/installer/smoke-installer.ps1 -Installer $setup -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-installer-ui')
+          & powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./windows/installer/smoke-installer.ps1 -Installer $setup -PreviousInstaller $previous -PublishDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa') -Version '${{ steps.publish.outputs.version }}' -ScreenshotDirectory (Join-Path $env:RUNNER_TEMP 'squaddock-installer-ui')
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Upload actual installer completion screenshots
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SquadDock-${{ steps.publish.outputs.version }}-Installer-UI-screenshots
+          name: Squadock-${{ steps.publish.outputs.version }}-Installer-UI-screenshots
           path: ${{ runner.temp }}/squaddock-installer-ui/
           retention-days: 7
           if-no-files-found: error
       - name: Upload unsigned beta installer and SHA256
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup
+          name: Squadock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-BETA-Setup
           path: ${{ runner.temp }}/squaddock-beta-setup/
           retention-days: 7
           if-no-files-found: error
@@ -373,7 +394,7 @@ jobs:
       - name: Upload unsigned QA build
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: SquadDock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-QA
+          name: Squadock-${{ steps.publish.outputs.version }}-Windows-x64-UNSIGNED-QA
           path: ${{ runner.temp }}/squaddock-windows-qa/
           retention-days: 7
           if-no-files-found: error

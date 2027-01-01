@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Fail-closed signature and product metadata check for an owned SquadDock PE.
+Fail-closed signature and product metadata check for an owned Squadock PE.
 Run on Windows after a verified trusted CI signing request.
 #>
 [CmdletBinding()]
@@ -13,7 +13,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:OS -ne 'Windows_NT') { throw 'Windows Authenticode verification is required.' }
 $file = Get-Item -LiteralPath $Path -ErrorAction Stop
 if ($file.PSIsContainer -or $file.Extension -ine '.exe') {
-    throw 'Expected an owned SquadDock executable.'
+    throw 'Expected an owned Squadock executable.'
 }
 $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
 if ($signature.Status -ne 'Valid' -or -not $signature.SignerCertificate) {
@@ -26,7 +26,7 @@ if (-not $signature.TimeStamperCertificate) {
     throw 'A trusted timestamp is required.'
 }
 $info = $file.VersionInfo
-if ($info.ProductName -cne 'SquadDock' -or $info.ProductVersion -cne $ExpectedVersion) {
+if ($info.ProductName -cne 'Squadock' -or $info.ProductVersion -cne $ExpectedVersion) {
     throw 'Product name/version metadata mismatch.'
 }
 Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256 |

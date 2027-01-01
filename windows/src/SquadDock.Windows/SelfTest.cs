@@ -7,7 +7,7 @@ using SquadDock.Core.Psn;
 namespace SquadDock.Windows;
 
 /// <summary>
-/// Headless CI smoke test: `SquadDock.Windows.exe --self-test` exits 0 once
+/// Headless CI smoke test: `Squadock.Windows.exe --self-test` exits 0 once
 /// the compiled executable, its SquadDock.Core dependency and its WinUI/XAML
 /// resources are all present and loadable. It never calls
 /// <see cref="Microsoft.UI.Xaml.Application.Start"/>, so it runs reliably on

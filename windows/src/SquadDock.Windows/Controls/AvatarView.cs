@@ -3,6 +3,9 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
+using Microsoft.UI.Xaml.Automation;
+using System.Net.Http;
+using global::Windows.Storage.Streams;
 
 namespace SquadDock.Windows.Controls;
 
@@ -16,6 +19,53 @@ public sealed class AvatarView : UserControl
     private readonly TextBlock _initials = new() { Text = "?", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Image _photo = new() { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed };
     private Uri? _loadedUri;
+    private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }) { Timeout = TimeSpan.FromSeconds(10) };
+    private static readonly Dictionary<Uri, Task<byte[]?>> Cache = new();
+    private static readonly SemaphoreSlim Downloads = new(4);
+    private const int MaxBytes = 1024 * 1024;
+    private static bool Allowed(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
+        new[] { "playstation.com", "playstation.net", "sony.com", "sonyentertainmentnetwork.com" }.Any(d => uri.IdnHost == d || uri.IdnHost.EndsWith("." + d, StringComparison.OrdinalIgnoreCase));
+    private static Task<byte[]?> LoadAsync(Uri uri)
+    {
+        lock (Cache)
+        {
+            if (Cache.TryGetValue(uri, out var cached)) return cached;
+            if (Cache.Count >= 64) Cache.Remove(Cache.Keys.First());
+            return Cache[uri] = DownloadAsync(uri);
+        }
+    }
+    private static async Task<byte[]?> DownloadAsync(Uri uri)
+    {
+#if SQUADDOCK_QA_FIXTURE
+        await Task.Yield();
+        if (uri.AbsoluteUri == "https://image.playstation.com/squadock-fixture.png")
+            return Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAUUlEQVR4nGPQWJACRzZRd+CIWuIMNDUdyGWgqelQC2hnOsgCmpqOYgGNYpuBpqZDLaBpSmWgqemj+WA0H4zmg9F8MJoPRvPBaD4YzQdDJx8AAPAVPEygz7mQAAAAAElFTkSuQmCC");
+        return null;
+#else
+        await Downloads.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            for (int i = 0; i < 4; i++)
+            {
+                if (!Allowed(uri)) return null;
+                using var response = await Client.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+                if ((int)response.StatusCode is >= 300 and < 400 && response.Headers.Location is Uri next)
+                { uri = next.IsAbsoluteUri ? next : new Uri(uri, next); continue; }
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxBytes ||
+                    response.Content.Headers.ContentType?.MediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif" or "image/bmp")) return null;
+                await using var stream = await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false);
+                using var buffer = new MemoryStream(); byte[] chunk = new byte[8192];
+                int count; while ((count = await stream.ReadAsync(chunk, timeout.Token).ConfigureAwait(false)) > 0)
+                { if (buffer.Length + count > MaxBytes) return null; buffer.Write(chunk, 0, count); }
+                return buffer.Length > 0 ? buffer.ToArray() : null;
+            }
+        }
+        catch (Exception) { }
+        finally { Downloads.Release(); }
+        return null;
+#endif
+    }
     public AvatarView()
     {
         var grid = new Grid(); grid.Children.Add(_initials); grid.Children.Add(_photo);
@@ -25,23 +75,35 @@ public sealed class AvatarView : UserControl
         ToolTipService.SetToolTip(this, "Profile avatar unavailable — initials shown.");
     }
     private static void Changed(DependencyObject dependency, DependencyPropertyChangedEventArgs args) => ((AvatarView)dependency).Update();
-    private void Update()
+    private async void Update()
     {
         _initials.Text = string.IsNullOrWhiteSpace(Initials) ? "?" : Initials;
         Uri? uri = AvatarUrl;
         if (uri == _loadedUri) return;
         _loadedUri = uri; _photo.Source = null; _photo.Visibility = Visibility.Collapsed; _initials.Visibility = Visibility.Visible;
         ToolTipService.SetToolTip(this, "Profile avatar unavailable — initials shown.");
-        if (uri is null || !uri.IsAbsoluteUri || uri.Scheme != Uri.UriSchemeHttps || !uri.IsDefaultPort || !string.IsNullOrEmpty(uri.UserInfo)) return;
-        string host = uri.IdnHost.ToLowerInvariant();
-        if (!new[] { "playstation.com", "playstation.net", "sony.com", "sonyentertainmentnetwork.com" }.Any(d => host == d || host.EndsWith("." + d, StringComparison.Ordinal))) return;
+        AutomationProperties.SetName(_photo, "Profile avatar unavailable");
+        if (uri is null || !Allowed(uri)) return;
         try
         {
+            var bytes = await LoadAsync(uri);
+            if (bytes is null || _loadedUri != uri) return;
+            using var stream = new InMemoryRandomAccessStream();
+            using (var writer = new DataWriter(stream))
+            {
+                writer.WriteBytes(bytes); await writer.StoreAsync(); await writer.FlushAsync(); writer.DetachStream();
+            }
+            stream.Seek(0);
             var bitmap = new BitmapImage { DecodePixelWidth = 72, DecodePixelHeight = 72 };
-            bitmap.ImageOpened += (_, _) => { if (ReferenceEquals(_photo.Source, bitmap)) { _photo.Visibility = Visibility.Visible; _initials.Visibility = Visibility.Collapsed; ToolTipService.SetToolTip(this, "PlayStation profile avatar"); } };
-            bitmap.ImageFailed += (_, _) => { if (ReferenceEquals(_photo.Source, bitmap)) { _photo.Source = null; _photo.Visibility = Visibility.Collapsed; _initials.Visibility = Visibility.Visible; ToolTipService.SetToolTip(this, "Profile avatar could not load — initials shown."); } };
-            _photo.Source = bitmap; bitmap.UriSource = uri;
+            await bitmap.SetSourceAsync(stream);
+            if (_loadedUri != uri || bitmap.PixelWidth == 0) return;
+            _photo.Source = bitmap; _photo.Visibility = Visibility.Visible; _initials.Visibility = Visibility.Collapsed;
+            AutomationProperties.SetName(_photo, "PlayStation profile avatar");
+            ToolTipService.SetToolTip(this, "PlayStation profile avatar");
         }
-        catch (Exception) { _photo.Source = null; }
+        catch (Exception)
+        {
+            if (_loadedUri == uri) { _photo.Source = null; ToolTipService.SetToolTip(this, "Profile avatar could not load — initials shown."); }
+        }
     }
 }

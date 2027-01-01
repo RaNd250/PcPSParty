@@ -15,10 +15,10 @@
                 <Setter Property="BorderBrush" Value="{ThemeResource SquadDockDividerBrush}" />
                 <Setter Property="BorderThickness" Value="1" />
                 <Setter Property="CornerRadius" Value="9" />
-                <Setter Property="Padding" Value="12" />
+                <Setter Property="Padding" Value="10" />
             </Style>
             <DataTemplate x:Key="FriendRowTemplate">
-                <Grid ColumnSpacing="9" Padding="4,4">
+                <Grid ColumnSpacing="6" Padding="4,4">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                     <controls:AvatarView Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="36" Height="36" />
                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -34,14 +34,15 @@
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Padding="16,11" Background="{ThemeResource SquadDockHeaderBrush}">
-            <Grid ColumnSpacing="16">
+        <Border Grid.Row="0" Padding="12,8" Background="{ThemeResource SquadDockHeaderBrush}">
+            <Grid ColumnSpacing="10">
                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Border Background="#729DDA" Width="6" Height="26" CornerRadius="3"/>
-                    <TextBlock x:Name="StatusHeaderTitle" Text="SquadDock" FontWeight="SemiBold" FontSize="16" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="StatusHeaderTitle" Text="Squadock" FontWeight="SemiBold" FontSize="16" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <TextBlock x:Name="SignedInIdentityText" Text="Not signed in" FontWeight="SemiBold" TextWrapping="Wrap" Foreground="{ThemeResource SquadDockHeaderTextBrush}" AutomationProperties.LiveSetting="Polite" />
                     <TextBlock x:Name="StatusHeaderMessage" Text="Connect your account to manage parties and friends." TextWrapping="Wrap" Foreground="{ThemeResource SquadDockHeaderTextBrush}" />
                     <StackPanel x:Name="RecordingHeaderPanel" Spacing="4" Visibility="Collapsed">
                         <TextBlock Text="● RECORDING PARTY VOICE" TextWrapping="Wrap" FontWeight="Bold" Foreground="{ThemeResource SquadDockHeaderTextBrush}" VerticalAlignment="Center" AutomationProperties.Name="Party voice recording active" />
@@ -61,7 +62,7 @@
         <NavigationView x:Name="Nav"
                         Grid.Row="2"
                         Background="{ThemeResource SquadDockPageBrush}"
-                        PaneDisplayMode="Left"
+                        PaneDisplayMode="Top"
                         IsSettingsVisible="False"
                         IsBackButtonVisible="Collapsed"
                         SelectionChanged="Nav_SelectionChanged">
@@ -75,7 +76,8 @@
 
             <Grid>
                 <!-- Account & Login -->
-                <StackPanel x:Name="AccountPanel" Spacing="12" Padding="16" Visibility="Visible">
+                <ScrollViewer x:Name="AccountPanel" Visibility="Visible" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="8" Padding="12">
                     <TextBlock Text="Account &amp; Login" Style="{StaticResource TitleTextBlockStyle}" />
                     <Border Style="{StaticResource PartyCardStyle}">
                         <Grid ColumnSpacing="12">
@@ -87,24 +89,27 @@
                             </StackPanel>
                         </Grid>
                     </Border>
-                    <TextBlock x:Name="AccountStatusText" Text="checking…" />
+                    <TextBlock x:Name="AccountStatusText" Text="checking…" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button x:Name="SignOutButton" Content="Sign out" IsEnabled="False" Click="SignOutButton_Click" />
                     </StackPanel>
                     <Button x:Name="StartApprovalButton" Content="Sign in (code)" IsEnabled="False" Click="StartApproval_Click" />
                     <TextBlock x:Name="ApprovalStatusText" TextWrapping="Wrap" />
                     <StackPanel x:Name="ApprovalPanel" Visibility="Collapsed" Spacing="8">
-                        <TextBlock TextWrapping="Wrap" Text="1. Press Open approval page. 2. Sign in with your PSN account. 3. On Device found, press OK." />
+                        <TextBlock Text="1. Open approval page" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <TextBlock x:Name="ApprovalCodeText" Style="{StaticResource TitleTextBlockStyle}" />
                         <Button x:Name="OpenApprovalButton" Content="Open approval page" IsEnabled="False" Click="OpenApproval_Click" />
                         <Button x:Name="CopyApprovalCodeButton" Content="Copy code" IsEnabled="False" Click="CopyApprovalCode_Click" />
+                        <TextBlock Text="2. Sign in with your PSN account" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="3. On Device found, press OK" FontWeight="SemiBold" TextWrapping="Wrap" />
                         <Button x:Name="CancelApprovalButton" Content="Cancel sign-in" IsEnabled="False" Click="CancelApproval_Click" />
                     </StackPanel>
                 </StackPanel>
+                </ScrollViewer>
 
                 <!-- Party & Friends: wide columns, compact stacked cards. -->
-                <ScrollViewer x:Name="PartyFriendsPanel" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                    <StackPanel Padding="16" Spacing="12">
+                <ScrollViewer x:Name="PartyFriendsPanel" AutomationProperties.Name="Party and friends content" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Padding="12" Spacing="8">
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                             <StackPanel Spacing="3">
@@ -113,7 +118,7 @@
                             </StackPanel>
                             <Button Grid.Column="1" x:Name="OverlayButton" Content="Show overlay" Click="Overlay_Click" VerticalAlignment="Center" />
                         </Grid>
-                        <Grid ColumnSpacing="12" RowSpacing="12" SizeChanged="PartyFriendsPanel_SizeChanged">
+                        <Grid ColumnSpacing="8" RowSpacing="8" SizeChanged="PartyFriendsPanel_SizeChanged">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition x:Name="PartyFriendsColumn0" Width="*" />
                                 <ColumnDefinition x:Name="PartyFriendsColumn1" Width="0" />
@@ -122,9 +127,9 @@
                                 <RowDefinition x:Name="PartyFriendsRow0" Height="Auto" />
                                 <RowDefinition x:Name="PartyFriendsRow1" Height="Auto" />
                             </Grid.RowDefinitions>
-                            <StackPanel x:Name="PartyGroupPanel" Grid.Column="0" Grid.Row="0" Spacing="12">
+                            <StackPanel x:Name="PartyGroupPanel" Grid.Column="0" Grid.Row="0" Spacing="8">
                                 <Border Style="{StaticResource PartyCardStyle}">
-                                    <StackPanel Spacing="9">
+                                    <StackPanel Spacing="6">
                                         <TextBlock Text="Current party" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <TextBlock x:Name="PartyStateText" Text="No active party" TextWrapping="Wrap" FontWeight="SemiBold" />
                                         <TextBlock x:Name="PartyIdDisplay" Text="Party ID: not assigned" TextWrapping="Wrap" Opacity="0.8" />
@@ -142,13 +147,13 @@
                                         <CheckBox x:Name="BridgeOnlyCheckBox" Content="Relay only" IsChecked="True" IsEnabled="False" />
                                         <Button x:Name="InviteFriendsButton" Content="Invite friends" Style="{StaticResource AccentButtonStyle}" IsEnabled="False" Click="InviteFriendsButton_Click" HorizontalAlignment="Stretch" />
                                         <TextBlock x:Name="InviteHintText" Text="A confirmed party ID is required." TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
-                                        <TextBlock x:Name="InviteResultText" TextWrapping="Wrap" />
-                                        <Border Height="1" Background="{ThemeResource SquadDockDividerBrush}" Margin="0,5"/>
+                                        <TextBlock x:Name="InviteResultText" TextWrapping="Wrap" Visibility="Collapsed" />
+                                        <Border Height="1" Background="{ThemeResource SquadDockDividerBrush}" Margin="0,2"/>
                                         <TextBlock x:Name="RosterTitleText" Text="Party members (0)" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <TextBlock x:Name="RosterEmptyText" Text="Join a party to see its participants." TextWrapping="Wrap" Opacity="0.75" />
-                                        <ListView x:Name="PartyMembersList" MaxHeight="170" SelectionMode="None">
+                                        <ListView x:Name="PartyMembersList" MaxHeight="170" MinHeight="0" Visibility="Collapsed" SelectionMode="None">
                                             <ListView.ItemTemplate><DataTemplate>
-                                                <Grid ColumnSpacing="9" Padding="4,4" ContextRequested="Member_ContextRequested">
+                                                <Grid ColumnSpacing="6" Padding="4,4" ContextRequested="Member_ContextRequested">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                     <controls:AvatarView Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="36" Height="36" />
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
@@ -165,10 +170,8 @@
                                         </ListView>
                                     </StackPanel>
                                 </Border>
-                            </StackPanel>
-                            <StackPanel x:Name="FriendsGroupPanel" Grid.Column="0" Grid.Row="1" Spacing="12">
                                 <Border Style="{StaticResource PartyCardStyle}">
-                                    <StackPanel Spacing="8">
+                                    <StackPanel Spacing="6">
                                         <TextBlock Text="Voice" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <TextBlock Text="Party audio starts on entry. Enable your microphone when ready." TextWrapping="Wrap" FontSize="12" Opacity="0.8" />
                                         <TextBlock x:Name="AudioStatusText" TextWrapping="Wrap" Opacity="0.8" />
@@ -190,14 +193,16 @@
                                         </StackPanel>
                                     </StackPanel>
                                 </Border>
+                            </StackPanel>
+                            <StackPanel x:Name="FriendsGroupPanel" Grid.Column="0" Grid.Row="1" Spacing="8">
                                 <Border Style="{StaticResource PartyCardStyle}">
-                                    <StackPanel Spacing="8">
+                                    <StackPanel Spacing="6">
                                         <TextBlock x:Name="FriendsTitleText" Text="Friends (0)" Style="{StaticResource SubtitleTextBlockStyle}" />
                                         <TextBlock x:Name="FriendsStatusText" Text="Sign in to load friends." TextWrapping="Wrap" Opacity="0.75" />
                                         <Button x:Name="RefreshFriendsButton" Content="Refresh friends" IsEnabled="False" Click="RefreshFriendsButton_Click" />
-                                        <ListView x:Name="FriendsList" MaxHeight="240" SelectionMode="None">
+                                        <ListView x:Name="FriendsList" MaxHeight="240" MinHeight="0" Visibility="Collapsed" SelectionMode="None">
                                             <ListView.ItemTemplate><DataTemplate>
-                                                <Grid ColumnSpacing="9" Padding="4,4" Background="Transparent" ContextRequested="Friend_ContextRequested">
+                                                <Grid ColumnSpacing="6" Padding="4,4" Background="Transparent" ContextRequested="Friend_ContextRequested">
                                                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                                     <controls:AvatarView Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="36" Height="36" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
@@ -219,7 +224,7 @@
                                             <Button x:Name="RefreshInvitationsButton" Content="Refresh invitations" IsEnabled="False" Click="RefreshInvitationsButton_Click" HorizontalAlignment="Stretch" />
                                             <Button Grid.Column="1" x:Name="AcceptSelectedButton" Content="Accept selected" IsEnabled="False" Click="AcceptSelectedButton_Click" HorizontalAlignment="Stretch" />
                                         </Grid>
-                                        <ListView x:Name="InvitationsList" MaxHeight="190" DisplayMemberPath="Summary" SelectionChanged="List_SelectionChanged" />
+                                        <ListView x:Name="InvitationsList" MaxHeight="190" MinHeight="0" Visibility="Collapsed" DisplayMemberPath="Summary" SelectionChanged="List_SelectionChanged" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
@@ -229,7 +234,7 @@
 
                 <!-- Settings -->
                 <ScrollViewer x:Name="SettingsPanel" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-                <StackPanel Spacing="12" Padding="16">
+                <StackPanel Spacing="8" Padding="12">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap"
                                Text="Independent PlayStation companion. Your device and privacy controls." />
@@ -238,14 +243,14 @@
                     <TextBlock Text="Voice &amp; Devices" Style="{StaticResource SubtitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap" Opacity="0.7"
                                Text="Select local devices before opening capture or speaker. Microphone starts only when you enable it in a live party." />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Microphone:" VerticalAlignment="Center" />
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Microphone" />
+                        <ComboBox x:Name="MicDeviceBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
                         <Button x:Name="MicTestButton" Content="Test microphone" IsEnabled="False" Click="MicTest_Click" />
-                        <ComboBox x:Name="MicDeviceBox" DisplayMemberPath="Name" Width="220" />
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBlock Text="Speaker:" VerticalAlignment="Center" />
-                        <ComboBox x:Name="SpeakerDeviceBox" DisplayMemberPath="Name" Width="220" />
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="Speaker" />
+                        <ComboBox x:Name="SpeakerDeviceBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" />
                         <Button x:Name="TestToneButton" Content="Play test tone" IsEnabled="False" Click="TestTone_Click" />
                     </StackPanel>
                     <TextBlock x:Name="LocalAudioTestText" TextWrapping="Wrap" />
@@ -268,7 +273,7 @@
                             <TextBlock Text="Optional local troubleshooting. Records timestamps, operation outcomes, state changes and sanitized error categories. No account IDs, tokens, friends, messages or audio." TextWrapping="Wrap" Opacity="0.8" />
                             <CheckBox x:Name="DebugDiagnosticsCheck" Content="Enable debug logging for this session" IsChecked="False" Click="DebugDiagnostics_Click" />
                             <TextBlock x:Name="DebugStatusText" Text="Debug logging is off." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
-                            <TextBlock Text="Location: %LOCALAPPDATA%\SquadDock\Diagnostics" TextWrapping="Wrap" />
+                            <TextBlock Text="Location: %LOCALAPPDATA%\Squadock\Diagnostics" TextWrapping="Wrap" />
                             <TextBlock Text="Active log rotates at 10 MiB. Up to three ZIP archives are retained. Nothing is uploaded." TextWrapping="Wrap" Opacity="0.8" />
                             <Button Content="Clear debug logs" Click="ClearDebug_Click" />
                         </StackPanel>
@@ -277,6 +282,7 @@
                         <StackPanel Spacing="8">
                             <TextBlock Text="Logs &amp; History" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock Text="Recent actions on this device only. No account IDs, names, credentials, voice or messages are stored." TextWrapping="Wrap" Opacity="0.8"/>
+                            <TextBlock x:Name="LocalDataMigrationStatus" TextWrapping="Wrap" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite" />
                             <TextBlock x:Name="HistoryStatusText" TextWrapping="Wrap"/>
                             <Button Content="Clear history" Click="ClearHistory_Click"/>
                             <ListView x:Name="HistoryList" MaxHeight="260" SelectionMode="None">
@@ -287,18 +293,41 @@
                 </StackPanel>
                 </ScrollViewer>
 
-                <!-- Conversation (hidden behind ConversationTabEnabled) -->
-                <StackPanel x:Name="ConversationPanel" Spacing="12" Padding="16" Visibility="Collapsed">
-                    <TextBlock Text="Conversation" Style="{StaticResource TitleTextBlockStyle}" />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Party text chat is unavailable: the native bridge cannot send or receive text messages." />
-                    <TextBlock TextWrapping="Wrap"
-                               Text="Direct messages and one-to-one calls are unavailable." />
-                    <StackPanel Orientation="Horizontal" Spacing="8">
-                        <TextBox PlaceholderText="Message" IsEnabled="False" Width="320" />
-                        <Button Content="Send" IsEnabled="False" />
+                <!-- Existing PlayStation conversations only; no inferred voice-party mapping. -->
+                <ScrollViewer x:Name="ConversationPanel" AutomationProperties.Name="Conversation content" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="8" Padding="12">
+                        <TextBlock Text="Conversations" Style="{StaticResource TitleTextBlockStyle}" />
+                        <TextBlock Text="Existing direct and group messages. Voice parties are separate." TextWrapping="Wrap" />
+                        <TextBlock x:Name="ConversationStatusText" Text="Sign in and refresh existing conversations." TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                        <Button x:Name="RefreshConversationsButton" Content="Refresh conversations" Click="RefreshConversations_Click" IsEnabled="False" />
+                        <ListView x:Name="ConversationList" AutomationProperties.Name="Existing conversations" DisplayMemberPath="DisplayName" MaxHeight="170" SelectionMode="Single" SelectionChanged="Conversation_SelectionChanged" />
+                        <Border Style="{StaticResource PartyCardStyle}">
+                            <StackPanel Spacing="6">
+                                <TextBlock x:Name="SelectedConversationText" Text="Choose a conversation" Style="{StaticResource SubtitleTextBlockStyle}" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="RefreshThreadButton" Content="Refresh messages" IsEnabled="False" Click="RefreshThread_Click" HorizontalAlignment="Stretch" />
+                                    <Button Grid.Column="1" x:Name="OlderMessagesButton" Content="Load older" IsEnabled="False" Click="LoadOlder_Click" HorizontalAlignment="Stretch" />
+                                </Grid>
+                                <ListView x:Name="ConversationMessagesList" AutomationProperties.Name="Conversation messages" SelectionMode="None" MaxHeight="300">
+                                    <ListView.ItemTemplate><DataTemplate>
+                                        <StackPanel Spacing="3" Padding="4,2">
+                                            <TextBlock Text="{Binding SenderOnlineId}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding DisplayText}" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </DataTemplate></ListView.ItemTemplate>
+                                </ListView>
+                                <TextBox x:Name="ConversationInput" Header="Message" AutomationProperties.Name="Message" PlaceholderText="Write a message" TextWrapping="Wrap" AcceptsReturn="True" MaxLength="512" IsEnabled="False" TextChanged="ConversationInput_Changed" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Button x:Name="SendMessageButton" Content="Send message" IsEnabled="False" Click="SendMessage_Click" HorizontalAlignment="Stretch" />
+                                    <Button Grid.Column="1" x:Name="CancelMessageRequestButton" Content="Cancel request" IsEnabled="False" Click="CancelMessageRequest_Click" />
+                                </Grid>
+                                <TextBlock Text="Messages are not stored by Squadock. Sending is explicit; a failed request is never retried automatically." TextWrapping="Wrap" Opacity="0.75" FontSize="12" />
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
-                </StackPanel>
+                </ScrollViewer>
             </Grid>
         </NavigationView>
     </Grid>

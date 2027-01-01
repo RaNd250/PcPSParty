@@ -11,7 +11,7 @@ public class GitHubUpdateTests
 {
     private const string Running = "2027.1.9.0";
     private const string Next = "2027.1.10.0";
-    private const string Prefix = "SquadDock-" + Next + "-Windows-x64";
+    private const string Prefix = "Squadock-" + Next + "-Windows-x64";
     private static readonly byte[] Installer = [1, 2, 3, 4];
     private static byte[] Manifest(string version = Next, string repository = GitHubUpdate.Repository) => JsonSerializer.SerializeToUtf8Bytes(new
     {
@@ -55,6 +55,15 @@ public class GitHubUpdateTests
         Assert.Null(GitHubUpdate.ParseRelease(Release(), GitHubUpdate.ParseVersion(Next)));
         Assert.Throws<InvalidDataException>(() => GitHubUpdate.ParseRelease(Release(host: "github.com.evil.example"), current));
         Assert.Throws<InvalidDataException>(() => GitHubUpdate.ParseRelease(Release(size: GitHubUpdate.MaxInstallerBytes + 1), current));
+    }
+
+    [Fact]
+    public void OldTwoDAssetNamesAreNotEligibleForNewBrandUpdate()
+    {
+        var old = System.Text.Encoding.UTF8.GetBytes(System.Text.Encoding.UTF8.GetString(Release()).Replace("Squadock-", "SquadDock-", StringComparison.Ordinal));
+        var status = GitHubUpdate.ParseStatus(old, GitHubUpdate.ParseVersion(Running));
+        Assert.Equal(UpdateStatus.NewReleaseWithoutInstaller, status.Status);
+        Assert.Null(status.Candidate);
     }
 
     [Fact]

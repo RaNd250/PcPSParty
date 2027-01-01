@@ -1,10 +1,10 @@
-# SquadDock
+# Squadock
 
-An independent open-source Windows companion for PlayStation parties. SquadDock is not affiliated with or endorsed by Sony Interactive Entertainment.
+An independent open-source Windows companion for PlayStation parties. Squadock is not affiliated with or endorsed by Sony Interactive Entertainment.
 
 ## Windows beta
 
-**SquadDock.Windows.exe** is the single supported Windows application (C# / WinUI 3). The former Python/Tk prototype is retired and removed from the active source tree and build pipelines. Do not launch an old `SquadDock.exe` offline-prototype shortcut.
+**Squadock** is the single supported Windows client (C# / WinUI 3). The next build uses `Squadock.Windows.exe`, matching the project brand and folder spelling. Existing published Beta 3 retains its original two-d executable and setup names. The former Python/Tk prototype is retired and removed from the active source tree and build pipelines. Do not launch an old `SquadDock.exe` offline-prototype shortcut.
 
 **Current public download: 2027.1.9.0 Beta 3**, unsigned Windows x64 prerelease. Includes machine-wide Program Files installation and the **Launch SquadDock** checkbox on the final setup page.
 
@@ -24,7 +24,7 @@ Project site: [squadock.cc](https://squadock.cc/). See [Windows installer instru
 - Existing native PSN code-approval flow, friends and invitations, party creation/join/leave, voice playback and explicitly enabled microphone, local audio devices and volume.
 - Responsive Account & Login, Party & Friends and Settings; app-owned overlay, tray controls and local history. Avatar/profile details appear only if the existing bridge supplies valid provider data, otherwise initials or truthful fallback.
 - User confirmed live login, sent and received invitations and party voice in version 2027.1.5.0. Subsequent builds require their own acceptance tests; automated CI does not sign in to a real account or send invitations.
-- The native bridge lacks individual mixed-stream peer volume/mute, shared room naming, direct/group text and voice messaging, and supported persistent-session renewal. No fake controls or undocumented integration are presented as working. Session material stays in memory. See [WinUI architecture and capability boundaries](docs/csharp-port.md).
+- Beta 3 lacks individual mixed-stream peer volume/mute, shared room naming, direct/group text and voice messaging, and supported persistent-session renewal. The next build adds foreground existing PSN direct/group **text** conversations with explicit send; it does not infer a voice-party-to-text mapping, start new conversations, offer direct voice calls, or promise per-user volume/mute. No fake controls or undocumented integration are presented as working. Session material stays in memory. See [WinUI architecture and capability boundaries](docs/csharp-port.md).
 - Optional recording is local-only, starts only after explicit participant-consent confirmation, with a visible indicator and stop control; recording policy and limits are in [Privacy](docs/privacy.md).
 
 ## Source and build

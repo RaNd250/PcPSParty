@@ -11,7 +11,7 @@ namespace SquadDock.Core.SquadBridge;
 /// native threads at any time; callers must not call back into this client
 /// from them and must not block.
 /// </summary>
-public sealed class SquadBridgeClient : ISquadBridge
+public sealed partial class SquadBridgeClient : ISquadBridge, IConversationBridge
 {
     private readonly ISquadBridgeNativeApi _native;
     private readonly object _gate = new();
@@ -190,6 +190,7 @@ public sealed class SquadBridgeClient : ISquadBridge
         }
         lock (_gate)
         {
+            InvalidateConversationSessionLocked();
             if (_disposed) return SquadBridgeError.NotOpen;
             return _native.SignInNpsso(_handle, npsso).ToSquadBridgeError();
         }
@@ -199,6 +200,7 @@ public sealed class SquadBridgeClient : ISquadBridge
     {
         lock (_gate)
         {
+            InvalidateConversationSessionLocked();
             if (_disposed) return;
             _native.SignOut(_handle);
         }
@@ -208,6 +210,7 @@ public sealed class SquadBridgeClient : ISquadBridge
     {
         lock (_gate)
         {
+            InvalidateConversationSessionLocked();
             if (_disposed) return SquadBridgeError.NotOpen;
             return _native.QrSignInStart(_handle, deviceName).ToSquadBridgeError();
         }
@@ -364,6 +367,7 @@ public sealed class SquadBridgeClient : ISquadBridge
     {
         lock (_gate)
         {
+            InvalidateConversationSessionLocked();
             if (_disposed) return;
             _disposed = true;
             if (_handle != IntPtr.Zero)

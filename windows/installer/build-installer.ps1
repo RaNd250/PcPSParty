@@ -9,14 +9,14 @@ if ($Version -notmatch '^[2-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]{0,2})\
 $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path
 $out = (New-Item -ItemType Directory -Force -Path $OutputDirectory).FullName
 $pin = Get-Content -LiteralPath (Join-Path $publish 'BRIDGE-PIN.json') -Raw | ConvertFrom-Json
-$required = @('SquadDock.Windows.exe','resources.pri','resources.pri.sha256','BUILD-INFO.txt','BRIDGE-BUNDLE-INFO.txt','BRIDGE-SHA256SUMS.txt','BRIDGE-PACKAGE-PROVENANCE.txt','BRIDGE-PIN.json','THIRD_PARTY_NOTICES.md','NAudio-LICENSE.txt','LICENSE','SquadDock-historical-MIT.txt','CHANGELOG.md','PRIVACY.md','InnoSetup-LICENSE.txt','Assets\squaddock.ico') + @($pin.dlls)
+$required = @('Squadock.Windows.exe','resources.pri','resources.pri.sha256','BUILD-INFO.txt','BRIDGE-BUNDLE-INFO.txt','BRIDGE-SHA256SUMS.txt','BRIDGE-PACKAGE-PROVENANCE.txt','BRIDGE-PIN.json','THIRD_PARTY_NOTICES.md','NAudio-LICENSE.txt','LICENSE','SquadDock-historical-MIT.txt','CHANGELOG.md','PRIVACY.md','InnoSetup-LICENSE.txt','Assets\squaddock.ico') + @($pin.dlls)
 foreach ($rel in $required) { if (!(Test-Path -LiteralPath (Join-Path $publish $rel) -PathType Leaf)) { throw "Required published file missing: $rel" } }
 if (!(Test-Path -LiteralPath (Join-Path $publish 'BridgeNotices') -PathType Container)) { throw 'Native license directory missing.' }
 $unexpected = @(Get-ChildItem -LiteralPath $publish -File -Recurse | Where-Object { $_.Name -match '(?i)(QaFixture|SquadDock\.Core\.Tests|testhost|\.wav$|\.zip$)' })
 if ($unexpected.Count -ne 0) { throw 'Unexpected fixture, test, audio or archive file in normal publish directory.' }
-$exe = Join-Path $publish 'SquadDock.Windows.exe'
+$exe = Join-Path $publish 'Squadock.Windows.exe'
 $info = (Get-Item -LiteralPath $exe).VersionInfo
-if ($info.ProductName -cne 'SquadDock' -or $info.FileVersion -cne $Version -or $info.ProductVersion -cne $Version) { throw 'Published executable version mismatch.' }
+if ($info.ProductName -cne 'Squadock' -or $info.FileVersion -cne $Version -or $info.ProductVersion -cne $Version) { throw 'Published executable version mismatch.' }
 if ((Get-AuthenticodeSignature -LiteralPath $exe).Status -ne 'NotSigned') { throw 'Unsigned beta packaging only; signed release has a separate gate.' }
 
 # Official immutable Inno Setup 6.7.4 release (verified signed tag c2913c9).
@@ -42,7 +42,7 @@ if ($compilerExit -ne 0) { throw 'Installer compiler failed.' }
 if (!($compilerLog | Where-Object { [string]$_ -match '^Compiler engine version:.*\b6\.7\.4(?=[^0-9.]|$)' })) {
     throw 'Unexpected compiler engine version; refusing installer artifact.'
 }
-$setupName = "SquadDock-$Version-Windows-x64-UNSIGNED-BETA-Setup.exe"
+$setupName = "Squadock-$Version-Windows-x64-UNSIGNED-BETA-Setup.exe"
 $setup = Join-Path $out $setupName
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Versioned installer missing.' }
 if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') { throw 'Unexpected installer signature status in unsigned beta lane.' }
@@ -57,7 +57,7 @@ $setupFileText = ([string]$setupInfo.FileVersion).TrimEnd(' ')
 $setupProductText = ([string]$setupInfo.ProductVersion).TrimEnd(' ')
 Write-Host "Installer product name: '$setupNameText'"
 if ($fixedFileVersion -cne $Version -or $fixedProductVersion -cne $Version -or
-    $setupFileText -cne $Version -or $setupProductText -cne $Version -or $setupNameText -cne 'SquadDock') {
+    $setupFileText -cne $Version -or $setupProductText -cne $Version -or $setupNameText -cne 'Squadock') {
     throw 'Installer fixed PE or normalized text version/product mismatch.'
 }
 $sha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()

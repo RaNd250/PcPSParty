@@ -69,6 +69,11 @@ function Visible-Name($Root, [string]$Name) {
     }
     return $null
 }
+function Scroll-Party([double]$Percent) {
+    $element = Wait-Until { Visible-Name $root 'Party and friends content' } 'party and friends scroll container'
+    $scroll = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1, $Percent); Start-Sleep -Milliseconds 400 }
+}
 function Invoke-Name($Root, [string]$Name) {
     $button = Wait-Until { Visible-Name $Root $Name } "button $Name"
     if (-not $button.Current.IsEnabled) { throw "Button disabled: $Name" }
@@ -116,14 +121,53 @@ try {
         if ($process.MainWindowHandle -ne [IntPtr]::Zero) { return $process.MainWindowHandle }
         return $null
     } 'normal WinUI main window appeared' 40
-    Resize-Window $hwnd 1180 820
+    $initial = [SquadDockSmokeWindow+Rect]::new()
+    if (-not [SquadDockSmokeWindow]::GetWindowRect($hwnd,[ref]$initial)) { throw 'No initial window bounds' }
+    Write-Host ('Startup window: {0}x{1}' -f ($initial.Right-$initial.Left),($initial.Bottom-$initial.Top))
+    if (($initial.Right-$initial.Left) -gt [System.Windows.Forms.Screen]::FromHandle($hwnd).WorkingArea.Width) { throw 'Startup window exceeds work area' }
     $root = [System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
     if ($ExpectedVersion -and -not $root.Current.Name.Contains($ExpectedVersion)) { throw "Visible title lacks canonical version: $($root.Current.Name)" }
+    if (-not $root.Current.Name.StartsWith("Squadock ")) { throw "Visible title lacks canonical brand: $($root.Current.Name)" }
     Write-Host "Visible window title: $($root.Current.Name)"
     if ($SyntheticFixture) {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
         $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
         $null = Wait-Until { Visible-Name $root 'Signed in as QA You' } 'fixture cached self identity before party entry'
+        $null = Wait-Until { Visible-Name $root 'PlayStation profile avatar' } 'real decoded synthetic avatar'
+        if (-not $root.Current.Name.Contains('Signed in as QA You')) { throw 'Missing verified identity in title' }
+        Save-Screenshot $hwnd '00-compact-default-account'
+        Invoke-Name $root 'Sign out'
+        $null = Wait-Until { Visible-Name $root 'Not signed in' } 'identity removed after signout'
+        if ($root.Current.Name.Contains('Signed in as QA You')) { throw 'Stale identity remained in title' }
+        Invoke-Name $root 'Sign in (code)'
+        $null = Wait-Until { Visible-Name $root '1. Open approval page' } 'numbered approval step 1'
+        $null = Wait-Until { Visible-Name $root '2. Sign in with your PSN account' } 'numbered approval step 2'
+        $null = Wait-Until { Visible-Name $root '3. On Device found, press OK' } 'numbered approval step 3'
+        Save-Screenshot $hwnd '00a-approval-steps'
+        $null = Wait-Until { $root.Current.Name.Contains('Signed in as QA You') } 'identity restored after synthetic approval'
+        Resize-Window $hwnd 1180 820
+        Select-Nav $root 'Conversation'
+        Invoke-Name $root 'Refresh conversations'
+        $direct = Wait-Until { Visible-Name $root 'QA direct' } 'existing direct conversation'
+        $null = Wait-Until { Visible-Name $root 'QA group' } 'existing group conversation'
+        $direct.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-Until { Visible-Name $root 'QA received message' } 'selected thread read only'
+        $pane = Wait-Until { Visible-Name $root 'Conversation content' } 'conversation scroll container'
+        $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1,100); Start-Sleep -Milliseconds 400 }
+        $input = Wait-Until { Visible-Name $root 'Message' } 'explicit message entry'
+        $value = $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        $value.SetValue('QA explicit send')
+        Invoke-Name $root 'Send message'
+        $null = Wait-Until { By-Name $root 'Message sent.' } 'confirmed synthetic explicit send'
+        $value.SetValue('QA failed')
+        Invoke-Name $root 'Send message'
+        $null = Wait-Until { By-Name $root 'Send not confirmed. Refresh before sending again.' } 'honest failed send, no automatic retry'
+        Save-Screenshot $hwnd '00b-synthetic-conversation'
+        Select-Nav $root 'Account & Login'
+        Select-Nav $root 'Conversation'
+        if (Visible-Name $root 'QA direct') { throw 'Private conversation remained after leaving view' }
+        if (Visible-Name $root 'QA received message') { throw 'Private message remained after leaving view' }
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
@@ -131,8 +175,14 @@ try {
         $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
         $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
         if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
-        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        # Voice now lives below Current party. Scroll the actual pane, rather than expecting offscreen controls to be visible.
+        Scroll-Party 50
+        if (-not (Visible-Name $root 'Enable mic')) { Scroll-Party 30 }
         $null = Wait-Until { Visible-Name $root 'Enable mic' } 'explicit microphone control remains available'
+        if (-not (Visible-Name $root 'Party playback volume')) { Scroll-Party 70 }
+        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        Save-Screenshot $hwnd '05a-synthetic-voice-below-party'
+        Scroll-Party 0
         Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
         Resize-Window $hwnd 760 640
         $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'
@@ -170,7 +220,7 @@ try {
 
         Invoke-Name $root 'Show overlay'
         $desktop = [System.Windows.Automation.AutomationElement]::RootElement
-        $overlay = Wait-Until { Visible-Name $desktop 'SquadDock Party' } 'app-owned overlay'
+        $overlay = Wait-Until { Visible-Name $desktop 'Squadock Party' } 'app-owned overlay'
         $overlayHwnd = [IntPtr] $overlay.Current.NativeWindowHandle
         Save-Screenshot $overlayHwnd '09-synthetic-overlay'
         Invoke-Name $root 'Hide overlay'
