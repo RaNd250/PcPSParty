@@ -50,7 +50,16 @@ $setupInfo = (Get-Item -LiteralPath $setup).VersionInfo
 $fixedFileVersion = @($setupInfo.FileMajorPart,$setupInfo.FileMinorPart,$setupInfo.FileBuildPart,$setupInfo.FilePrivatePart) -join '.'
 $fixedProductVersion = @($setupInfo.ProductMajorPart,$setupInfo.ProductMinorPart,$setupInfo.ProductBuildPart,$setupInfo.ProductPrivatePart) -join '.'
 Write-Host "Installer metadata: file=$fixedFileVersion (text $($setupInfo.FileVersion)); product=$fixedProductVersion (text $($setupInfo.ProductVersion))"
-if ($fixedFileVersion -cne $Version -or $fixedProductVersion -cne $Version -or $setupInfo.ProductName -cne 'SquadDock') { throw 'Installer fixed PE version/product mismatch.' }
+# Inno pads its version-resource text slots with trailing ASCII spaces.
+# Require the exact intended value after removing only that padding.
+$setupNameText = ([string]$setupInfo.ProductName).TrimEnd(' ')
+$setupFileText = ([string]$setupInfo.FileVersion).TrimEnd(' ')
+$setupProductText = ([string]$setupInfo.ProductVersion).TrimEnd(' ')
+Write-Host "Installer product name: '$setupNameText'"
+if ($fixedFileVersion -cne $Version -or $fixedProductVersion -cne $Version -or
+    $setupFileText -cne $Version -or $setupProductText -cne $Version -or $setupNameText -cne 'SquadDock') {
+    throw 'Installer fixed PE or normalized text version/product mismatch.'
+}
 $sha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$sha  $setupName" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
 Write-Host "Built unsigned beta setup version $Version, SHA-256 $sha"
