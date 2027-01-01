@@ -203,11 +203,25 @@ std::string escape_json(std::string_view text) {
 
 std::string build_status_json(bool signed_in, bool microphone_enabled,
                               const std::optional<party::VoiceChatStatus>&
-                                  status) {
+                                  status,
+                              const std::optional<CachedAccountIdentity>& identity) {
   std::string json = "{\"signed_in\":";
   json += bool_json(signed_in);
   json += ",\"microphone_enabled\":";
   json += bool_json(microphone_enabled);
+  if (signed_in && identity && !identity->online_id.empty()) {
+    json += ",\"identity\":{\"online_id\":\"";
+    json += escape_json(identity->online_id);
+    json += "\",\"avatar_url\":";
+    if (identity->avatar_url) {
+      json += '\"';
+      json += escape_json(*identity->avatar_url);
+      json += '\"';
+    } else {
+      json += "null";
+    }
+    json += '}';
+  }
   json += ",\"party\":";
   if (!status) {
     json += "null}";
@@ -244,7 +258,7 @@ std::string build_status_json(bool signed_in, bool microphone_enabled,
     json += bool_json(member.muted);
     json += "}";
   }
-  json += "]}";
+  json += "]}}";
   return json;
 }
 
@@ -525,9 +539,22 @@ std::string Bridge::status_json() const {
 }
 
 std::string Bridge::status_json_locked() const {
+  // The caller holds mutex_. Unlike the callback thread, we can safely
+  // dereference the current user. These documented accessors return only
+  // the existing online id and last cached avatar; no profile/network call.
+  std::optional<CachedAccountIdentity> identity;
+  if (user_) {
+    identity = CachedAccountIdentity{user_->online_id(), std::nullopt};
+    try {
+      identity->avatar_url = user_->avatar_url();
+    } catch (...) {
+      // Avatar is optional; do not make a status snapshot/party action fail.
+    }
+  }
   return build_status_json(user_ != nullptr, microphone_enabled_.load(),
                            adapter_ ? adapter_->status()
-                                    : std::optional<party::VoiceChatStatus>{});
+                                    : std::optional<party::VoiceChatStatus>{},
+                           identity);
 }
 
 std::expected<std::string, int> Bridge::friends_json() {

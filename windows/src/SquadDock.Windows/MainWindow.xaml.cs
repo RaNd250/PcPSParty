@@ -580,7 +580,7 @@ public sealed partial class MainWindow : Window
         AccountIdentity? identity = signedIn ? _accountViewModel.Identity : null;
         AccountHeroTitle.Text = identity?.Title ?? (signedIn ? "Signed in" : "Connect your PlayStation account");
         AccountHeroDetail.Text = signedIn
-            ? identity is null ? "Connected. The current bridge does not supply a profile until a self participant is available." : "Connected to PlayStation Network."
+            ? identity is null ? "Connected. Profile details are unavailable from this bridge snapshot." : "Connected to PlayStation Network."
             : "Use the approval page to sign in securely.";
         AccountHeroAvatar.Visibility = identity is null ? Visibility.Collapsed : Visibility.Visible;
         AccountHeroAvatar.Initials = identity?.Initials ?? "?";

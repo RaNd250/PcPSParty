@@ -56,9 +56,16 @@ class EphemeralDatacenters final : public libchiaking::play::DatacenterStore {
 std::string stage_name(party::VoiceChatStage stage);
 std::string problem_name(party::VoiceChatProblem problem);
 std::string escape_json(std::string_view text);
+// Public profile properties already cached on the currently connected PsUser.
+struct CachedAccountIdentity {
+  std::string online_id;
+  std::optional<std::string> avatar_url;
+};
 std::string build_status_json(bool signed_in, bool microphone_enabled,
                               const std::optional<party::VoiceChatStatus>&
-                                  status);
+                                  status,
+                              const std::optional<CachedAccountIdentity>&
+                                  identity = std::nullopt);
 // QR sign-in state snapshot (sb_qr_state_json). The step and failure names
 // are stable keys; the code and URL are shown to the signer only.
 std::string qr_step_name(users::QrSignInStep step);

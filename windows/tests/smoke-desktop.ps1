@@ -123,6 +123,7 @@ try {
     if ($SyntheticFixture) {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
         $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
+        $null = Wait-Until { Visible-Name $root 'Signed in as QA You' } 'fixture cached self identity before party entry'
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
