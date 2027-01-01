@@ -78,6 +78,8 @@ public sealed class AccountViewModel : ViewModelBase
     private readonly ISquadBridge? _bridge;
     private readonly ITokenStore? _tokenStore;
 
+    private readonly AccountHeroState _hero = new();
+    private AccountIdentity? _identity;
     private bool _isSignedIn;
     private string _statusMessage;
 
@@ -120,6 +122,8 @@ public sealed class AccountViewModel : ViewModelBase
         get => _statusMessage;
         private set => Set(ref _statusMessage, value);
     }
+
+    public AccountIdentity? Identity { get => _identity; private set => Set(ref _identity, value); }
 
     public bool CanSignOut => IsBridgeAvailable && IsSignedIn;
 
@@ -172,19 +176,23 @@ public sealed class AccountViewModel : ViewModelBase
     /// status callback, or a manual <see cref="RefreshAsync"/>). Ignores
     /// anything that is not a well-formed object with a boolean "signed_in"
     /// field, leaving the last known state untouched rather than throwing.
-    /// Never surfaces any field other than the signed-in flag: the rest of
-    /// status_json (party state) is PartyViewModel's concern.
+    /// The account hero may also display a provider-reported self participant
+    /// identity in the existing status snapshot; no separate profile lookup.
     /// </summary>
     public void ApplyStatusJson(string? statusJson)
     {
         using JsonDocument? document = TryParseBridgeStatus(statusJson);
         if (document is null || !IsBool(document.RootElement, "signed_in"))
         {
+            _hero.Clear(); Identity = null;
             IsSignedIn = false;
             StatusMessage = "Bridge loaded; account status unavailable.";
             return;
         }
-        IsSignedIn = GetBoolOrDefault(document.RootElement, "signed_in");
+        bool signedIn = GetBoolOrDefault(document.RootElement, "signed_in");
+        _hero.Observe(document.RootElement, signedIn);
+        Identity = _hero.Identity;
+        IsSignedIn = signedIn;
         StatusMessage = BuildStatusMessage();
     }
 
@@ -216,6 +224,7 @@ public sealed class AccountViewModel : ViewModelBase
                 // than leaving the UI claiming a stale signed-in status.
             }
         }).ConfigureAwait(true);
+        _hero.Clear(); Identity = null;
         IsSignedIn = false;
         ClearStoredTokens();
         StatusMessage = BuildStatusMessage();
@@ -225,6 +234,7 @@ public sealed class AccountViewModel : ViewModelBase
     {
         if (_bridge is null || !CanStartQrSignIn) return;
         int generation = ++_qrGeneration;
+        _hero.Clear(); Identity = null;
         IsQrSignInActive = true;
         QrStep = QrSignInStep.Preparing;
         ClearQrDisplay();

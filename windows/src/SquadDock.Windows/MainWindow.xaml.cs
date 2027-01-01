@@ -51,6 +51,7 @@ public sealed partial class MainWindow : Window
     private readonly string _runningVersion;
     private bool _checkingUpdate, _windowClosed;
     private bool _loginTracked;
+    private readonly AccountApprovalNavigation _approvalNavigation = new();
     private bool _speakerStartFailed;
     private bool _wasLive;
     private TrayController? _tray;
@@ -279,6 +280,7 @@ public sealed partial class MainWindow : Window
 
     private async void StartApproval_Click(object sender, RoutedEventArgs e)
     {
+        _approvalNavigation.Begin(_accountViewModel.IsSignedIn);
         _loginTracked = true; Log(HistoryAction.Login, HistoryResult.Started);
         await _accountViewModel.StartQrSignInAsync();
         if (!_accountViewModel.IsQrSignInActive && _loginTracked && !_accountViewModel.IsSignedIn)
@@ -286,6 +288,7 @@ public sealed partial class MainWindow : Window
     }
     private async void CancelApproval_Click(object sender, RoutedEventArgs e)
     {
+        _approvalNavigation.Cancel();
         _loginTracked = false; await _accountViewModel.CancelQrSignInAsync(); Log(HistoryAction.CancelLogin, HistoryResult.Requested);
     }
 
@@ -320,6 +323,7 @@ public sealed partial class MainWindow : Window
 
     private async void SignOutButton_Click(object sender, RoutedEventArgs e)
     {
+        _approvalNavigation.Cancel();
         _playbackPolicy.Cancel(); _audio?.SetLive(false);
         await RunOperation(async () => { await _accountViewModel.SignOutAsync(); Log(HistoryAction.SignOut, HistoryResult.Requested); });
         _friendsViewModel.Clear();
@@ -572,6 +576,17 @@ public sealed partial class MainWindow : Window
         { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Succeeded); }
         else if (_loginTracked && _accountViewModel.QrStep.ToString() == "Failed")
         { _loginTracked = false; Log(HistoryAction.Login, HistoryResult.Failed); }
+        bool signedIn = _accountViewModel.IsSignedIn;
+        AccountIdentity? identity = signedIn ? _accountViewModel.Identity : null;
+        AccountHeroTitle.Text = identity?.Title ?? (signedIn ? "Signed in" : "Connect your PlayStation account");
+        AccountHeroDetail.Text = signedIn
+            ? identity is null ? "Connected. The current bridge does not supply a profile until a self participant is available." : "Connected to PlayStation Network."
+            : "Use the approval page to sign in securely.";
+        AccountHeroAvatar.Visibility = identity is null ? Visibility.Collapsed : Visibility.Visible;
+        AccountHeroAvatar.Initials = identity?.Initials ?? "?";
+        AccountHeroAvatar.AvatarUrl = identity?.AvatarUrl;
+        if (_approvalNavigation.Observe(signedIn, _accountViewModel.QrStep))
+            Nav.SelectedItem = PartyFriendsNavItem;
         AccountStatusText.Text = _accountViewModel.StatusMessage;
         ApprovalStatusText.Text = _accountViewModel.QrStatusMessage;
         StartApprovalButton.IsEnabled = _accountViewModel.CanStartQrSignIn;
