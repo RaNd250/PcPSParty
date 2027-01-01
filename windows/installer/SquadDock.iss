@@ -64,13 +64,14 @@ const
   GlobalMaintenanceMutex = 'Global\SquadDock.Windows.Maintenance';
   ErrorAlreadyExists = 183;
 
+{ Inno 6.7.4 emits Setup.e32 (32-bit), including x64 install mode. }
 var
-  MaintenanceHandle: NativeInt;
-  GlobalMaintenanceHandle: NativeInt;
+  MaintenanceHandle: LongWord;
+  GlobalMaintenanceHandle: LongWord;
 
-function CreateMaintenanceHandle(MutexAttributes: NativeInt; InitialOwner: Integer; Name: String): NativeInt;
+function CreateMaintenanceHandle(MutexAttributes: LongWord; InitialOwner: Integer; Name: String): LongWord;
   external 'CreateMutexW@kernel32.dll stdcall';
-function CloseMaintenanceHandle(Handle: NativeInt): Integer;
+function CloseMaintenanceHandle(Handle: LongWord): Integer;
   external 'CloseHandle@kernel32.dll stdcall';
 
 procedure ReleaseMaintenance;
@@ -98,7 +99,7 @@ begin
   Log('Maintenance completed; selected post-install launch permitted.');
 end;
 
-function CreateMarker(Name: String; var Handle: NativeInt): Boolean;
+function CreateMarker(Name: String; var Handle: LongWord): Boolean;
 var
   CreateError: LongInt;
 begin
