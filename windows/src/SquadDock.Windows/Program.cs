@@ -2,6 +2,9 @@
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using WinRT;
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
 
 namespace SquadDock.Windows;
 
@@ -27,6 +30,17 @@ public static class Program
             return SelfTest.Run();
         }
 
+        // Inno's runasoriginaluser can fall back to an elevated token if
+        // Setup itself was explicitly run as administrator. Never run the
+        // post-install app/network initialization under that token.
+        if (Array.IndexOf(args, "--post-install-launch") >= 0 && !VerifiedUnelevatedToken())
+        {
+            MessageBoxW(IntPtr.Zero,
+                "Setup completed. To open SquadDock, choose SquadDock (Windows) from the Start Menu normally. The automatic launch was skipped because its original-user token is elevated or could not be verified.",
+                "SquadDock setup completed", 0x40);
+            return 3;
+        }
+
         // Maintain a process-lifetime marker rather than force-closing active clients.
         // Installer and uninstaller establish their maintenance marker first.
         using var running = new Mutex(false, @"Local\SquadDock.Windows.Running");
@@ -41,6 +55,24 @@ public static class Program
             _ = new App();
         });
         return 0;
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, out int elevation, int informationLength, out int returnedLength);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint flags);
+
+    private static bool VerifiedUnelevatedToken()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent();
+            return GetTokenInformation(identity.AccessToken, 20 /* TokenElevation */, out int elevated, sizeof(int), out int returned) &&
+                returned == sizeof(int) && elevated == 0 &&
+                !new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+        }
+        catch (Exception) { return false; }
     }
 
     private static bool MaintenanceActive(string name)

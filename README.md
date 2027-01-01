@@ -6,7 +6,16 @@ An independent open-source Windows companion for PlayStation parties. SquadDock 
 
 **SquadDock.Windows.exe** is the single supported Windows application (C# / WinUI 3). The former Python/Tk prototype is retired and removed from the active source tree and build pipelines. Do not launch an old `SquadDock.exe` offline-prototype shortcut.
 
-Download the versioned Windows x64 beta from the project's [GitHub Releases](https://github.com/RaNd250/SquadDock/releases), checking the accompanying SHA-256. The beta is unsigned; a checksum verifies file integrity, not publisher identity. The machine-wide installer is an administrator-elevated setup, installing into native x64 Program Files. Open **SquadDock (Windows)** from the Start Menu; no elevation is requested by the app. A Launch SquadDock option is offered after successful interactive setup. The unsigned portable QA folder is also available when published; extract the entire folder and run `SquadDock.Windows.exe`.
+**Current public download: 2027.1.7.0 Beta 1**, unsigned Windows x64 prerelease. This branch prepares 2027.1.8.0 with Program Files installation and opt-in post-install launch; that draft is not yet a public release.
+
+| Download | How to use |
+| --- | --- |
+| [**Beta 1 Windows installer (.exe)**](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.7.0-beta.1/SquadDock-2027.1.7.0-Windows-x64-UNSIGNED-BETA-Setup.exe) | Run setup for your Windows user account (Beta 1 installs per-user). |
+| [**Beta 1 portable ZIP**](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.7.0-beta.1/SquadDock-2027.1.7.0-Windows-x64-UNSIGNED-BETA.zip) | Extract the complete ZIP and launch `SquadDock.Windows.exe`. |
+
+[Release notes](https://github.com/RaNd250/SquadDock/releases/tag/v2027.1.7.0-beta.1) · [SHA-256 checksums](https://github.com/RaNd250/SquadDock/releases/download/v2027.1.7.0-beta.1/SHA256SUMS.txt) · [Exact Beta 1 source](https://github.com/RaNd250/SquadDock/tree/5a285a43e240c51cec92e1cf864549d2c22697fb) · [Beta 1 CI](https://github.com/RaNd250/SquadDock/actions/runs/53190617968)
+
+A checksum verifies file integrity, not publisher identity. The next draft machine-wide installer requests administrator elevation only for setup; it targets native x64 Program Files. Open **SquadDock (Windows)** from the Start Menu normally. A selected post-install launch proceeds only with a verified unelevated token; silent setup never launches. Existing per-user data and unrelated old shortcuts remain untouched.
 
 Project site: [squadock.cc](https://squadock.cc/). See [Windows installer instructions](docs/windows-installer.md), [changelog](CHANGELOG.md), [privacy](docs/privacy.md) and [roadmap](docs/roadmap.md).
 

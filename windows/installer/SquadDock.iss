@@ -55,7 +55,7 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{commonprograms}\SquadDock\SquadDock (Windows)"; Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"
 
 [Run]
-Filename: "{app}\SquadDock.Windows.exe"; WorkingDir: "{app}"; Description: "Launch SquadDock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
+Filename: "{app}\SquadDock.Windows.exe"; Parameters: "--post-install-launch"; WorkingDir: "{app}"; Description: "Launch SquadDock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
 
 [Code]
 const

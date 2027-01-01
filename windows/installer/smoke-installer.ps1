@@ -33,6 +33,28 @@ public static class InnoCheckboxAccess {
     var iid=typeof(IAccessible).GUID; IAccessible a;
     return AccessibleObjectFromWindow(hwnd,0xfffffffc,ref iid,out a)==0 ? a : null;
   }
+  [DllImport("kernel32.dll", SetLastError=true)]
+  static extern IntPtr OpenProcess(uint access,bool inherit,int pid);
+  [DllImport("advapi32.dll",SetLastError=true)]
+  static extern bool OpenProcessToken(IntPtr process,uint access,out IntPtr token);
+  [DllImport("advapi32.dll",SetLastError=true)]
+  static extern bool GetTokenInformation(IntPtr token,int info,out int elevated,int size,out int returned);
+  [DllImport("kernel32.dll")]
+  static extern bool CloseHandle(IntPtr handle);
+  public static int Elevated(int pid) {
+    var p=OpenProcess(0x1000,false,pid);
+    if(p==IntPtr.Zero)return -1;
+    IntPtr token=IntPtr.Zero;
+    try {
+      if(!OpenProcessToken(p,0x8,out token))return -1;
+      int elevated,returned;
+      if(!GetTokenInformation(token,20,out elevated,4,out returned)||returned!=4)return -1;
+      using(var identity=new System.Security.Principal.WindowsIdentity(token)) {
+        return elevated!=0 || new System.Security.Principal.WindowsPrincipal(identity).IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator) ? 1:0;
+      }
+    } catch { return -1; }
+    finally { if(token!=IntPtr.Zero)CloseHandle(token); CloseHandle(p); }
+  }
   static int Find(IAccessible a,string name) {
     try { if(String.Equals(a.get_accName(0),name,StringComparison.Ordinal)) return 0; } catch {}
     for(int id=1; id<=a.accChildCount; id++) {
@@ -176,9 +198,19 @@ function Test-InteractiveFinish([bool]$Launch) {
         } 'post-install exact Program Files WinUI startup' 40
         try {
             $app=[System.Windows.Automation.AutomationElement]::FromHandle($started.MainWindowHandle)
-            if (!$app.Current.Name.Contains($Version)) { throw 'Post-install launched wrong app version.' }
-            $null=Wait-Ui { Find-WizardControl $app '^Sign in \(code\)$' } 'signed-out app approval control'
-            Write-Host "PASS: checked finish launched exact Program Files $Version with visible sign-in; PID $($started.Id)."
+            $elevated=[InnoCheckboxAccess]::Elevated($started.Id)
+            if($elevated -lt 0) { throw 'Could not verify actual post-install process token.' }
+            if($elevated -eq 1) {
+                if($app.Current.Name -ne 'SquadDock setup completed') { throw 'Elevated post-install process opened the app instead of safely refusing.' }
+                Save-WizardScreenshot $app 'installer-elevated-launch-refused'
+                Invoke-WizardControl (Wait-Ui { Find-WizardControl $app '^OK$' } 'elevated launch informational dialog')
+                if(!$started.WaitForExit(10000) -or $started.ExitCode -ne 3) { throw 'Expected elevated post-install launch refusal exit code 3.' }
+                Write-Host 'PASS: checked finish on elevated hosted runner invoked exact installed executable, actual token elevated, safe refusal before WinUI/native init; normal unelevated launch remains a user test.'
+            } else {
+                if (!$app.Current.Name.Contains($Version)) { throw 'Post-install launched wrong app version.' }
+                $null=Wait-Ui { Find-WizardControl $app '^Sign in \(code\)$' } 'signed-out app approval control'
+                Write-Host "PASS: checked finish launched exact Program Files $Version with verified unelevated token and visible sign-in; PID $($started.Id)."
+            }
         } finally {
             # Dedicated test process only; no PSN or capture was initiated.
             Stop-Process -Id $started.Id -Force -ErrorAction SilentlyContinue
