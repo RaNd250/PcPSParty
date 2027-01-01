@@ -11,8 +11,8 @@ import sys
 import webbrowser
 from tkinter import ttk
 from . import APP_NAME, OFFLINE_NOTICE
-from . import squadbridge
-from .overlay import DesktopOverlay
+from . import presentation, squadbridge, ui_widgets as uw
+from .overlay import DesktopOverlay, decode_avatar, member_label
 from .speaker_test import play_test_tone
 from .tray import WindowsTray
 from .mic_dialog import MicDiagnosticWindow
@@ -45,8 +45,8 @@ class PartyWindow:
         except (tk.TclError, OSError):
             # A missing/unsupported icon must not prevent the window opening.
             pass
-        root.geometry("900x780")
-        root.minsize(630, 400)
+        root.geometry("1120x720")
+        root.minsize(630, 420)
         root.columnconfigure(0, weight=1)
         root.rowconfigure(1, weight=1)
         self.error = tk.StringVar()
@@ -89,14 +89,38 @@ class PartyWindow:
         self._friends_due = 0.0
         self._invites_due = 0.0
 
-        banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
-                          pady=10, bg="#184268", fg="white",
-                          font=("TkDefaultFont", 11, "bold"), wraplength=560)
-        banner.grid(row=0, column=0, sticky="ew")
-
-        party_frame = ttk.LabelFrame(
-            root, text="Party — research (native bridge; voice on Windows)", padding=8)
-        party_frame.grid(row=1, column=0, sticky="nsew", padx=12, pady=(8, 8))
+        self._apply_theme()
+        self.banner = tk.Label(root, text=OFFLINE_NOTICE, anchor="w", padx=12,
+                               pady=8, bg=uw.HEADER_BG, fg="white", wraplength=590)
+        self.banner.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.tabs = ttk.Notebook(root)
+        self.tabs.grid(row=1, column=0, sticky="nsew", padx=8, pady=8)
+        self.tabs.enable_traversal()
+        self.pages = []
+        for index, title in enumerate(("Party", "Conversation", "Voice & Devices", "Friends")):
+            page = uw.ScrollFrame(self.tabs)
+            self.pages.append(page)
+            self.tabs.add(page, text=title, underline=0)
+            page.body.columnconfigure(0, weight=1)
+            root.bind(f"<Control-Key-{index + 1}>",
+                      lambda event, i=index: self._select_page(i))
+        party, conversation, voice, friends = (page.body for page in self.pages)
+        self.side = uw.ScrollFrame(root)
+        self.side.body.columnconfigure(0, weight=1)
+        self.inline = ttk.Frame(party)
+        self.inline.columnconfigure(0, weight=1)
+        self.layout = None
+        self._roster_key = None
+        self.member_count = 0
+        root.bind("<Configure>", self._resize, add="+")
+        root.bind("<FocusIn>", self._reveal_focus, add="+")
+        self._unavailable(conversation, "Party text chat",
+                          "The bridge cannot send or receive text messages.", ("Send",))
+        self._unavailable(conversation, "Direct messages",
+                          "Private messages and one-to-one calls are unavailable.",
+                          ("Message", "Call"))
+        party_frame = ttk.LabelFrame(party, text="Party • Windows research bridge", padding=8)
+        party_frame.grid(row=0, column=0, sticky="ew", padx=6, pady=6)
         party_frame.columnconfigure(0, weight=1)
         signin_row = ttk.Frame(party_frame)
         signin_row.grid(row=0, column=0, sticky="ew")
@@ -109,7 +133,7 @@ class PartyWindow:
         self.party_signout.pack(side="left", padx=4)
         ttk.Label(signin_row, text="A six-digit code is approved on your phone "
                   "or the PlayStation App — no password involved.",
-                  wraplength=420).pack(side="left", padx=8)
+                  wraplength=225).pack(side="left", padx=8)
         # QR/code-approval sign-in panel: hidden until an exchange runs. The
         # code and approval URL are secrets shown to the signer only; they
         # are never logged or persisted.
@@ -121,11 +145,11 @@ class PartyWindow:
             row=0, column=0, columnspan=3, sticky="w", padx=4)
         self.party_qr_hint = tk.StringVar(value="")
         ttk.Label(self.party_qr_frame, textvariable=self.party_qr_hint,
-                  wraplength=560).grid(row=1, column=0, columnspan=3,
+                  wraplength=480).grid(row=1, column=0, columnspan=3,
                                        sticky="w", padx=4)
         self.party_qr_url = tk.StringVar(value="")
         ttk.Label(self.party_qr_frame, textvariable=self.party_qr_url,
-                  wraplength=560).grid(row=2, column=0, columnspan=3,
+                  wraplength=480).grid(row=2, column=0, columnspan=3,
                                        sticky="w", padx=4)
         qr_buttons = ttk.Frame(self.party_qr_frame)
         qr_buttons.grid(row=3, column=0, columnspan=3, sticky="w", pady=(4, 0))
@@ -152,16 +176,20 @@ class PartyWindow:
         self.party_bridge_only = tk.BooleanVar(value=True)
         ttk.Checkbutton(join_row, text="bridge only (no direct peer links)",
                         variable=self.party_bridge_only).pack(side="left", padx=4)
-        self.party_join = ttk.Button(join_row, text="Join party",
+        actions = ttk.Frame(party_frame)
+        actions.grid(row=3, column=0, sticky="w", pady=6)
+        self.party_join = ttk.Button(actions, text="Join party",
                                      command=self.party_join_clicked, state="disabled")
         self.party_join.pack(side="left", padx=4)
-        self.party_leave = ttk.Button(join_row, text="Leave",
+        self.party_leave = ttk.Button(actions, text="Leave",
                                       command=self.party_leave_clicked, state="disabled")
         self.party_leave.pack(side="left", padx=4)
-        self.party_create = ttk.Button(join_row, text="Create party",
+        self.party_create = ttk.Button(actions, text="Create party",
                                        command=self.party_create_clicked, state="disabled")
         self.party_create.pack(side="left", padx=4)
-        mic_row = ttk.Frame(party_frame)
+        audio = ttk.LabelFrame(voice, text="Party audio • join a live party to enable", padding=8)
+        audio.grid(row=0, column=0, sticky="ew", padx=6, pady=6)
+        mic_row = ttk.Frame(audio)
         mic_row.grid(row=3, column=0, sticky="ew", pady=(6, 0))
         self.party_mic = ttk.Button(mic_row, text="Enable mic",
                                     command=self.party_enable_mic, state="disabled")
@@ -173,17 +201,19 @@ class PartyWindow:
             mic_row, text="Send 20 ms silence frame",
             command=self.party_send_silence, state="disabled")
         self.party_silence.pack(side="left", padx=4)
+        speaker_row = ttk.Frame(audio)
+        speaker_row.grid(row=4, column=0, sticky="w", pady=6)
         self.party_speaker_button = ttk.Button(
-            mic_row, text="Party speaker: off",
+            speaker_row, text="Party speaker: off",
             command=self.party_speaker_clicked, state="disabled")
         self.party_speaker_button.pack(side="left", padx=4)
         self.party_speaker_mute = ttk.Button(
-            mic_row, text="Speaker mute: off",
+            speaker_row, text="Speaker mute: off",
             command=self.party_speaker_mute_clicked, state="disabled")
         self.party_speaker_mute.pack(side="left", padx=4)
-        friends_frame = ttk.LabelFrame(party_frame, text="PSN friends & invites",
+        friends_frame = ttk.LabelFrame(friends, text="PSN friends & invites",
                                        padding=4)
-        friends_frame.grid(row=4, column=0, sticky="ew", pady=(6, 0))
+        friends_frame.grid(row=0, column=0, sticky="ew", pady=(6, 0))
         friends_frame.columnconfigure(0, weight=1)
         friends_buttons = ttk.Frame(friends_frame)
         friends_buttons.grid(row=0, column=0, sticky="w")
@@ -202,18 +232,19 @@ class PartyWindow:
         self.friends_note = tk.StringVar(
             value="Friends load automatically after signing in "
                   f"(every {FRIENDS_REFRESH_SECONDS} s).")
-        ttk.Label(friends_buttons, textvariable=self.friends_note,
-                  wraplength=560).pack(side="left", padx=8)
+        ttk.Label(friends_frame, textvariable=self.friends_note, wraplength=480).grid(
+            row=4, column=0, sticky="w")
         self.friends_tree = ttk.Treeview(
             friends_frame, columns=("name", "status", "playing"), height=6,
             selectmode="extended")
+        self.friends_tree.configure(show="headings")
         self.friends_tree.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         self.friends_tree.heading("name", text="Friend")
         self.friends_tree.heading("status", text="Status")
         self.friends_tree.heading("playing", text="Playing")
         self.friends_tree.column("name", width=180)
         self.friends_tree.column("status", width=80)
-        self.friends_tree.column("playing", width=240)
+        self.friends_tree.column("playing", width=210)
         self.party_friend_ids = {}
         self.party_invite_items = {}  # invites_tree iid -> invitation dict
         invites_buttons = ttk.Frame(friends_frame)
@@ -225,13 +256,14 @@ class PartyWindow:
         self.invites_note = tk.StringVar(
             value="Invites refresh automatically after signing in "
                   f"(every {INVITES_REFRESH_SECONDS} s).")
-        ttk.Label(invites_buttons, textvariable=self.invites_note,
-                  wraplength=560).pack(side="left", padx=8)
+        ttk.Label(friends_frame, textvariable=self.invites_note, wraplength=480).grid(
+            row=5, column=0, sticky="w")
         self.invites_tree = ttk.Treeview(
             friends_frame, columns=("kind", "from", "session", "players", "join"),
             height=4, selectmode="browse")
         self.invites_tree.bind("<Double-Button-1>",
                                lambda _e: self.party_accept_invite_clicked())
+        self.invites_tree.configure(show="headings")
         self.invites_tree.grid(row=3, column=0, sticky="ew", pady=(4, 0))
         self.invites_tree.heading("kind", text="Type")
         self.invites_tree.heading("from", text="From")
@@ -239,27 +271,40 @@ class PartyWindow:
         self.invites_tree.heading("players", text="Players")
         self.invites_tree.heading("join", text="Join")
         self.invites_tree.column("kind", width=60)
-        self.invites_tree.column("from", width=140)
-        self.invites_tree.column("session", width=260)
+        self.invites_tree.column("from", width=110)
+        self.invites_tree.column("session", width=160)
         self.invites_tree.column("players", width=70)
         self.invites_tree.column("join", width=80)
+        for tree, row in ((self.friends_tree, 1), (self.invites_tree, 3)):
+            bar = ttk.Scrollbar(friends_frame, command=tree.yview)
+            bar.grid(row=row, column=1, sticky="ns")
+            tree.configure(yscrollcommand=bar.set)
+        ttk.Label(friends_frame, wraplength=490, text=(
+            "Sign in to load friends and accept invitations. Invite selected requires "
+            "a live party. Bridge actions pause during requests.")).grid(row=6, sticky="w")
+        self._unavailable(friends, "Friend management",
+                          "The bridge cannot block, report or remove friends.",
+                          ("Block", "Report", "Remove friend"))
         self.party_status = tk.StringVar(value="Native bridge not loaded")
+        for page in (voice, friends):
+            ttk.Label(page, textvariable=self.party_status, wraplength=480).grid(
+                row=8, column=0, sticky="w", padx=8, pady=4)
         ttk.Label(party_frame, textvariable=self.party_status,
-                  wraplength=820).grid(row=5, column=0, sticky="w", padx=4, pady=(6, 0))
+                  wraplength=490).grid(row=5, column=0, sticky="w", padx=4, pady=(6, 0))
         self.party_audio_status = tk.StringVar(value="capture off • speaker off")
-        ttk.Label(party_frame, textvariable=self.party_audio_status,
-                  wraplength=820).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
+        ttk.Label(audio, textvariable=self.party_audio_status,
+                  wraplength=490).grid(row=6, column=0, sticky="w", padx=4, pady=(2, 0))
         ttk.Label(
             party_frame,
             text="Research build: sign in with a six-digit code approved on your "
                  "phone or the PlayStation App (no password). The code and "
                  "approval URL are shown to the signer only, never logged. "
                  "Friends and invites refresh automatically and stay in memory "
-                 "only; party avatars are fetched from PSN for the overlay only. "
+                 "only; party avatars are fetched for the roster and overlay. "
                  "Not a Sony-sanctioned integration. Microphone capture runs "
                  "only after Enable mic and stops on Mute/Leave; party audio "
                  "plays only while the speaker is on.",
-            wraplength=820).grid(row=7, column=0, sticky="w", padx=4, pady=(2, 0))
+            wraplength=490).grid(row=7, column=0, sticky="w", padx=4, pady=(2, 0))
         self.party_bridge = None
         self.party_busy = False
         self.party_note = ""
@@ -270,19 +315,19 @@ class PartyWindow:
         self.party_events: "queue.Queue[tuple]" = queue.Queue()
         self.party_timer = None
 
-        sound = ttk.LabelFrame(root, text="Sound — devices & local checks", padding=8)
+        sound = ttk.LabelFrame(voice, text="Sound — devices & local checks", padding=8)
         sound.grid(row=2, column=0, sticky="ew", padx=12, pady=(0, 8))
         sound.columnconfigure(1, weight=1)
         ttk.Label(sound, text="Microphone:").grid(row=0, column=0, sticky="w", padx=4, pady=2)
         self.mic_device_box = ttk.Combobox(sound, textvariable=self.mic_device_var,
-                                           state="readonly", width=48)
+                                           state="readonly", width=36)
         self.mic_device_box.grid(row=0, column=1, sticky="w", padx=4, pady=2)
         ttk.Label(sound, text="Speaker:").grid(row=1, column=0, sticky="w", padx=4, pady=2)
         self.speaker_device_box = ttk.Combobox(sound, textvariable=self.speaker_device_var,
-                                               state="readonly", width=48)
+                                               state="readonly", width=36)
         self.speaker_device_box.grid(row=1, column=1, sticky="w", padx=4, pady=2)
         ttk.Label(sound, text="A device change applies the next time capture or "
-                  "the party speaker starts.", wraplength=560).grid(
+                  "the party speaker starts. Local checks use system defaults.", wraplength=355).grid(
             row=2, column=1, sticky="w", padx=4)
         checks = ttk.Frame(sound)
         checks.grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
@@ -292,9 +337,16 @@ class PartyWindow:
                                          state="normal" if sys.platform == "win32" or speaker_player is not None else "disabled")
         self.speaker_button.pack(side="left", padx=4)
         ttk.Label(sound, textvariable=self.error, foreground="#B00020",
-                  wraplength=560).grid(row=4, column=0, columnspan=2, sticky="w", padx=4)
+                  wraplength=480).grid(row=4, column=0, columnspan=2, sticky="w", padx=4)
 
-        overlay_controls = ttk.LabelFrame(root, text="Optional desktop overlay (live party)", padding=8)
+        self._unavailable(voice, "Additional voice controls",
+                          "The bridge has no deafen control or live mic meter. "
+                          "Speaker off stops local playback. The microphone test is local.",
+                          ("Deafen", "Live party mic level"))
+        self._unavailable(party, "Party management",
+                          "Invite friends from Friends. The bridge cannot remove members.",
+                          ("Remove member",))
+        overlay_controls = ttk.LabelFrame(party, text="Optional desktop overlay (live party)", padding=8)
         overlay_controls.grid(row=3, column=0, sticky="ew", padx=12, pady=(0, 8))
         self.overlay_button = ttk.Button(overlay_controls, text="Show overlay", command=self.toggle_overlay)
         self.overlay_button.grid(row=0, column=0, padx=4)
@@ -305,14 +357,25 @@ class PartyWindow:
         corners.grid(row=0, column=1, padx=4)
         corners.bind("<<ComboboxSelected>>", lambda _e: self.overlay.set_corner(self.overlay_corner.get()))
         self.overlay_status = tk.StringVar(value="Hidden • borderless/windowed games only")
-        ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=480).grid(row=0, column=2, sticky="w")
+        ttk.Label(overlay_controls, textvariable=self.overlay_status, wraplength=440).grid(row=1, columnspan=2, column=0, sticky="w")
 
+        self.summary = tk.StringVar(value="Capture off • speaker off")
+        tk.Label(root, textvariable=self.summary, bg=uw.NAV_BG, fg=uw.NAV_FG,
+                 anchor="w", padx=12, pady=6, wraplength=590).grid(
+                     row=2, column=0, columnspan=2, sticky="ew")
         # The party section is identical frozen and unfrozen: a packaged
         # client discovers only the research bridge bundle shipped in its
         # own bridge/ folder (squadbridge.find_library), source runs search
         # the usual build locations. Either way a missing bridge degrades
         # to a status reason, never a crash.
         self._populate_device_choices()
+        if not self.mic_supported:
+            self.mic_device_box.configure(state="disabled")
+        if self.party_speaker_factory is None:
+            self.speaker_device_box.configure(state="disabled")
+        if sys.platform != "win32":
+            ttk.Label(sound, text="Hardware audio and device selection require Windows.").grid(
+                row=5, columnspan=2, sticky="w")
         self._load_party_bridge()
         self.party_timer = self.root.after(300, self._poll_party)
 
@@ -323,6 +386,108 @@ class PartyWindow:
         file_menu.add_command(label="Exit", command=self.exit_app)
         menu.add_cascade(label="File", menu=file_menu)
         root.config(menu=menu)
+
+    def _apply_theme(self) -> None:
+        style = ttk.Style(self.root)
+        try:
+            style.theme_use("clam")  # honours colours on every platform
+        except tk.TclError:
+            return
+        bg = uw.CONTENT_BG
+        self.root.configure(bg=bg)
+        for name in ("TFrame", "TLabel", "TLabelframe", "TCheckbutton", "TRadiobutton"):
+            style.configure(name, background=bg, foreground=uw.TEXT)
+        style.configure("TLabelframe.Label", background=bg, foreground=uw.TEXT,
+                        font=("TkDefaultFont", 9, "bold"))
+        style.configure("TButton", padding=(10, 4))
+        style.configure("TNotebook", background=bg)
+        style.configure("TNotebook.Tab", padding=(8, 6), background="#dfe5ee",
+                        foreground=uw.TEXT)
+        style.map("TNotebook.Tab",
+                  background=[("selected", "#ffffff")],
+                  foreground=[("selected", uw.ACCENT)])
+        style.map("TButton", foreground=[("disabled", "#5f6b78")],
+                  bordercolor=[("focus", uw.FOCUS)])
+        # Keyboard focus must be visible on every focusable ttk control.
+        for name in ("TButton", "TCheckbutton", "TRadiobutton"):
+            style.configure(name, focuscolor=uw.FOCUS)
+        style.map("TEntry", bordercolor=[("focus", uw.FOCUS)])
+        style.map("TCombobox", bordercolor=[("focus", uw.FOCUS)])
+
+    def _select_page(self, index):
+        self.tabs.select(index)
+        self.tabs.focus_set()
+        return "break"
+
+    def _reveal_focus(self, event):
+        for page in self.pages:
+            if str(event.widget).startswith(str(page.body) + "."):
+                page.reveal(event.widget)
+                break
+
+    @staticmethod
+    def _unavailable(parent, title, reason, actions):
+        frame = ttk.LabelFrame(parent, text=title, padding=8)
+        frame.grid(row=parent.grid_size()[1], column=0, sticky="ew", padx=6, pady=6)
+        tk.Label(frame, text=reason, bg=uw.NOTICE_BG, fg=uw.TEXT, justify="left",
+                 wraplength=470, padx=6, pady=6).pack(anchor="w", pady=4)
+        for label in actions:
+            ttk.Button(frame, text=label, state="disabled").pack(side="left", padx=4)
+
+    def _resize(self, event):
+        if event.widget is not self.root:
+            return
+        spec = presentation.layout_for_width(event.width)
+        self.banner.configure(wraplength=event.width - 32)
+        if spec == self.layout:
+            return
+        self.layout = spec
+        if spec.show_side:
+            self.inline.grid_remove()
+            self.side.canvas.configure(width=spec.side_width - 24)
+            self.side.grid(row=1, column=1, sticky="ns", pady=8)
+        else:
+            self.side.grid_remove()
+            self.inline.grid(row=4, column=0, sticky="ew", padx=6)
+        self._render_members()
+
+    def _render_members(self):
+        if self.layout is None:
+            return
+        status, members = self._overlay_provider()
+        if not (status or {}).get("signed_in"):
+            members = []
+        spec = self.layout
+        key = (spec, members)
+        if key == self._roster_key:
+            return
+        self._roster_key = key
+        self.member_count = len(members)
+        for parent in (self.side.body, self.inline):
+            for child in parent.winfo_children():
+                child.destroy()
+        parent = self.side.body if spec.show_side else self.inline
+        ttk.Label(parent, text=f"Participants ({len(members)})",
+                  font=("TkDefaultFont", 11, "bold")).grid(sticky="w", pady=8)
+        if not members:
+            ttk.Label(parent, text="No members reported").grid(sticky="w")
+        for member in members:
+            name, marker = member_label(member)
+            row = tk.Frame(parent, bg=uw.SIDE_BG)
+            row.grid(sticky="ew", pady=spec.card_pad)
+            size = spec.avatar_size
+            avatar = tk.Canvas(row, width=size, height=size, bg=uw.SIDE_BG,
+                               highlightthickness=0)
+            avatar.pack(side="left", padx=4)
+            avatar.photo = decode_avatar(member["avatar_bytes"], avatar)
+            if avatar.photo:
+                avatar.create_image(size // 2, size // 2, image=avatar.photo)
+            else:
+                uw.draw_avatar(avatar, presentation.initials(name),
+                               presentation.avatar_color(name), size=size)
+            tk.Label(row, text=name + (f" • {marker}" if marker else ""),
+                     bg=uw.SIDE_BG, fg=uw.TEXT, wraplength=145,
+                     justify="left").pack(side="left")
 
     def _populate_device_choices(self):
         """Fill the device dropdowns; an unusable audio API degrades to
@@ -454,7 +619,7 @@ class PartyWindow:
             self.party_note = f"capture stopped — {cap.error}"
         if self.party_busy or self.party_bridge is None:
             if not self.party_busy:
-                self.party_status.set(self.party_note or "Native bridge not loaded")
+                self.party_status.set(self.party_note or self.party_status.get())
         else:
             try:
                 self.party_last_status = self.party_bridge.status()
@@ -465,7 +630,10 @@ class PartyWindow:
                 self.party_status.set(self.party_note)
             else:
                 self.party_status.set(squadbridge.format_status(self.party_last_status))
-        self.party_audio_status.set(self._audio_state_text())
+        self._render_members()
+        audio = self._audio_state_text()
+        self.party_audio_status.set(audio)
+        self.summary.set(f"{self.member_count} members • {audio}")
         self._refresh_party_buttons()
         if self.overlay.visible:
             self.overlay.refresh()
@@ -523,7 +691,8 @@ class PartyWindow:
             state="normal" if live and not busy and self.party_friend_ids
             else "disabled")
         self.party_mic.configure(
-            state="normal" if live and not mic_on and not busy else "disabled")
+            state="normal" if live and not mic_on and not busy
+            and self.party_capture_factory is not None else "disabled")
         self.party_mute.configure(
             state="normal" if live and mic_on and not busy else "disabled")
         self.party_silence.configure(
@@ -533,7 +702,8 @@ class PartyWindow:
         self.party_speaker_button.configure(
             text=("Retry speaker stop" if speaker_stopping else
                   "Party speaker: on" if speaker_on else "Party speaker: off"),
-            state="normal" if (live or speaker_on) and not busy else "disabled")
+            state="normal" if (speaker_on or (live and self.party_speaker_factory is not None))
+            and not busy else "disabled")
         self.party_speaker_mute.configure(
             text=("Speaker mute: on" if self.party_speaker_muted else "Speaker mute: off"),
             state="normal" if signed_in and not busy else "disabled")
@@ -677,6 +847,8 @@ class PartyWindow:
         self._stop_party_capture()
         self._stop_party_speaker()
         # Session data (friend avatar URLs, fetched bytes) clears with sign-out.
+        self._render_members()
+        self.summary.set(self._audio_state_text())
         self._avatar_urls.clear()
         self._avatar_bytes.clear()
         self._avatar_failed.clear()
@@ -751,7 +923,7 @@ class PartyWindow:
             avatar_url = str(friend.get("avatar_url") or "")
             if avatar_url:
                 self._avatar_urls[account_id] = avatar_url
-            status = "online" if friend.get("online") else "offline"
+            status = {True: "online", False: "offline"}.get(friend.get("online"), "unknown")
             iid = self.friends_tree.insert(
                 "", tk.END,
                 values=(friend.get("online_id") or "?", status,
@@ -819,7 +991,7 @@ class PartyWindow:
     def party_create_clicked(self):
         bridge = self.party_bridge
         bridge_only = self.party_bridge_only.get()
-        self.friends_note.set("Starting a new party…")
+        self.party_status.set("Starting a new party…")
         self._party_call(lambda: bridge.start_party(bridge_only=bridge_only))
 
     def party_invite_clicked(self):
@@ -844,7 +1016,7 @@ class PartyWindow:
         bridge = self.party_bridge
         pump = CapturePump(factory(device_id=self._selected_mic_device_id()),
                            bridge.send_microphone_frame)
-        pump.start()
+        self.capture_device = pump.start()
         self.party_capture = pump
 
     def _stop_party_capture(self):
@@ -899,7 +1071,7 @@ class PartyWindow:
         if cap is None:
             capture = "capture off"
         elif cap.running:
-            capture = "capture LIVE — mic feeds the party"
+            capture = f"capture running • {self.capture_device or 'input name unavailable'}"
         elif cap.error:
             capture = f"capture stopped ({cap.error})"
         else:
@@ -911,7 +1083,7 @@ class PartyWindow:
             speaker = "speaker stop pending — retry or restart"
         else:
             state = "muted (silence)" if sink.muted else "on"
-            speaker = f"speaker {state} — {sink.written_frames} frames played"
+            speaker = f"speaker {state} — {sink.written_frames} frames written"
             if sink.dropped_frames:
                 speaker += f", {sink.dropped_frames} dropped"
             if sink.error:
@@ -953,9 +1125,9 @@ class PartyWindow:
             self.overlay_button.configure(text="Hide overlay")
             self.overlay_status.set("Visible • click-through" if click else "Visible • not click-through; hide to avoid intercepting clicks")
 
-    # --- Party member avatars (overlay rows) ----------------------------
+    # --- Party member avatars (roster and overlay) ----------------------------
     # The friends list supplies each account's avatar URL; party members'
-    # avatars are fetched once in the background and shown by the overlay in
+    # avatars are fetched once in the background and shown in
     # memory only. URLs come from PSN via the bridge (not user input); only
     # https is accepted, bytes are size-capped, and a failure keeps the
     # initials chip with no retry loop.

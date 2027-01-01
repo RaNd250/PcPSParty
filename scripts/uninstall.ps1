@@ -13,6 +13,7 @@ if ((Get-Item -LiteralPath $install).Attributes -band [IO.FileAttributes]::Repar
     throw 'Installation directory is a link; no files removed.'
 }
 $files = @(
+    'pcpsparty/presentation.py', 'pcpsparty/ui_widgets.py',
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/model.py',
     'pcpsparty/gui.py', 'pcpsparty/controller.py', 'pcpsparty/overlay.py', 'pcpsparty/auth.py', 'pcpsparty/oauth.py', 'pcpsparty/tray.py',
     'assets/icons/squaddock.svg', 'assets/icons/squaddock-512.png', 'assets/icons/squaddock.ico',

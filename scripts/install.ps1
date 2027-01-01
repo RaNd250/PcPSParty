@@ -10,6 +10,7 @@ $shortcut = Join-Path $programs 'SquadDock.lnk'
 $legacyShortcut = Join-Path $programs 'PcPSParty.lnk'
 $marker = 'PcPSParty offline source install v1'
 $files = @(
+    'pcpsparty/presentation.py', 'pcpsparty/ui_widgets.py',
     'pcpsparty/__init__.py', 'pcpsparty/__main__.py', 'pcpsparty/gui.py',
     'pcpsparty/squadbridge.py', 'pcpsparty/overlay.py', 'pcpsparty/tray.py',
     'pcpsparty/mic_dialog.py', 'pcpsparty/mic_meter.py', 'pcpsparty/mic_smoke.py',
