@@ -69,6 +69,11 @@ function Visible-Name($Root, [string]$Name) {
     }
     return $null
 }
+function Scroll-Party([double]$Percent) {
+    $element = Wait-Until { Visible-Name $root 'Party and friends content' } 'party and friends scroll container'
+    $scroll = $element.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1, $Percent); Start-Sleep -Milliseconds 400 }
+}
 function Invoke-Name($Root, [string]$Name) {
     $button = Wait-Until { Visible-Name $Root $Name } "button $Name"
     if (-not $button.Current.IsEnabled) { throw "Button disabled: $Name" }
@@ -147,8 +152,14 @@ try {
         $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
         $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
         if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
-        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        # Voice now lives below Current party. Scroll the actual pane, rather than expecting offscreen controls to be visible.
+        Scroll-Party 50
+        if (-not (Visible-Name $root 'Enable mic')) { Scroll-Party 30 }
         $null = Wait-Until { Visible-Name $root 'Enable mic' } 'explicit microphone control remains available'
+        if (-not (Visible-Name $root 'Party playback volume')) { Scroll-Party 70 }
+        $null = Wait-Until { Visible-Name $root 'Party playback volume' } 'party playback volume slider'
+        Save-Screenshot $hwnd '05a-synthetic-voice-below-party'
+        Scroll-Party 0
         Save-Screenshot $hwnd '05-synthetic-party-friends-wide'
         Resize-Window $hwnd 760 640
         $null = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture narrow party action'

@@ -108,7 +108,7 @@
                 </ScrollViewer>
 
                 <!-- Party & Friends: wide columns, compact stacked cards. -->
-                <ScrollViewer x:Name="PartyFriendsPanel" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="PartyFriendsPanel" AutomationProperties.Name="Party and friends content" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                     <StackPanel Padding="12" Spacing="8">
                         <Grid ColumnSpacing="10">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
