@@ -130,6 +130,15 @@ try {
         $null = Wait-Until { Visible-Name $root 'PlayStation profile avatar' } 'real decoded synthetic avatar'
         if (-not $root.Current.Name.Contains('Signed in as QA You')) { throw 'Missing verified identity in title' }
         Save-Screenshot $hwnd '00-compact-default-account'
+        Invoke-Name $root 'Sign out'
+        $null = Wait-Until { Visible-Name $root 'Not signed in' } 'identity removed after signout'
+        if ($root.Current.Name.Contains('Signed in as QA You')) { throw 'Stale identity remained in title' }
+        Invoke-Name $root 'Sign in (code)'
+        $null = Wait-Until { Visible-Name $root '1. Open approval page' } 'numbered approval step 1'
+        $null = Wait-Until { Visible-Name $root '2. Sign in with your PSN account' } 'numbered approval step 2'
+        $null = Wait-Until { Visible-Name $root '3. On Device found, press OK' } 'numbered approval step 3'
+        Save-Screenshot $hwnd '00a-approval-steps'
+        $null = Wait-Until { $root.Current.Name.Contains('Signed in as QA You') } 'identity restored after synthetic approval'
         Resize-Window $hwnd 1180 820
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
