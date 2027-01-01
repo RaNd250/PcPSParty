@@ -95,9 +95,18 @@ public static class InnoCheckboxAccess {
       return id<0 ? -1 : ((Convert.ToInt32(a.get_accState(id)) & 0x10)!=0 ? 1:0);
     } catch { return -1; }
   }
+  [DllImport("user32.dll")] static extern bool SetCursorPos(int x,int y);
+  [DllImport("user32.dll")] static extern void mouse_event(uint flags,uint x,uint y,uint data,UIntPtr extra);
   public static bool Toggle(IntPtr hwnd,string name) {
     try { var a=Get(hwnd); if(a==null)return false; int id=Find(a,name);
-      if(id<0)return false; a.accDoDefaultAction(id); return true;
+      if(id<0)return false;
+      try { a.accDoDefaultAction(id); return true; } catch {}
+      // Owner-drawn Inno rows expose checked state and precise item screen bounds
+      // but sometimes no accessible default action. Click the checkbox glyph inside
+      // the actual named MSAA item's rectangle and re-read checked state in caller.
+      int x,y,w,h; a.accLocation(out x,out y,out w,out h,id);
+      if(w<12 || h<8 || !SetCursorPos(x+Math.Min(8,w/2),y+h/2))return false;
+      mouse_event(2,0,0,0,UIntPtr.Zero); mouse_event(4,0,0,0,UIntPtr.Zero); return true;
     } catch { return false; }
   }
 }
