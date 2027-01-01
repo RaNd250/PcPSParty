@@ -209,42 +209,111 @@ jobs:
       # folder: pcpsparty registers the DLL's folder with add_dll_directory
       # before loading (see pcpsparty/squadbridge.py), so siblings resolve
       # without PATH edits.
-      - name: Package the Windows runtime bundle
+      - name: Package the Windows runtime bundle and verify PE import closure
         run: |
+          set -euo pipefail
           WS="$(cygpath -u "$GITHUB_WORKSPACE")"
           BUNDLE="$WS/bundle"
           rm -rf "$BUNDLE"
           mkdir -p "$BUNDLE"
           cp "$WS/build/libsquaddock_party_bridge_shared.dll" "$BUNDLE/"
-          ldd "$BUNDLE/libsquaddock_party_bridge_shared.dll" 2>/dev/null \
-            | grep -oE '/(mingw64|usr)/[A-Za-z0-9_./+-]+\.dll' | sort -u \
-            | while read -r dll; do cp "$dll" "$BUNDLE/"; done
-          # libjuice.dll is the peer stack's only shared library; MinGW
-          # installs it under bin/, outside ldd's default search, so copy it
-          # explicitly. Its own imports (bcrypt, kernel32, msvcrt, ws2_32)
-          # are Windows system DLLs.
           cp /opt/peer/bin/libjuice.dll "$BUNDLE/"
+          # ldd on the bridge did not capture libcurl's transitive imports.
+          # Recursively resolve every PE DLL import from the same MinGW/peer
+          # prefix. System DLLs intentionally resolve on the target Windows;
+          # any other unmet import fails this artifact rather than shipping
+          # an apparently successful but unloadable app-local bundle.
+          is_windows_system() {
+            case "${1,,}" in
+              api-ms-win-*|ext-ms-win-*|advapi32.dll|bcrypt.dll|bcryptprimitives.dll|crypt32.dll|cryptbase.dll|dnsapi.dll|gdi32.dll|iphlpapi.dll|kernel32.dll|kernelbase.dll|msvcrt.dll|ncrypt.dll|normaliz.dll|ntdll.dll|ole32.dll|oleaut32.dll|psapi.dll|rpcrt4.dll|secur32.dll|shell32.dll|shlwapi.dll|user32.dll|userenv.dll|version.dll|winhttp.dll|wininet.dll|winmm.dll|wintrust.dll|wldap32.dll|ws2_32.dll|wsock32.dll|ucrtbase.dll) return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          while :; do
+            changed=0
+            for dll in "$BUNDLE"/*.dll; do
+              imports="$(objdump -p "$dll" | awk '/DLL Name:/ {print $NF}')"
+              while IFS= read -r dep; do
+                [[ -z "$dep" ]] && continue
+                [[ "${dep,,}" =~ ^[a-z0-9._-]+[.]dll$ ]] || { echo "Invalid PE import name"; exit 1; }
+                is_windows_system "$dep" && continue
+                [[ -n "$(find "$BUNDLE" -maxdepth 1 -type f -iname "$dep" -print -quit)" ]] && continue
+                found=""
+                for prefix in /mingw64/bin /opt/peer/bin; do
+                  found="$(find "$prefix" -maxdepth 1 -type f -iname "$dep" -print -quit)"
+                  [[ -z "$found" ]] || break
+                done
+                if [[ -z "$found" ]]; then echo "::error::Unresolved non-system PE dependency $dep from $(basename "$dll")"; exit 1; fi
+                cp "$found" "$BUNDLE/"
+                changed=1
+              done <<< "$imports"
+            done
+            [[ "$changed" == 1 ]] || break
+          done
           {
             echo "SquadDock party bridge - Windows runtime bundle"
             echo "SquadDock commit: $GITHUB_SHA"
+            echo "Native source tree: $(git -C "$WS/squaddock" rev-parse HEAD:native/chiaki-party)"
             echo "chiaki-ng-core pin: cfbb8b2f98717cd20aa5af44c2c8930889b4021c"
             echo "Toolchain: MSYS2 mingw64 (GitHub windows-2022 runner)"
-            echo ""
-            echo "Use:"
-            echo "  1. Keep every file in this folder together."
-            echo "  2. Set SQUADBRIDGE_LIBRARY to the full path of"
-            echo "     squaddock_party_bridge_shared.dll (or place the DLL where"
-            echo "     pcpsparty/squadbridge.py can find it; see its README)."
-            echo "  3. Run the app with 64-bit Python 3.10+:"
-            echo "     python -m pcpsparty"
-            echo ""
-            echo "Party voice: libjuice.dll (ICE) is bundled; the rest of the"
-            echo "peer stack (libdatachannel, libsrtp2, usrsctp) is linked"
-            echo "statically into the bridge DLL."
-            echo ""
-            echo "Research build; not a Sony-sanctioned integration."
-          } > "$BUNDLE/README.txt"
+            echo "Party voice: pinned libdatachannel peer provider enabled; libjuice.dll bundled."
+            echo "All non-system PE import dependencies collected recursively."
+            echo "Research QA, not a Sony-sanctioned integration."
+          } > "$BUNDLE/BUNDLE-INFO.txt"
+          (cd "$BUNDLE"; sha256sum ./*.dll > SHA256SUMS.txt; sha256sum -c SHA256SUMS.txt)
           ls -la "$BUNDLE"
+      - name: Load the exact app-local bundle without MinGW PATH (signed-out smoke)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $dll = Join-Path $env:GITHUB_WORKSPACE 'bundle\libsquaddock_party_bridge_shared.dll'
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class BridgeBundleSmoke {
+            [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
+            static extern IntPtr LoadLibraryExW(string path, IntPtr reserved, uint flags);
+            [DllImport("kernel32.dll", SetLastError=true)]
+            static extern IntPtr GetProcAddress(IntPtr module, string name);
+            [DllImport("kernel32.dll")] static extern bool FreeLibrary(IntPtr module);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate IntPtr Open(IntPtr status, IntPtr playback, IntPtr user, out IntPtr error);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate IntPtr Status(IntPtr handle);
+            [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+            delegate void Release(IntPtr handle);
+            static T Export<T>(IntPtr module, string name) where T:Delegate {
+              IntPtr p=GetProcAddress(module,name);
+              if(p==IntPtr.Zero) throw new Exception("Missing export: "+name);
+              return Marshal.GetDelegateForFunctionPointer<T>(p);
+            }
+            public static string Run(string path) {
+              // DLL_LOAD_DIR | DEFAULT_DIRS: app-local dependencies, no MinGW PATH.
+              IntPtr mod=LoadLibraryExW(path,IntPtr.Zero,0x1100);
+              if(mod==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+              try {
+                var open=Export<Open>(mod,"sb_open");
+                var close=Export<Release>(mod,"sb_close");
+                var free=Export<Release>(mod,"sb_free_string");
+                var status=Export<Status>(mod,"sb_status_json");
+                IntPtr handle=open(IntPtr.Zero,IntPtr.Zero,IntPtr.Zero,out _);
+                if(handle==IntPtr.Zero) throw new Exception("Native bridge open failed");
+                try {
+                  IntPtr json=status(handle);
+                  if(json==IntPtr.Zero) throw new Exception("Native status failed");
+                  try { return Marshal.PtrToStringUTF8(json); }
+                  finally { free(json); }
+                } finally { close(handle); }
+              } finally { FreeLibrary(mod); }
+            }
+          }
+          '@
+          $status = [BridgeBundleSmoke]::Run($dll) | ConvertFrom-Json
+          if ($status.signed_in -ne $false -or $null -ne $status.party -or $null -ne $status.identity) {
+            throw 'Unexpected signed-out snapshot'
+          }
+          Write-Host 'PASS: app-local bridge DLL loaded, opened, read signed-out state and closed without MinGW PATH or live service calls'
       - name: Upload the Windows runtime bundle
         uses: actions/upload-artifact@v4
         with:
