@@ -47,7 +47,10 @@ $setup = Join-Path $out $setupName
 if (!(Test-Path -LiteralPath $setup -PathType Leaf)) { throw 'Versioned installer missing.' }
 if ((Get-AuthenticodeSignature -LiteralPath $setup).Status -ne 'NotSigned') { throw 'Unexpected installer signature status in unsigned beta lane.' }
 $setupInfo = (Get-Item -LiteralPath $setup).VersionInfo
-if ($setupInfo.FileVersion -cne $Version) { throw 'Installer PE version mismatch.' }
+$fixedFileVersion = @($setupInfo.FileMajorPart,$setupInfo.FileMinorPart,$setupInfo.FileBuildPart,$setupInfo.FilePrivatePart) -join '.'
+$fixedProductVersion = @($setupInfo.ProductMajorPart,$setupInfo.ProductMinorPart,$setupInfo.ProductBuildPart,$setupInfo.ProductPrivatePart) -join '.'
+Write-Host "Installer metadata: file=$fixedFileVersion (text $($setupInfo.FileVersion)); product=$fixedProductVersion (text $($setupInfo.ProductVersion))"
+if ($fixedFileVersion -cne $Version -or $fixedProductVersion -cne $Version -or $setupInfo.ProductName -cne 'SquadDock') { throw 'Installer fixed PE version/product mismatch.' }
 $sha = (Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
 "$sha  $setupName" | Set-Content -LiteralPath "$setup.sha256" -Encoding ascii
 Write-Host "Built unsigned beta setup version $Version, SHA-256 $sha"
