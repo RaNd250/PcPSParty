@@ -12,6 +12,15 @@ The native bridge can contact PSN. Offline tests need no account.
   requests party member avatars over HTTPS from URLs supplied by the
   friends list and caches them in memory. The optional overlay can expose
   names, avatars, party ID and microphone state over other windows.
+- In the next Windows build, existing direct/group text conversations are
+  requested only by an explicit foreground refresh and selection; messages
+  remain in memory and are cleared on leaving the view or account/session
+  changes. An explicit Send gesture sends only to the selected existing
+  conversation, with no background polling, read receipt, automatic retry,
+  conversation creation or inference from a voice-party identifier. A send
+  whose outcome cannot be confirmed is not automatically repeated. No message
+  text or identifiers are written to local history, diagnostics or recordings.
+  Existing text conversations may be unrelated to the current voice party.
 - Bridge-only connections are selected by default. Clearing that option
   allows direct peer links that may expose network addresses.
 - **Enable mic** can transmit microphone audio to the party. Use **Mute**
