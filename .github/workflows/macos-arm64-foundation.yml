@@ -147,6 +147,12 @@ jobs:
             -Wall -Wextra -Werror -fvisibility=hidden -framework Security -framework CoreFoundation \
             macos/PlatformNative/keychain.c -o "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib"
           test "$(lipo -archs "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib")" = arm64
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fblocks -fvisibility=hidden -framework AudioToolbox -framework AVFoundation -framework Foundation \
+            macos/PlatformNative/audio.m -o "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib"
+          test "$(lipo -archs "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib")" = arm64
+          "$bundle/Contents/MacOS/Squadock.Mac" --self-test-audio
+          echo "CoreAudio synthetic PCM framing, wraparound and bounded buffering passed; no device opened."
           # Runner is disposable: a new isolated Keychain, synthetic data only.
           keychain="$RUNNER_TEMP/squadock-ci.keychain-db"
           pass="$(openssl rand -hex 32)"
