@@ -109,6 +109,27 @@ jobs:
           Built by: $env:GITHUB_WORKFLOW ($env:GITHUB_RUN_ID)
           ExecutionEnabled: false
           "@ | Out-File -LiteralPath (Join-Path $helper 'HELPER-BUILD-INFO.txt') -Encoding utf8
+          # The self-contained helper is independently distributed (QA artifact only).
+          # Include actual resolved .NET runtime notices, not an arbitrary SDK copy.
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $helper 'LICENSE')
+          Copy-Item -LiteralPath 'LICENSES/MIT.txt' -Destination (Join-Path $helper 'SquadDock-historical-MIT.txt')
+          $deps = Get-Content -LiteralPath (Join-Path $helper 'Squadock.UpdateHelper.deps.json') -Raw | ConvertFrom-Json
+          $runtime = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -cmatch '^runtimepack\.Microsoft\.NETCore\.App\.Runtime\.win-x64/[0-9]+\.[0-9]+\.[0-9]+$' })
+          if ($runtime.Count -ne 1) { throw 'Expected one exact resolved self-contained helper runtime.' }
+          $runtimeVersion = ($runtime[0] -split '/')[1]
+          $assets = Get-Content -LiteralPath 'windows/src/Squadock.UpdateHelper/obj/project.assets.json' -Raw | ConvertFrom-Json
+          $pack = $null
+          foreach ($folder in $assets.packageFolders.PSObject.Properties.Name) {
+            $candidate = Join-Path $folder "microsoft.netcore.app.runtime.win-x64/$runtimeVersion"
+            if ((Test-Path -LiteralPath (Join-Path $candidate 'LICENSE.TXT') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $candidate 'THIRD-PARTY-NOTICES.TXT') -PathType Leaf)) {
+              $pack = $candidate; break
+            }
+          }
+          if (!$pack) { throw 'Exact helper runtime license and third-party notices not found.' }
+          $noticeDir = Join-Path $helper "RuntimeNotices/microsoft.netcore.app.runtime.win-x64-$runtimeVersion"
+          New-Item -ItemType Directory -Force -Path $noticeDir | Out-Null
+          Copy-Item -LiteralPath (Join-Path $pack 'LICENSE.TXT') -Destination $noticeDir
+          Copy-Item -LiteralPath (Join-Path $pack 'THIRD-PARTY-NOTICES.TXT') -Destination $noticeDir
           & python.exe scripts/build-payload-inventory.py $helper --kind helper
           if ($LASTEXITCODE -ne 0) { throw 'Separate helper closure inventory failed.' }
           Write-Host 'PASS: disabled separate protocol-2 helper, synthetic checks only, no GUI payload changes.'
