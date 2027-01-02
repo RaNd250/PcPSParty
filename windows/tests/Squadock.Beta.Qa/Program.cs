@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
+using System.Security.AccessControl;
 using System.Text.Json;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
@@ -21,6 +22,8 @@ internal static class Program
     private const string Url = "https://github.com/RaNd250/squadock/releases/download/" + Tag + "/" + Asset;
     private static readonly BetaHelperIdentity Helper = new(2, new string('e',64));
     private static readonly List<(string Path, byte[] Bytes)> OwnedFiles = [];
+    private static readonly Dictionary<string,(byte[] Bytes,ProtectedBetaStage.NativeFileId Identity)> RetainedFiles=new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string,ProtectedBetaStage.NativeFileId> RetainedDirectories=new(StringComparer.OrdinalIgnoreCase);
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     private static void Require(bool condition,string detail) { if(!condition) throw new InvalidOperationException(detail); }
     private static void Check(string name) => Console.WriteLine("PASS: " + name);
@@ -99,8 +102,23 @@ internal static class Program
             byte[] signature=rsa.SignData(manifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
             var verified=verifier.Verify(manifest,signature,expected,Installed,23);
             var target=JournalArtifact.FromVerifiedManifest(verified,manifest,signature);
-            // Synthetic installed identity only: no installed app, key distribution or PSN.
-            var installed=target with {Version=Installed,Tag="v"+Installed+"-beta.5",ReleaseId=122,Serial=23};
+            // Independently signed distinct prior version with the same inert
+            // executable bytes. Only installed health/identity authorization is
+            // synthetic; historical manifest, signature and retained bytes are real.
+            string priorTag="v"+Installed+"-beta.5", priorName="Squadock-"+Installed+"-Windows-x64-UNSIGNED-BETA-Setup.exe";
+            string priorUrl="https://github.com/"+GitHubUpdate.Repository+"/releases/download/"+priorTag+"/"+priorName;
+            var priorExpected=new BetaReleaseIdentity(priorTag,122,Commit,new(priorName,new Uri(priorUrl),installer.LongLength));
+            byte[] priorManifest=JsonSerializer.SerializeToUtf8Bytes(new Dictionary<string,object>
+            {
+                ["schema"]=2,["repository"]=GitHubUpdate.Repository,["channel"]="beta",["platform"]="windows",
+                ["architecture"]="x64",["version"]=Installed,["tag"]=priorTag,["release_id"]=122L,["serial"]=23L,["source_commit"]=Commit,
+                ["issued_utc"]=Utc(now.AddMinutes(-3)),["expires_utc"]=Utc(now.AddHours(1)),["asset"]=priorName,["url"]=priorUrl,
+                ["size"]=installer.LongLength,["sha256"]=Digest(installer),["payload_closure_sha256"]=new string('c',64),
+                ["helper_protocol"]=Helper.Protocol,["helper_bundle_sha256"]=Helper.ClosureSha256
+            });
+            byte[] priorSig=rsa.SignData(priorManifest,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);
+            var priorVerified=verifier.Verify(priorManifest,priorSig,priorExpected,"2027.1.10.0",22);
+            var installed=JournalArtifact.FromVerifiedManifest(priorVerified,priorManifest,priorSig);
             var initial=BetaInstallJournal.Initialize(Guid.NewGuid(),sid,pin,installed);
             byte[] first=BetaJournalCodec.EncodeInitial(initial);
             string firstHash=BetaJournalCodec.ProposedFrameSha256(first);
@@ -114,6 +132,7 @@ internal static class Program
             byte[] initialAnchor=ProtectedBetaJournalAnchor.From(firstHead).Encode();
             anchor.SetValue(ProtectedBetaJournalStore.AnchorValue,initialAnchor,RegistryValueKind.Binary);
             Native.Flush(anchor.Handle); expectedAnchor=initialAnchor;
+            ReportFixtureRegistryAcl(software,anchor,sid);
             Require(ProtectedBetaJournalStore.VerifyRegistry(software,anchor)==sid,"Exact owner/SID/registry ACL.");
             using(var store=ProtectedBetaJournalStore.OpenExisting())
             {
@@ -132,6 +151,32 @@ internal static class Program
                         Refuse(()=>{using var file=File.Open(Path.Combine(directory,"frame-000000.json"),FileMode.Open,FileAccess.Write);},"restricted token cannot write protected frame");
                     });
                 }
+                await using(var retained=await ProtectedRetainedBetaPackage.CreateNewAsync(store,current,Auth(current.State),
+                    new JournalObservation(current.State.InstallId,installed,true,true),spki,priorManifest,priorSig,new MemoryStream(installer),null))
+                {
+                    Require(retained.Artifact==installed && await retained.VerifyEvidenceAsync(current) &&
+                        !await retained.VerifyFreshAsync(current,CancellationToken.None) && retained.TransactionId==Guid.Empty,
+                        "Initial retained evidence must be exact and non-executable.");
+                    Refuse(()=>File.Delete(retained.ProtectedInstallerPath),"prior retained evidence denies delete");
+                    Refuse(()=>{using var f=File.Open(retained.ProtectedInstallerPath,FileMode.Open,FileAccess.Write);},"prior retained evidence denies write");
+                    Refuse(()=>File.Move(retained.ProtectedInstallerPath,retained.ProtectedInstallerPath+".qa-moved"),"prior retained evidence denies replacement/rename");
+                }
+                string priorFile=TrackRetained(programFiles,current.State.InstallId,installed,priorManifest,priorSig,installer);
+                Check("initial protected retained prior package + nonexecution evidence");
+                // Mutate one byte of our own known fixture only after all read
+                // handles closed, prove tamper rejection, restore exact original.
+                string priorManifestPath=Path.Combine(Path.GetDirectoryName(priorFile)!,"manifest.json");
+                MutateKnownFixtureByte(priorManifestPath,priorManifest[0],(byte)(priorManifest[0]^1));
+                try
+                {
+                    await RefuseAsync(async()=>{await using var invalid=await ProtectedRetainedBetaPackage.OpenPreviousEvidenceAsync(store,current,spki);},
+                        "retained original manifest tamper rejected");
+                }
+                finally { MutateKnownFixtureByte(priorManifestPath,(byte)(priorManifest[0]^1),priorManifest[0]); }
+                await using(var retained=await ProtectedRetainedBetaPackage.OpenPreviousEvidenceAsync(store,current,spki))
+                    Require(retained.Artifact==installed && await retained.VerifyEvidenceAsync(current),"Restored exact retained fixture proof failed.");
+                await RefuseAsync(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(store,current,spki);},
+                    "idle previous evidence cannot become recovery execution lease");
                 current=BetaJournalCommit.Commit(store,current,BetaInstallJournal.SetOptIn(current.State,Auth(current.State),true));
                 TrackCommitted(store,anchor,directory,current,ref expectedAnchor);
                 Require(current.State.OptedIn && current.State.Revision==1,"Opt-in durable write/readback.");
@@ -149,11 +194,21 @@ internal static class Program
                     current=BetaJournalCommit.Commit(store,current,BetaInstallJournal.Stage(before,Auth(before),installedObs,target,Guid.NewGuid()));
                     TrackCommitted(store,anchor,directory,current,ref expectedAnchor);
                     Require(current.State.SerialFloor==24 && current.State.Transaction?.Phase==BetaJournalPhase.Staged,"Serial floor burn.");
+                    await using(var retainedTarget=await ProtectedRetainedBetaPackage.CreateNewAsync(store,current,Auth(current.State,true),null,
+                        spki,manifest,signature,new MemoryStream(installer),expected))
+                    {
+                        Require(retainedTarget.Artifact==target && await retainedTarget.VerifyEvidenceAsync(current) &&
+                            !await retainedTarget.VerifyFreshAsync(current,CancellationToken.None),"Exact retained target evidence must not authorize recovery.");
+                    }
+                    string retainedTargetPath=TrackRetained(programFiles,current.State.InstallId,target,manifest,signature,installer);
+                    Require(!string.Equals(retainedTargetPath,priorFile,StringComparison.OrdinalIgnoreCase),"Retained previous and target paths must differ.");
+                    await using(var oldEvidence=await ProtectedRetainedBetaPackage.OpenPreviousEvidenceAsync(store,current,spki))
+                        Require(oldEvidence.Artifact==installed && await oldEvidence.VerifyEvidenceAsync(current),"Pending target must not replace prior evidence.");
+                    Check("separate exact retained previous and pending target packages");
                     current=BetaJournalCommit.Commit(store,current,BetaInstallJournal.BeginInstall(current.State,Auth(current.State,true),installedObs,target));
                     TrackCommitted(store,anchor,directory,current,ref expectedAnchor);
-                    var lease=await stage.SealForFutureExecutionAsync(store,spki,manifest,signature,expected);
-                    await lease.VerifyFreshAsync();
-                    Require(lease.Artifact==target,"Exact protected lease identity.");
+                    await using var lease=await ProtectedBetaUpdateExecutionLease.SealOwnedAsync(stage,store,current,spki,manifest,signature,expected);
+                    Require(await lease.VerifyFreshAsync(current,CancellationToken.None) && lease.Artifact==target,"Exact protected update lease identity.");
                     Refuse(()=>{using var file=File.Open(stagePath,FileMode.Open,FileAccess.Write);},"sealed handle blocks overwrite");
                     Refuse(()=>File.Delete(stagePath),"sealed handle blocks delete");
                     Check("sealed exact stage + journal lease");
@@ -165,7 +220,7 @@ internal static class Program
                     // Loader-only compatibility check. The bytes are generated
                     // from the inert fixture project and authenticated above;
                     // no installer action, UAC, actual app, or enrollment occurs.
-                    using var process=Process.Start(new ProcessStartInfo(lease.InstallerPath)
+                    using var process=Process.Start(new ProcessStartInfo(lease.ProtectedInstallerPath)
                     { UseShellExecute=false,CreateNoWindow=true })??throw new IOException("Inert loader fixture could not start.");
                     using(var wait=new CancellationTokenSource(TimeSpan.FromSeconds(30)))
                     try { await process.WaitForExitAsync(wait.Token); }
@@ -175,7 +230,7 @@ internal static class Program
                         throw;
                     }
                     Require(process.ExitCode==0,"Inert loader fixture did not exit 0.");
-                    await lease.VerifyFreshAsync();
+                    Require(await lease.VerifyFreshAsync(current,CancellationToken.None),"Sealed update lease lost after loader.");
                     Check("actual Windows loader under retained sealed read handle");
                     await RunFixtureJobAsync(store,current,lease,cancellationCase);
                 }
@@ -190,8 +245,50 @@ internal static class Program
                 Require(BetaJournalCommit.Read(store)==current,"Restored exact QA anchor.");
             }
             using(var reopened=ProtectedBetaJournalStore.OpenExisting())
-            { Require(BetaJournalCommit.Read(reopened).State.Transaction?.Phase==BetaJournalPhase.Installing,"Reopen must retain interrupted state."); }
-            Check("reopened durable journal; no automatic recovery or execution");
+            {
+                var current=BetaJournalCommit.Read(reopened);
+                Require(current.State.Transaction?.Phase==BetaJournalPhase.Installing &&
+                    current.State.Current==installed && current.State.Transaction.Target==target &&
+                    current.State.SerialFloor==24 && BetaInstallJournal.InspectRestart(current.State,current.State.InstallId)==JournalRestartDisposition.InspectInterruptedInstall,
+                    "Reopen must retain interrupted state, exact old current and burned serial.");
+                Check("reopened durable journal; no automatic recovery or execution");
+                // No actual app installation was attempted: deliberately treat
+                // the inert update as interrupted, and explicitly authorize the
+                // recorded prior against the durable protected journal.
+                JournalArtifact provenPrior;
+                await using(var evidence=await ProtectedRetainedBetaPackage.OpenPreviousEvidenceAsync(reopened,current,spki))
+                {
+                    Require(evidence.Artifact==installed && await evidence.VerifyEvidenceAsync(current) &&
+                        !await evidence.VerifyFreshAsync(current,CancellationToken.None),"Interrupted retained prior evidence not exact.");
+                    provenPrior=evidence.Artifact;
+                }
+                Refuse(()=>BetaInstallJournal.BeginRecovery(current.State,Auth(current.State,true),current.State.InstallId,target),
+                    "pending target cannot authorize historical rollback");
+                current=BetaJournalCommit.Commit(reopened,current,BetaInstallJournal.BeginRecovery(current.State,Auth(current.State,true),current.State.InstallId,provenPrior));
+                TrackCommitted(reopened,anchor,directory,current,ref expectedAnchor);
+                Require(current.State.SerialFloor==24 && current.State.Transaction?.Phase==BetaJournalPhase.RollbackRecovery,
+                    "Explicit recovery must preserve burned serial.");
+                await using(var recovery=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(reopened,current,spki))
+                {
+                    Require(recovery.Artifact==installed && recovery.Purpose==BetaProtectedExecutionPurpose.Recovery &&
+                        recovery.TransactionId==current.State.Transaction!.Id && await recovery.VerifyFreshAsync(current,CancellationToken.None),"Exact retained recovery execution lease failed.");
+                    Refuse(()=>File.Delete(recovery.ProtectedInstallerPath),"recovery lease denies delete");
+                    Refuse(()=>{using var f=File.Open(recovery.ProtectedInstallerPath,FileMode.Open,FileAccess.Write);},"recovery lease denies overwrite");
+                    await RunFixtureJobAsync(reopened,current,recovery,false);
+                }
+                // Synthetic installed closure/health observation only: the
+                // real fixture performed no installation or machine mutation.
+                var restored=new JournalObservation(current.State.InstallId,installed,true,true);
+                current=BetaJournalCommit.Commit(reopened,current,BetaInstallJournal.MarkRecoveryVerified(current.State,Auth(current.State,true),restored));
+                TrackCommitted(reopened,anchor,directory,current,ref expectedAnchor);
+                current=BetaJournalCommit.Commit(reopened,current,BetaInstallJournal.FinalizeRecovery(current.State,Auth(current.State,true),restored));
+                TrackCommitted(reopened,anchor,directory,current,ref expectedAnchor);
+                Require(current.State.Transaction is null && current.State.Current==installed && current.State.SerialFloor==24,"Recovery lowered floor or changed installed identity.");
+                Refuse(()=>verifier.Verify(manifest,signature,expected,Installed,current.State.SerialFloor),"burned update serial cannot replay after recovery");
+                await RefuseAsync(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(reopened,current,spki);},
+                    "finalized recovery cannot automatically rerun");
+                Check("explicit inert recovery + synthetic health finalized, monotonic floor retained");
+            }
             outcome=0;
         }
         catch(Exception ex) { Console.Error.WriteLine(ex);outcome=1; }
@@ -201,6 +298,7 @@ internal static class Program
             // exact ownership leave protected residue on disposable runner.
             try
             {
+                ValidateRetainedCleanup(programFiles);
                 if(madeDirectory)
                 {
                     Require(Directory.EnumerateFileSystemEntries(directory).ToHashSet(StringComparer.OrdinalIgnoreCase)
@@ -209,6 +307,7 @@ internal static class Program
                         Require(ProtectedBetaStageAcl.IsExactStage(ProtectedBetaStage.ReadAcl(root)),"QA directory cleanup ACL changed.");
                     foreach(var (path,bytes) in OwnedFiles) VerifyOwnedFile(path,bytes);
                 }
+                CleanupRetained();
                 if(madeKey && anchor is not null)
                 {
                     Require(ProtectedBetaJournalStore.VerifyRegistry(software,anchor)==WindowsIdentity.GetCurrent().User?.Value,"Anchor cleanup ACL changed.");
@@ -233,25 +332,8 @@ internal static class Program
         return outcome;
     }
 
-    // QA-only adapter over the actual sealed stage. Authentication, durable
-    // pending journal and native file checks are real; installed app, helper
-    // enrollment and maintenance consent are synthetic and never externally
-    // accepted. No production trust or friend-assembly widening is introduced.
-    private sealed class QaPackage(ProtectedBetaStage.PreparedExecutionLease lease,BetaJournalReadResult head) : IWindowsBetaExecutionFileLease
-    {
-        public JournalArtifact Artifact=>lease.Artifact;
-        public string ProtectedInstallerPath=>lease.InstallerPath;
-        public Guid TransactionId=>head.State.Transaction!.Id;
-        public BetaProtectedExecutionPurpose Purpose=>BetaProtectedExecutionPurpose.Update;
-        internal bool Disposed { get; private set; }
-        public async Task<bool> VerifyFreshAsync(BetaJournalReadResult exactJournal,CancellationToken ct)
-        {
-            if(Disposed||exactJournal!=head) return false;
-            await lease.VerifyFreshAsync(ct);return true;
-        }
-        public ValueTask DisposeAsync() { Disposed=true;return ValueTask.CompletedTask; }
-    }
-
+    // Only boundary/maintenance authorization is synthetic in this QA;
+    // actual update and recovery leases are linked production adapters.
     private sealed class QaMaintenance(Guid id) : IBetaExecutionMaintenanceLease
     {
         public Guid TransactionId=>id;
@@ -292,16 +374,16 @@ internal static class Program
     }
 
     private static async Task RunFixtureJobAsync(ProtectedBetaJournalStore store,BetaJournalReadResult current,
-        ProtectedBetaStage.PreparedExecutionLease lease,bool cancelCase)
+        IWindowsBetaExecutionFileLease package,bool cancelCase)
     {
-        var package=new QaPackage(lease,current);
+        string protectedPath=package.ProtectedInstallerPath;
         var maintenance=new QaMaintenance(package.TransactionId);
-        var invocation=CreateFixtureInvocation(package.TransactionId,lease.Artifact);
+        var invocation=CreateFixtureInvocation(package.TransactionId,package.Artifact,package.Purpose);
         var executor=new WindowsBetaInstallerExecutor(store,(head,operation,ct)=>
         {
             ct.ThrowIfCancellationRequested();
             return Task.FromResult(head==current && operation.TransactionId==package.TransactionId &&
-                operation.Artifact==lease.Artifact && operation.Purpose==BetaProtectedExecutionPurpose.Update);
+                operation.Artifact==package.Artifact && operation.Purpose==package.Purpose);
         });
         using var cancel=new CancellationTokenSource();
         var timer=Stopwatch.StartNew();
@@ -313,7 +395,7 @@ internal static class Program
             // No cancellation until both exact inert process handles observed.
             while(observed.Count<2 && !execution.IsCompleted && timer.Elapsed<TimeSpan.FromSeconds(60))
             {
-                foreach(var (id,process) in ExactLiveFixtureProcesses(lease.InstallerPath))
+                foreach(var (id,process) in ExactLiveFixtureProcesses(protectedPath))
                     if(!observed.TryAdd(id,process)) process.Dispose();
                 if(observed.Count<2) await Task.Delay(50);
             }
@@ -326,15 +408,15 @@ internal static class Program
             Check("observed exact native job fixture root and child");
             if(cancelCase) cancel.Cancel();
             BetaInstallerCompletion result=await execution.WaitAsync(TimeSpan.FromSeconds(60));
-            Require(result.TransactionId==package.TransactionId && result.Artifact==lease.Artifact && result.ExactLaunchedProcessVerified,
+            Require(result.TransactionId==package.TransactionId && result.Artifact==package.Artifact && result.ExactLaunchedProcessVerified,
                 "Native job result did not identify exact fixture.");
             if(cancelCase)
             {
                 Require(!result.EntireSetupProcessTreeStopped && result.ExitCode is null && WindowsBetaInstallerExecutor.HasUnconfirmedExecution,
                     "Post-resume cancellation must retain uncertain ownership.");
-                Require(!package.Disposed && !maintenance.Disposed && observed.Values.Any(p=>!p.HasExited),
+                Require(!maintenance.Disposed && observed.Values.Any(p=>!p.HasExited),
                     "Cancellation unexpectedly released retained fixture ownership.");
-                Refuse(()=>File.Delete(lease.InstallerPath),"cancelled execution still pins exact payload");
+                Refuse(()=>File.Delete(protectedPath),"cancelled execution still pins exact payload");
                 Require(await package.VerifyFreshAsync(current,CancellationToken.None),"Unconfirmed exact package lease lost.");
                 // Wait on known exact pinned handles only; no termination,
                 // forced cleanup or arbitrary process-name kill.
@@ -344,7 +426,7 @@ internal static class Program
                     Require(process.ExitCode==0,"Inert fixture process did not exit naturally.");
                 }
                 Require(WindowsBetaInstallerExecutor.HasUnconfirmedExecution &&
-                    BetaJournalCommit.Read(store)==current && !package.Disposed && !maintenance.Disposed,
+                    BetaJournalCommit.Read(store)==current && !maintenance.Disposed,
                     "Cancellation lost durable pending state or retained ownership.");
                 Check("post-resume cancellation retained job/package/maintenance; both inert processes exited naturally");
                 Console.WriteLine("QA-only pending protected state intentionally retained until separate disposable VM teardown.");
@@ -358,7 +440,7 @@ internal static class Program
             Require(observed.Values.All(p=>p.HasExited&&p.ExitCode==0),"Observed inert process tree did not fully exit.");
             Require(await package.VerifyFreshAsync(current,CancellationToken.None),"Sealed lease did not survive complete job.");
             Check("native suspended create/assign/resume and complete job child drain");
-            await package.DisposeAsync();await maintenance.DisposeAsync();
+            await maintenance.DisposeAsync(); // caller owns actual package lease
         }
         catch(Exception ex)
         {
@@ -393,6 +475,113 @@ internal static class Program
             throw;
         }
         finally { foreach(var process in observed.Values) process.Dispose(); }
+    }
+
+    private static string TrackRetained(string programFiles,Guid installId,JournalArtifact exact,byte[] manifest,byte[] signature,byte[] installer)
+    {
+        string root=Path.Combine(programFiles,ProtectedRetainedBetaPackage.RootName), install=Path.Combine(root,installId.ToString("N"));
+        string serial=Path.Combine(install,exact.Serial.ToString("D20",CultureInfo.InvariantCulture));
+        foreach(string directory in new[]{root,install,serial})
+        {
+            using var handle=ProtectedBetaStage.OpenPinnedDirectory(directory);
+            Require(ProtectedBetaStageAcl.IsExactStage(ProtectedBetaStage.ReadAcl(handle)),"Retained QA directory ACL mismatch.");
+            var id=ProtectedBetaStage.ReadIdentity(handle);
+            if(RetainedDirectories.TryGetValue(directory,out var prior)) Require(prior.Equals(id),"Retained QA directory identity changed.");
+            else RetainedDirectories.Add(directory,id);
+        }
+        string name="Squadock-"+exact.Version+"-Windows-x64-UNSIGNED-BETA-Setup.exe";
+        foreach(var (file,bytes) in new[]{("manifest.json",manifest),("manifest.sig",signature),(name,installer)})
+        {
+            string path=Path.Combine(serial,file);
+            using var handle=ProtectedBetaStage.OpenExclusiveProtectedFile(path);
+            var id=ProtectedBetaStage.ReadIdentity(handle);
+            ProtectedBetaStage.VerifyExactFile(handle,path,id);
+            using var input=new FileStream(handle,FileAccess.Read);
+            Require(input.Length==bytes.LongLength && SHA256.HashData(input).AsSpan().SequenceEqual(SHA256.HashData(bytes)),"Retained QA ownership bytes differ.");
+            RetainedFiles.Add(path,(bytes,id));
+        }
+        return Path.Combine(serial,name);
+    }
+
+    private static void MutateKnownFixtureByte(string path,byte expected,byte replacement)
+    {
+        Require(RetainedFiles.TryGetValue(path,out var known),"Fixture file ownership missing.");
+        // Admin mutation is intentional on the positively created QA fixture.
+        // Exclusive handle + original identity/ACL before modifying one byte only.
+        using var handle=Native.OpenWrite(path);
+        ProtectedBetaStage.VerifyExactFile(handle,path,known.Identity);
+        using var file=new FileStream(handle,FileAccess.ReadWrite);
+        Require(file.Length==known.Bytes.LongLength && file.ReadByte()==expected,"Fixture byte before tamper differs.");
+        file.Position=0;file.WriteByte(replacement);file.Flush(flushToDisk:true);
+        ProtectedBetaStage.VerifyExactFile(handle,path,known.Identity);
+    }
+
+    private static void ValidateRetainedCleanup(string programFiles)
+    {
+        string root=Path.Combine(programFiles,ProtectedRetainedBetaPackage.RootName);
+        if(!Directory.Exists(root)){Require(RetainedDirectories.Count==0 && RetainedFiles.Count==0,"Known retained root vanished.");return;}
+        Require(RetainedDirectories.ContainsKey(root),"Unproven retained root; refuse cleanup.");
+        foreach(var (directory,id) in RetainedDirectories)
+        {
+            using var handle=ProtectedBetaStage.OpenPinnedDirectory(directory);
+            ProtectedBetaStage.VerifyDirectoryIdentity(handle,directory,id);
+            Require(ProtectedBetaStageAcl.IsExactStage(ProtectedBetaStage.ReadAcl(handle)),"Retained cleanup directory ACL mismatch.");
+            var expected=RetainedDirectories.Keys.Concat(RetainedFiles.Keys).Where(p=>string.Equals(Path.GetDirectoryName(p),directory,StringComparison.OrdinalIgnoreCase));
+            Require(Directory.EnumerateFileSystemEntries(directory).ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(expected),"Unproven retained tree entries; refuse cleanup.");
+        }
+        foreach(var (path,known) in RetainedFiles)
+        {
+            using var handle=ProtectedBetaStage.OpenExclusiveProtectedFile(path);
+            ProtectedBetaStage.VerifyExactFile(handle,path,known.Identity);
+            using var file=new FileStream(handle,FileAccess.Read);
+            Require(file.Length==known.Bytes.LongLength && SHA256.HashData(file).AsSpan().SequenceEqual(SHA256.HashData(known.Bytes)),"Retained cleanup file identity/bytes differ.");
+        }
+    }
+
+    private static void CleanupRetained()
+    {
+        foreach(var (path,known) in RetainedFiles)
+        {
+            using(var handle=ProtectedBetaStage.OpenExclusiveProtectedFile(path))
+            {
+                ProtectedBetaStage.VerifyExactFile(handle,path,known.Identity);
+                using var file=new FileStream(handle,FileAccess.Read);
+                Require(file.Length==known.Bytes.LongLength && SHA256.HashData(file).AsSpan().SequenceEqual(SHA256.HashData(known.Bytes)),"Retained cleanup changed.");
+            }
+            File.Delete(path);
+        }
+        foreach(var (directory,id) in RetainedDirectories.OrderByDescending(x=>x.Key.Length))
+        {
+            using(var handle=ProtectedBetaStage.OpenPinnedDirectory(directory))
+            { ProtectedBetaStage.VerifyDirectoryIdentity(handle,directory,id);Require(ProtectedBetaStageAcl.IsExactStage(ProtectedBetaStage.ReadAcl(handle)),"Retained cleanup directory changed."); }
+            Directory.Delete(directory,false); // exact known empty directories only
+        }
+    }
+
+    private static void ReportFixtureRegistryAcl(RegistryKey software,RegistryKey anchor,string expectedSid)
+    {
+        // This is reached only after native elevated disposable-host guards and
+        // positive absence + create-new of the fixture key. No ACL is changed.
+        var parent=ProtectedBetaJournalStore.ReadRegistryAcl(software.Handle);
+        var fixture=ProtectedBetaJournalStore.ReadRegistryAcl(anchor.Handle);
+        Console.WriteLine("Disposable QA SOFTWARE parent protected-policy="+ProtectedBetaStageAcl.IsProtectedRegistryParent(parent));
+        Console.WriteLine("Disposable QA fixture anchor exact-reader-policy="+
+            (ProtectedBetaStageAcl.AnchorReaderSid(fixture)==expectedSid));
+        void Dump(string name,RawSecurityDescriptor sd)
+        {
+            Console.WriteLine(name+" owner="+sd.Owner?.Value+" control="+sd.ControlFlags+
+                " sddl="+sd.GetSddlForm(AccessControlSections.Owner|AccessControlSections.Access));
+            if(sd.DiscretionaryAcl is not null)
+                foreach(GenericAce ace in sd.DiscretionaryAcl)
+                    if(ace is CommonAce common)
+                        Console.WriteLine(name+" ACE "+common.AceQualifier+" flags="+common.AceFlags+" mask=0x"+
+                            unchecked((uint)common.AccessMask).ToString("X8",CultureInfo.InvariantCulture)+" sid="+common.SecurityIdentifier.Value);
+                    else Console.WriteLine(name+" ACE type="+ace.AceType+" flags="+ace.AceFlags);
+        }
+        Dump("SOFTWARE",parent);Dump("new fixture anchor",fixture);
+        // Actual native registry key path check stays authoritative.
+        ProtectedBetaJournalStore.VerifyRegistryPath(software.Handle,@"\REGISTRY\MACHINE\SOFTWARE");
+        ProtectedBetaJournalStore.VerifyRegistryPath(anchor.Handle,@"\REGISTRY\MACHINE\"+ProtectedBetaJournalStore.RegistryPath);
     }
 
     private static void TrackCommitted(ProtectedBetaJournalStore store,RegistryKey anchor,string directory,
@@ -450,6 +639,14 @@ internal static class Program
             }
             finally { _=LocalFree(desc); }
         }
+        internal static SafeFileHandle OpenWrite(string path)
+        {
+            var handle=CreateFileW(path,0xC0020000,0,IntPtr.Zero,3,0x00200000,IntPtr.Zero);
+            if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error,"Known QA file could not open for tamper check.");}
+            return handle;
+        }
+        [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true,ExactSpelling=true)]
+        private static extern SafeFileHandle CreateFileW(string path,uint access,uint share,IntPtr security,uint creation,uint flags,IntPtr template);
         internal static void Flush(SafeRegistryHandle key) { int rc=RegFlushKey(key);if(rc!=0) throw new Win32Exception(rc); }
         internal static SafeAccessTokenHandle RestrictedToken()
         {
