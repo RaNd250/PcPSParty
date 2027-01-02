@@ -32,6 +32,10 @@ A checksum verifies file integrity, not publisher identity. Builds through 2027.
 
 Project site: [squadock.cc](https://squadock.cc/). See [Windows installer instructions](docs/windows-installer.md), [changelog](CHANGELOG.md), [privacy](docs/privacy.md) and [roadmap](docs/roadmap.md).
 
+## Optional support
+
+Squadock is free and open source. If you find it useful, you can optionally [support its development on Buy Me a Coffee](https://buymeacoffee.com/squadock). Donations are not required to use any feature.
+
 ## Windows beta capabilities and limits
 
 - Existing native PSN code-approval flow, friends and invitations, party creation/join/leave, voice playback and explicitly enabled microphone, local audio devices and volume.
