@@ -64,14 +64,21 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: '1'
         run: |
           test "$(uname -m)" = arm64
-          brew install llvm@21 ninja pkgconf opus openssl@3
-          brew list --versions llvm@21 ninja pkgconf opus openssl@3
-      - name: Configure pinned native bridge for offline macOS testing
+          brew install llvm@21 ninja pkgconf opus openssl@3 curl
+          brew list --versions llvm@21 ninja pkgconf opus openssl@3 curl
+      - name: Configure pinned native bridge with HTTP and secure WebSocket providers
         run: |
           LLVM="$(brew --prefix llvm@21)"
           OPENSSL="$(brew --prefix openssl@3)"
           OPUS="$(brew --prefix opus)"
-          export PKG_CONFIG_PATH="$OPUS/lib/pkgconfig:$OPENSSL/lib/pkgconfig"
+          CURL="$(brew --prefix curl)"
+          export PKG_CONFIG_PATH="$CURL/lib/pkgconfig:$OPUS/lib/pkgconfig:$OPENSSL/lib/pkgconfig"
+          # Explicitly require the standard curl protocols from the real
+          # compiled library. No service is contacted by this capability check.
+          "$CURL/bin/curl" --version
+          for proto in http https ws wss; do
+            "$CURL/bin/curl-config" --protocols | tr '[:upper:]' '[:lower:]' | grep -Fx "$proto"
+          done
           # The system libc++ does not implement floating-point from_chars.
           # Use the actual bundled LLVM runtime as documented by Homebrew,
           # not merely suppressed availability diagnostics against the system dylib.
@@ -106,7 +113,8 @@ jobs:
             -DSQUADDOCK_BUILD_BRIDGE=ON \
             -DLIBCHIAKING_CRYPTO_OPENSSL=ON \
             -DLIBCHIAKING_MEDIA_OPUS=ON \
-            -DLIBCHIAKING_CURL=OFF \
+            -DCURL_ROOT="$CURL" \
+            -DLIBCHIAKING_CURL=ON \
             -DLIBCHIAKING_LIBDATACHANNEL=OFF
       - name: Build and verify offline tests and shared library
         run: |
@@ -117,6 +125,13 @@ jobs:
           test "$(lipo -archs "$dylib")" = arm64
           file "$dylib"
           otool -L "$dylib"
+          # Ensure the actual native bridge has linked the web-enabled curl
+          # rather than silently falling back to an older system build.
+          otool -L "$dylib" | grep -E '/(opt|Cellar)/curl(/|/)'
+          if otool -L "$dylib" | grep -q '/usr/lib/libcurl'; then
+            echo "Unexpected system curl linkage" >&2
+            exit 1
+          fi
           dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$dylib"
 
   macos-desktop:
