@@ -91,8 +91,8 @@ def verify_descriptor(descriptor, previous_version, previous_serial, serial, iss
             or descriptor["size"] > MAX_INSTALLER_BYTES or not isinstance(digest, str) or not HEX64.fullmatch(digest)):
         raise ValueError("Invalid installer metadata in descriptor.")
     start, end = parse_utc(issued), parse_utc(expires)
-    if start > now or end <= now or end <= start or end - start > dt.timedelta(days=7):
-        raise ValueError("Invalid signed validity interval (maximum seven days).")
+    if start > now or end <= now or end <= start or end - start > dt.timedelta(days=180):
+        raise ValueError("Invalid signed validity interval (maximum 180 days).")
     manifest = dict(schema=2, **descriptor, serial=serial, issued_utc=issued, expires_utc=expires)
     return json.dumps(manifest, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 

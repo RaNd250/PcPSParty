@@ -72,6 +72,11 @@ class SigningTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.sign(out)
 
+    def test_exact_180_day_validity_accepted(self):
+        manifest = signer.verify_descriptor(self.descriptor, "2027.1.11.0", 23, 24,
+            "2027-01-02T13:00:00Z", "2027-07-01T13:00:00Z", dt.datetime(2027, 1, 2, 14, tzinfo=signer.UTC))
+        self.assertEqual("2027-07-01T13:00:00Z", json.loads(manifest)["expires_utc"])
+
     def test_wrong_ledger_key_or_installer_never_creates_output(self):
         for name, changes in {
             "fingerprint": {"expected_fingerprint": "a" * 64},
@@ -83,7 +88,7 @@ class SigningTest(unittest.TestCase):
             "identity": {"descriptor": dict(self.descriptor, tag="v2027.1.12.0-beta.06")},
             "future": {"issued": "2027-01-02T15:00:00Z"},
             "expired": {"expires": "2027-01-02T14:00:00Z"},
-            "validity": {"expires": "2027-01-12T13:00:00Z"},
+            "validity": {"expires": "2027-07-01T13:00:01Z"},
         }.items():
             with self.subTest(name=name):
                 out = self.base / name

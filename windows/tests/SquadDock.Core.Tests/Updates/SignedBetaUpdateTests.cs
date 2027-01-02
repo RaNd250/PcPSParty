@@ -98,7 +98,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
     [InlineData("source_commit", "0123456789ABCDEF0123456789ABCDEF01234567")]
     [InlineData("issued_utc", "2027-01-02T15:00:00Z")]
     [InlineData("expires_utc", "2027-01-02T14:00:00Z")]
-    [InlineData("expires_utc", "2027-01-10T13:00:00Z")]
+    [InlineData("expires_utc", "2027-07-01T13:00:01Z")]
     [InlineData("issued_utc", "2027-01-02T13:00:00+00:00")]
     [InlineData("asset", "unrelated.exe")]
     [InlineData("url", "https://github.com.evil.example/setup.exe")]
@@ -112,6 +112,17 @@ public sealed class SignedBetaUpdateTests : IDisposable
         using var verifier = Verifier();
         var manifest = Manifest(field, value);
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, 23));
+    }
+
+    [Fact]
+    public void AcceptsExact180DayMaximumButRejectsAnythingLonger()
+    {
+        using var verifier = Verifier();
+        var manifest = Manifest("expires_utc", "2027-07-01T13:00:00Z");
+        var verified = verifier.Verify(manifest, Sign(manifest), Expected, Installed, 23);
+        Assert.Equal(TimeSpan.FromDays(180), verified.ExpiresUtc - verified.IssuedUtc);
+        var tooLong = Manifest("expires_utc", "2027-07-01T13:00:01Z");
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(tooLong, Sign(tooLong), Expected, Installed, 23));
     }
 
     [Fact]

@@ -27,7 +27,7 @@ public sealed class SignedBetaUpdate : IDisposable
 {
     public const int MaxManifestBytes = 8192;
     public const int MaxSignatureBytes = 1024;
-    public static readonly TimeSpan MaxManifestLifetime = TimeSpan.FromDays(7);
+    public static readonly TimeSpan MaxManifestLifetime = TimeSpan.FromDays(180);
     private static readonly string[] Fields = ["schema", "repository", "channel", "platform", "architecture",
         "version", "tag", "release_id", "serial", "source_commit", "issued_utc", "expires_utc", "asset", "url", "size", "sha256"];
     private readonly RSA _key;
