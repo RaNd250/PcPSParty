@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - 'windows/**'
+      - 'scripts/build-payload-inventory.py'
       - 'docs/csharp-port.md'
       - 'native/chiaki-party/squadbridge.h'
       - '.github/workflows/windows-csharp-ci.yml'
   pull_request:
     paths:
       - 'windows/**'
+      - 'scripts/build-payload-inventory.py'
       - 'docs/csharp-port.md'
       - 'native/chiaki-party/squadbridge.h'
       - '.github/workflows/windows-csharp-ci.yml'
@@ -115,6 +117,16 @@ jobs:
               break
             }
           }
+
+      - name: Generate exact managed-payload closure inventory (QA only)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          & python.exe scripts/build-payload-inventory.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'Managed payload inventory generation failed.' }
+          $inventory = Join-Path $out 'PACKAGE-FILES.SHA256'
+          if (!(Test-Path -LiteralPath $inventory -PathType Leaf)) { throw 'Missing managed payload inventory.' }
+          Write-Host "Managed payload inventory SHA256: $((Get-FileHash -LiteralPath $inventory -Algorithm SHA256).Hash.ToLowerInvariant())"
 
       - name: Native bridge load and signed-out status smoke (offline)
         shell: pwsh
