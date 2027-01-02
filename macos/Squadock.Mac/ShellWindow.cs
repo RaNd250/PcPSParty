@@ -51,7 +51,7 @@ internal sealed class ShellWindow : Window
         Heading("Account & Login"),
         Card(Column(
             Text("Connect your PlayStation account", 18, FontWeight.SemiBold),
-            Text("The macOS transport and protected credential store are not enabled yet.", 13, FontWeight.Normal, Quiet),
+            Text("Native HTTP/WebSocket and protected storage are built. Live sign-in is not enabled in this development build.", 13, FontWeight.Normal, Quiet),
             Text("1. Open approval page"),
             Text("2. Approve sign-in in your browser"),
             Text("3. Return to Squadock"),
@@ -67,7 +67,7 @@ internal sealed class ShellWindow : Window
             DisabledButtons("Create party", "Join", "Leave", "Invite friends", "Show overlay"))),
         Card(Column(
             Text("Voice", 16, FontWeight.SemiBold),
-            Text("CoreAudio and microphone permission checks are pending.", 13, FontWeight.Normal, Quiet),
+            Text("CoreAudio is available for offline diagnostics; real devices and party voice await validation.", 13, FontWeight.Normal, Quiet),
             DisabledButtons("Enable mic", "Mute", "Speaker", "Record"))),
         Card(Column(
             Text($"Friends ({_state.Friends.Friends.Count})", 16, FontWeight.SemiBold),
@@ -91,11 +91,30 @@ internal sealed class ShellWindow : Window
         Card(Column(
             Text("Devices and privacy", 18, FontWeight.SemiBold),
             Text("No microphone access is requested; no tokens or personal messages are stored by this frontend.", 13, FontWeight.Normal, Quiet),
-            DisabledButtons("Audio devices", "Controller", "Overlay", "Diagnostics"))),
+            DisabledButtons("Audio devices", "Controller", "Overlay"), DiagnosticsPanel())),
         Card(Column(
             Text("About this build", 16, FontWeight.SemiBold),
             Text("2027.1.10.0 · Apple Silicon development · AGPL-3.0-or-later"),
             Text("No live PlayStation transport, recording or automatic updater. Windows Beta 4 remains separate.", 13, FontWeight.Normal, Quiet))));
+
+    private static Control DiagnosticsPanel()
+    {
+        var status = Text("Checks local libraries only. Never accesses your account, microphone or chat data.", 12, FontWeight.Normal, Quiet);
+        var button = new Button { Content = "Run local diagnostics" };
+        button.Click += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            status.Text = "Checking native bundle…";
+            try
+            {
+                var result = await Task.Run(NativeDiagnostics.CheckBundle);
+                status.Text = result.Message;
+            }
+            catch { status.Text = "Local diagnostics could not finish."; }
+            finally { button.IsEnabled = true; }
+        };
+        return Column(button, status);
+    }
 
     private static TabItem Tab(string header, Control panel) => new()
     {

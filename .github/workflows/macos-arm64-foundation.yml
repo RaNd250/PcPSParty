@@ -149,12 +149,30 @@ jobs:
           dotnet publish squaddock/macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true -o "$bundle/Contents/MacOS"
           cp squaddock/macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
           cp "$stage"/*.dylib "$bundle/Contents/MacOS/"
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fvisibility=hidden -framework Security -framework CoreFoundation \
+            squaddock/macos/PlatformNative/keychain.c -o "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib"
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fblocks -fvisibility=hidden -framework AudioToolbox -framework AVFoundation -framework Foundation \
+            squaddock/macos/PlatformNative/audio.m -o "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib"
+          for platform in storage audio; do
+            library="$bundle/Contents/MacOS/libsquadock_macos_${platform}.dylib"
+            test "$(lipo -archs "$library")" = arm64
+            codesign --force --sign - "$library"
+            codesign --verify --strict "$library"
+          done
+          # Local ad-hoc app signature is only for CI verification. No
+          # Developer ID, hardened runtime, or notarization is asserted.
+          codesign --force --sign - "$bundle"
+          codesign --verify --strict "$bundle"
           # Move the development bundle before loading so build paths cannot
           # satisfy the rewritten sibling imports. No DYLD overrides.
           moved="$RUNNER_TEMP/relocated/Squadock.app"
           mkdir -p "$(dirname "$moved")"
           mv "$bundle" "$moved"
           env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$moved/Contents/MacOS/Squadock.Mac" --self-test
+          codesign --verify --strict "$moved"
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$moved/Contents/MacOS/Squadock.Mac" --self-test-bundle
           env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$moved/Contents/MacOS/libsquaddock_party_bridge_shared.dylib"
           echo "Development closure verified after relocation; no release upload or notarization."
 

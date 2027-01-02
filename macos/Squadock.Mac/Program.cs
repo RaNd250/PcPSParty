@@ -14,6 +14,12 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--self-test-bundle")
+        {
+            var result = NativeDiagnostics.CheckBundle();
+            Console.WriteLine(result.Message);
+            return result.Ok ? 0 : 1;
+        }
         if (args.Length == 1 && args[0] == "--self-test-audio")
             return Audio.MacPartyAudio.SelfTest();
         if (args.Length == 1 && args[0] == "--self-test-keychain")
