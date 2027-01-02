@@ -148,6 +148,67 @@ internal sealed class ProtectedBetaStage : IDisposable
         finally { _gate.Release(); }
     }
 
+    /// <summary>Create exact retained recovery evidence from this original
+    /// held stage before sealing. Neither source path nor stream is supplied
+    /// by the caller. Any failure invalidates this stage; protected partial
+    /// retained records are left for explicit operator investigation.</summary>
+    internal async Task<ProtectedRetainedBetaPackage> RetainPendingAsync(
+        ProtectedBetaJournalStore journal,BetaJournalReadResult exactHead,JournalAuthorization authorization,
+        ReadOnlyMemory<byte> pinnedSpki,ReadOnlyMemory<byte> signedBytes,ReadOnlyMemory<byte> signature,
+        BetaReleaseIdentity expected,CancellationToken ct=default)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        ProtectedRetainedBetaPackage? retained=null;
+        try
+        {
+            if(_state!=StageState.Writable)throw new InvalidOperationException("Protected stage is not writable.");
+            try
+            {
+                if(!IsElevatedAdminOrSystem()||!BoundedSignedBytes(signedBytes,signature)||pinnedSpki.Length is <1 or >2048)
+                    throw new UnauthorizedAccessException("Protected retained input unavailable.");
+                byte[] pin=pinnedSpki.ToArray(),manifest=signedBytes.ToArray(),sig=signature.ToArray();
+                var writer=RequireFile();
+                void VerifyHeadAndStage()
+                {
+                    if(BetaJournalCommit.Read(journal)!=exactHead||!exactHead.State.OptedIn||
+                        exactHead.State.Transaction is not {Phase:BetaJournalPhase.Staged or BetaJournalPhase.Installing} tx||
+                        tx.Target!=_originalArtifact)
+                        throw new CryptographicException("Exact pending stage authorization changed.");
+                    var verified=BetaJournalPackageVerification.ReverifyPendingTarget(exactHead.State,pin,manifest,sig,expected,Manifest.PayloadClosureSha256);
+                    SealedStageIdentityPolicy.RequireExact(_originalArtifact,tx.Target,verified);
+                    VerifyHeldStage(writer);
+                    ct.ThrowIfCancellationRequested();
+                }
+                VerifyHeadAndStage();
+                writer.Flush(flushToDisk:true);
+                await VerifyHashAsync(writer,_originalArtifact.InstallerSize,_originalArtifact.InstallerSha256,ct).ConfigureAwait(false);
+                VerifyHeadAndStage();
+                try
+                {
+                    writer.Position=0;
+                    retained=await ProtectedRetainedBetaPackage.CreateNewAsync(journal,exactHead,authorization,null,
+                        pin,manifest,sig,writer,expected,ct).ConfigureAwait(false);
+                }
+                finally{writer.Position=0;}
+                VerifyHeadAndStage();
+                await VerifyHashAsync(writer,_originalArtifact.InstallerSize,_originalArtifact.InstallerSha256,ct).ConfigureAwait(false);
+                VerifyHeadAndStage();
+                if(retained.Artifact!=_originalArtifact||
+                    !await retained.VerifyEvidenceAsync(exactHead,ct).ConfigureAwait(false))
+                    throw new CryptographicException("Retained stage evidence differs.");
+                VerifyHeadAndStage();
+                return retained;
+            }
+            catch
+            {
+                _state=StageState.Invalid;
+                if(retained is not null)await retained.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+        finally{_gate.Release();}
+    }
+
     /// <summary>UNWIRED future read lease. Exact originally staged artifact and
     /// durably committed Installing head must match. Invalidate on any failure;
     /// no release-handle-then-path-launch fallback is provided.</summary>
