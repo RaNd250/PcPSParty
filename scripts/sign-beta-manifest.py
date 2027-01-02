@@ -23,9 +23,11 @@ MAX_DESCRIPTOR_BYTES = 8192
 MAX_INVENTORY_BYTES = 1024 * 1024
 MAX_INVENTORY_FILES = 4096
 MAX_BUILD_INFO_BYTES = 16384
+HELPER_PROTOCOL = 2
+HELPER_VERSION = "2.0.0.0"
 UTC = dt.timezone.utc
 DESCRIPTOR_FIELDS = {"repository", "channel", "platform", "architecture", "version", "tag",
-                     "release_id", "source_commit", "asset", "url", "size", "sha256", "payload_closure_sha256"}
+                     "release_id", "source_commit", "asset", "url", "size", "sha256", "payload_closure_sha256", "helper_protocol", "helper_bundle_sha256"}
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"([0-9]{4})\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,2})\.0\Z")
@@ -91,6 +93,11 @@ def verify_descriptor(descriptor, previous_version, previous_serial, serial, iss
     url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{asset}"
     digest = descriptor["sha256"]
     closure = descriptor["payload_closure_sha256"]
+    helper_protocol = descriptor["helper_protocol"]
+    helper_closure = descriptor["helper_bundle_sha256"]
+    if (type(helper_protocol) is not int or helper_protocol != HELPER_PROTOCOL or
+            not isinstance(helper_closure, str) or not HEX64.fullmatch(helper_closure) or helper_closure == "0" * 64):
+        raise ValueError("Invalid signed protected helper protocol or bundle digest.")
     if (not isinstance(closure, str) or not HEX64.fullmatch(closure)):
         raise ValueError("Invalid managed payload closure digest in descriptor.")
     if (descriptor["asset"] != asset or descriptor["url"] != url or not positive_integer(descriptor["size"])
@@ -128,15 +135,14 @@ def read_bounded_regular(path, cap):
     return data
 
 
-def verify_payload_inventory(inventory_path, build_info_path, descriptor):
-    """Authenticate the actual independently verified CI inventory and build info.
-    Cannot prove that these came from the exact signed installer offline; the
-    owner must verify the CI artifact/installer relationship separately."""
-    if inventory_path.name != "PACKAGE-FILES.SHA256" or build_info_path.name != "BUILD-INFO.txt":
+def verify_inventory(inventory_path, build_info_path, inventory_name, info_name, expected_digest):
+    """Verify canonical exact CI inventory and hashed build info. Caller must
+    independently establish their link to reviewed installer or fixed helper CI artifact."""
+    if inventory_path.name != inventory_name or build_info_path.name != info_name:
         raise ValueError("Use exact canonical CI inventory and build info filenames.")
     raw = read_bounded_regular(inventory_path, MAX_INVENTORY_BYTES)
-    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), descriptor["payload_closure_sha256"]):
-        raise ValueError("CI payload inventory differs from descriptor closure digest.")
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), expected_digest):
+        raise ValueError("CI inventory differs from the trusted bundle digest.")
     text = raw.decode("ascii", errors="strict")
     if not text.endswith("\n") or "\r" in text:
         raise ValueError("CI inventory requires canonical ASCII LF lines.")
@@ -155,20 +161,46 @@ def verify_payload_inventory(inventory_path, build_info_path, descriptor):
         components = name.split("/")
         if (len(name) > 240 or any(not re.fullmatch(r"[A-Za-z0-9._+\-]+", part) or part in (".", "..") or part.endswith(".")
                 or reserved.match(part) for part in components)
-                or name.upper() == "PACKAGE-FILES.SHA256" or re.fullmatch(r"(?i)unins[0-9]{3}\.(?:exe|dat|msg)", name)
+                or name.upper() in ("PACKAGE-FILES.SHA256", "HELPER-FILES.SHA256") or re.fullmatch(r"(?i)unins[0-9]{3}\.(?:exe|dat|msg)", name)
                 or name.upper() in insensitive_names or (previous is not None and name <= previous)):
             raise ValueError("Invalid, duplicate, excluded or non-ordinal CI inventory path.")
         previous = name
         insensitive_names.add(name.upper())
         entries[name] = digest
     build_info = read_bounded_regular(build_info_path, MAX_BUILD_INFO_BYTES)
-    if "BUILD-INFO.txt" not in entries or not hmac.compare_digest(hashlib.sha256(build_info).hexdigest(), entries["BUILD-INFO.txt"]):
+    if info_name not in entries or not hmac.compare_digest(hashlib.sha256(build_info).hexdigest(), entries[info_name]):
         raise ValueError("Build info is absent from or differs from CI inventory.")
-    fields = build_info.decode("utf-8-sig", errors="strict").splitlines()
-    for name, value in (("Version", descriptor["version"]), ("Commit", descriptor["source_commit"])):
-        matching = [line for line in fields if re.match(r"^\s*" + name + r"\s*:", line, re.IGNORECASE)]
-        if matching != [name + ": " + value]:
-            raise ValueError("CI build info differs from exact version/source commit.")
+    return entries, build_info.decode("utf-8-sig", errors="strict").splitlines()
+
+
+def require_build_field(fields, name, value=None, pattern=None):
+    matching = [line for line in fields if re.match(r"^\s*" + name + r"\s*:", line, re.IGNORECASE)]
+    if value is not None and matching != [name + ": " + value]:
+        raise ValueError("CI build info differs from trusted build identity.")
+    if pattern is not None and (len(matching) != 1 or not re.fullmatch(re.escape(name + ": ") + pattern, matching[0])):
+        raise ValueError("Invalid CI build identity field.")
+
+
+def verify_payload_inventory(inventory_path, build_info_path, descriptor):
+    _, fields = verify_inventory(inventory_path, build_info_path, "PACKAGE-FILES.SHA256", "BUILD-INFO.txt", descriptor["payload_closure_sha256"])
+    require_build_field(fields, "Version", descriptor["version"])
+    require_build_field(fields, "Commit", descriptor["source_commit"])
+
+
+def verify_helper_inventory(inventory_path, build_info_path, descriptor, expected_protocol, expected_bundle_digest):
+    if (type(expected_protocol) is not int or expected_protocol != HELPER_PROTOCOL or
+            expected_protocol != descriptor["helper_protocol"] or not isinstance(expected_bundle_digest, str) or
+            not HEX64.fullmatch(expected_bundle_digest) or expected_bundle_digest == "0" * 64 or
+            not hmac.compare_digest(expected_bundle_digest, descriptor["helper_bundle_sha256"])):
+        raise ValueError("Protected helper does not match independently enrolled ledger pin/protocol; manual rotation required.")
+    entries, fields = verify_inventory(inventory_path, build_info_path, "HELPER-FILES.SHA256", "HELPER-BUILD-INFO.txt", expected_bundle_digest)
+    if "Squadock.UpdateHelper.exe" not in entries:
+        raise ValueError("Reviewed fixed helper executable missing from helper inventory.")
+    require_build_field(fields, "Protocol", str(expected_protocol))
+    require_build_field(fields, "Version", HELPER_VERSION)
+    # Helper commit is intentionally independent of the app release commit. The
+    # exact independently reviewed helper bundle digest binds it to the ledger.
+    require_build_field(fields, "Commit", pattern=r"(?!0{40}$)[0-9a-f]{40}")
 
 
 def verify_installer(path, descriptor):
@@ -205,7 +237,8 @@ def run_openssl(arguments, *, key_fd=None, passphrase=None):
     return result.stdout
 
 
-def sign_release(*, descriptor, installer, payload_inventory, build_info, private_key, expected_fingerprint, previous_version,
+def sign_release(*, descriptor, installer, payload_inventory, build_info, helper_inventory, helper_build_info,
+                 expected_helper_protocol, expected_helper_bundle_digest, private_key, expected_fingerprint, previous_version,
                  previous_serial, serial, issued, expires, output, passphrase=None, now=None):
     """Owner-operated offline workflow. Expected fingerprint and ledger are trusted inputs."""
     if not sys.platform.startswith("linux") or not hasattr(os, "O_NOFOLLOW"):
@@ -215,6 +248,7 @@ def sign_release(*, descriptor, installer, payload_inventory, build_info, privat
     manifest = verify_descriptor(descriptor, previous_version, previous_serial, serial,
                                  issued, expires, now or dt.datetime.now(UTC))
     verify_payload_inventory(payload_inventory, build_info, descriptor)
+    verify_helper_inventory(helper_inventory, helper_build_info, descriptor, expected_helper_protocol, expected_helper_bundle_digest)
     verify_installer(installer, descriptor)
     if output.exists() or output.is_symlink():
         raise ValueError("Output directory must not already exist.")
@@ -268,11 +302,11 @@ def sign_release(*, descriptor, installer, payload_inventory, build_info, privat
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("descriptor", "installer", "payload-inventory", "build-info", "private-key", "output"):
+    for name in ("descriptor", "installer", "payload-inventory", "build-info", "helper-inventory", "helper-build-info", "private-key", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
-    for name in ("expected-key-fingerprint", "previous-version", "issued-utc", "expires-utc"):
+    for name in ("expected-key-fingerprint", "expected-helper-bundle-sha256", "previous-version", "issued-utc", "expires-utc"):
         parser.add_argument("--" + name, required=True)
-    for name in ("previous-serial", "serial"):
+    for name in ("previous-serial", "serial", "expected-helper-protocol"):
         parser.add_argument("--" + name, type=int, required=True)
     parser.add_argument("--prompt-passphrase", action="store_true", help="Read encrypted key passphrase from the local terminal, never argv/env/logs.")
     args = parser.parse_args(argv)
@@ -284,6 +318,8 @@ def main(argv=None):
             passphrase = (getpass.getpass("Offline private key passphrase: ") + "\n").encode("utf-8")
         fingerprint = sign_release(descriptor=read_descriptor(args.descriptor), installer=args.installer,
                                    payload_inventory=args.payload_inventory, build_info=args.build_info,
+                                   helper_inventory=args.helper_inventory, helper_build_info=args.helper_build_info,
+                                   expected_helper_protocol=args.expected_helper_protocol, expected_helper_bundle_digest=args.expected_helper_bundle_sha256,
                                    private_key=args.private_key, expected_fingerprint=args.expected_key_fingerprint,
                                    previous_version=args.previous_version, previous_serial=args.previous_serial,
                                    serial=args.serial, issued=args.issued_utc, expires=args.expires_utc,

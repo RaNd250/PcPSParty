@@ -28,18 +28,18 @@ public sealed class SignedBetaReleaseClient : IDisposable
     private static HttpClientHandler AnonymousHandler() => new() { AllowAutoRedirect = false, UseCookies = false,
         UseDefaultCredentials = false, Credentials = null, PreAuthenticate = false };
 
-    public SignedBetaReleaseClient(ReadOnlyMemory<byte>? installedPinnedSpki)
-        : this(installedPinnedSpki, AnonymousHandler(), AnonymousHandler(), TimeProvider.System) { }
+    public SignedBetaReleaseClient(ReadOnlyMemory<byte>? installedPinnedSpki, BetaHelperIdentity? enrolledHelper)
+        : this(installedPinnedSpki, enrolledHelper, AnonymousHandler(), AnonymousHandler(), TimeProvider.System) { }
 
-    internal SignedBetaReleaseClient(ReadOnlyMemory<byte>? installedPinnedSpki, HttpMessageHandler metadataHandler,
-        HttpMessageHandler installerHandler, TimeProvider clock)
+    internal SignedBetaReleaseClient(ReadOnlyMemory<byte>? installedPinnedSpki, BetaHelperIdentity? enrolledHelper,
+        HttpMessageHandler metadataHandler, HttpMessageHandler installerHandler, TimeProvider clock)
     {
         _metadata = new HttpClient(metadataHandler) { Timeout = TimeSpan.FromMinutes(1) };
         _metadata.DefaultRequestHeaders.UserAgent.ParseAdd("Squadock-Beta-Update/2.0");
         try
         {
-            if (installedPinnedSpki is { Length: > 0 } key)
-                _verifier = new SignedBetaUpdate(key.Span, installerHandler, clock);
+            if (installedPinnedSpki is { Length: > 0 } key && enrolledHelper is not null)
+                _verifier = new SignedBetaUpdate(key.Span, enrolledHelper, installerHandler, clock);
             else installerHandler.Dispose();
         }
         catch { _metadata.Dispose(); throw; }
@@ -57,6 +57,8 @@ public sealed class SignedBetaReleaseClient : IDisposable
         if (!explicitOptIn || _verifier is null) return null;
         var state = readProtectedState();
         if (!state.BetaUpdatesOptedIn) return null;
+        if (state.HelperIdentity is null || state.HelperIdentity != _verifier.EnrolledHelperIdentity)
+            throw new CryptographicException("Protected enrolled helper identity changed; manual bootstrap required.");
         if (state.SerialFloor < 0) throw new InvalidDataException("Invalid protected beta serial floor.");
         var installed = GitHubUpdate.ParseVersion(state.Version);
         if (!exclusiveStaging.CanRead || !exclusiveStaging.CanWrite || !exclusiveStaging.CanSeek ||

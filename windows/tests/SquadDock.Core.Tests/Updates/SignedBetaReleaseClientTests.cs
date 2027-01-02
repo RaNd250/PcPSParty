@@ -22,7 +22,8 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
     private const string Annotation = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     private const string Url = Repo + "/releases/download/" + Tag + "/" + Asset;
     private static readonly byte[] Installer = [1, 2, 3, 4];
-    private static readonly ProtectedBetaInstallState State = new(Installed, 23, true);
+    private static readonly BetaHelperIdentity Helper = new(2, new string('e',64));
+    private static readonly ProtectedBetaInstallState State = new(Installed, 23, true, Helper);
     private readonly RSA _key = RSA.Create(3072);
     private sealed class Clock : TimeProvider
     { public override DateTimeOffset GetUtcNow() => new(2027, 1, 2, 14, 0, 0, TimeSpan.Zero); }
@@ -42,11 +43,11 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
     }
     private static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
     private byte[] SignedManifest(string commit = Commit, long serial = 24, string expires = "2027-01-03T13:00:00Z",
-        string? installerHash = null) => JsonSerializer.SerializeToUtf8Bytes(new
+        string? installerHash = null, string? helperHash = null) => JsonSerializer.SerializeToUtf8Bytes(new
     {
         schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64", version = Next,
         tag = Tag, release_id = 123, serial, source_commit = commit, issued_utc = "2027-01-02T13:00:00Z", expires_utc = expires,
-        asset = Asset, url = Url, size = Installer.Length, sha256 = installerHash ?? Digest(Installer), payload_closure_sha256 = new string('d', 64)
+        asset = Asset, url = Url, size = Installer.Length, sha256 = installerHash ?? Digest(Installer), payload_closure_sha256 = new string('d', 64), helper_protocol = 2, helper_bundle_sha256 = helperHash ?? Helper.ClosureSha256
     });
     private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     private static HttpResponseMessage Content(byte[] bytes) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
@@ -84,8 +85,8 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         @object = new { sha = commit, type = "commit", url = Api + "/git/commits/" + commit }
     });
     private SignedBetaReleaseClient Client(Func<HttpRequestMessage, HttpResponseMessage> metadata,
-        Func<HttpRequestMessage, HttpResponseMessage> installer, bool key = true) => new(
-            key ? new ReadOnlyMemory<byte>(_key.ExportSubjectPublicKeyInfo()) : (ReadOnlyMemory<byte>?)null, new Handler(metadata), new Handler(installer), new Clock());
+        Func<HttpRequestMessage, HttpResponseMessage> installer, bool key = true, bool helper = true) => new(
+            key ? new ReadOnlyMemory<byte>(_key.ExportSubjectPublicKeyInfo()) : (ReadOnlyMemory<byte>?)null, helper ? Helper : null, new Handler(metadata), new Handler(installer), new Clock());
 
     [Fact]
     public async Task DisabledOrMissingBootstrapMakesNoRequestAndNoStateReadWhenDisabled()
@@ -93,9 +94,12 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         HttpResponseMessage NoRequest(HttpRequestMessage _) => throw new InvalidOperationException("Unexpected request.");
         using var untrusted = Client(NoRequest, NoRequest, key: false);
         using var enrolled = Client(NoRequest, NoRequest);
+        using var noHelper = Client(NoRequest, NoRequest, helper: false);
         using var output = new MemoryStream();
         ProtectedBetaInstallState NoRead() => throw new InvalidOperationException("Unexpected state read.");
         Assert.Null(await untrusted.DiscoverAndStageAsync(true, NoRead, output));
+        Assert.Null(await noHelper.DiscoverAndStageAsync(true, NoRead, output));
+        await Assert.ThrowsAsync<CryptographicException>(() => enrolled.DiscoverAndStageAsync(true, () => State with { HelperIdentity = new(2, new string('f',64)) }, output));
         Assert.Null(await enrolled.DiscoverAndStageAsync(false, NoRead, output));
         Assert.Null(await enrolled.DiscoverAndStageAsync(true, () => State with { BetaUpdatesOptedIn = false }, output));
         Assert.Equal(0, output.Length);
@@ -132,6 +136,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         Assert.Equal(Commit, result!.Identity.SourceCommit);
         Assert.Equal(24, result.Verified.Serial);
         Assert.Equal(new string('d', 64), result.Verified.PayloadClosureSha256);
+        Assert.Equal(Helper.Protocol, result.Verified.HelperProtocol); Assert.Equal(Helper.ClosureSha256, result.Verified.HelperClosureSha256);
         Assert.Equal(manifest, result.ManifestBytes.ToArray());
         Assert.Equal(signature, result.SignatureBytes.ToArray());
         Assert.Equal(Installer, output.ToArray());
@@ -189,6 +194,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
     [InlineData("commit")]
     [InlineData("installer-digest")]
     [InlineData("signature")]
+    [InlineData("helper-mismatch")]
     [InlineData("manifest-digest")]
     [InlineData("metadata-redirect")]
     [InlineData("asset-redirect")]
@@ -201,6 +207,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
             "expired" => SignedManifest(expires: "2027-01-02T14:00:00Z"),
             "commit" => SignedManifest(commit: Annotation),
             "installer-digest" => SignedManifest(installerHash: new string('a', 64)),
+            "helper-mismatch" => SignedManifest(helperHash: new string('f',64)),
             _ => SignedManifest()
         };
         var signature = Sign(manifest);
@@ -220,7 +227,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         }, _ => { installs++; return Content(Installer); });
         using var output = new MemoryStream();
         Func<Task> stage = () => client.DiscoverAndStageAsync(true, () => State, output);
-        if (failure is "signature" or "manifest-digest") await Assert.ThrowsAsync<CryptographicException>(stage);
+        if (failure is "signature" or "manifest-digest" or "helper-mismatch") await Assert.ThrowsAsync<CryptographicException>(stage);
         else if (failure == "metadata-redirect") await Assert.ThrowsAsync<HttpRequestException>(stage);
         else await Assert.ThrowsAsync<InvalidDataException>(stage);
         Assert.Equal(0, installs);

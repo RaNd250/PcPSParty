@@ -14,7 +14,17 @@ public sealed record BetaReleaseIdentity(string Tag, long ReleaseId, string Sour
 /// not evidence of trust; an installer helper must reverify the actual signed bytes.</summary>
 public sealed record SignedBetaManifest(Version Version, int BetaNumber, string Tag, long ReleaseId,
     long Serial, string SourceCommit, DateTimeOffset IssuedUtc, DateTimeOffset ExpiresUtc,
-    UpdateAsset Installer, string Sha256, string PayloadClosureSha256);
+    UpdateAsset Installer, string Sha256, string PayloadClosureSha256, int HelperProtocol, string HelperClosureSha256);
+
+/// <summary>Identity of the separately installed fixed protected helper, supplied
+/// only from independently trusted enrollment state (or the reviewed manual
+/// bootstrap), never from the update feed or arbitrary IPC.</summary>
+public sealed record BetaHelperIdentity(int Protocol, string ClosureSha256)
+{
+    public const int CurrentProtocol = 2;
+    public bool IsValid => Protocol == CurrentProtocol && ClosureSha256 is not null &&
+        Regex.IsMatch(ClosureSha256, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant) && ClosureSha256.Any(c => c != '0');
+}
 
 /// <summary>In-process results from a future trusted manual enrollment helper.
 /// Never deserialize these decisions from caller IPC, a feed, or user-writable
@@ -22,7 +32,7 @@ public sealed record SignedBetaManifest(Version Version, int BetaNumber, string 
 /// same machine maintenance/initialization lock, not from an untrusted marker.</summary>
 public sealed record BetaBootstrapEnrollmentAuthorization(bool ExplicitManualEnrollmentApproved,
     bool ProtectedJournalAbsent, bool VerifiedProtectedBootstrapIdentity, bool ImmutableGitHubReleaseVerified,
-    string IndependentlyVerifiedPinSha256);
+    string IndependentlyVerifiedPinSha256, BetaHelperIdentity IndependentlyVerifiedHelperIdentity);
 
 /// <summary>
 /// Separate beta-channel verification and bounded staging foundation. No installer
@@ -37,19 +47,25 @@ public sealed class SignedBetaUpdate : IDisposable
     public const int MaxSignatureBytes = 1024;
     public static readonly TimeSpan MaxManifestLifetime = TimeSpan.FromDays(180);
     private static readonly string[] Fields = ["schema", "repository", "channel", "platform", "architecture",
-        "version", "tag", "release_id", "serial", "source_commit", "issued_utc", "expires_utc", "asset", "url", "size", "sha256", "payload_closure_sha256"];
+        "version", "tag", "release_id", "serial", "source_commit", "issued_utc", "expires_utc", "asset", "url", "size", "sha256", "payload_closure_sha256", "helper_protocol", "helper_bundle_sha256"];
     private readonly RSA _key;
     private readonly string _compiledPinFingerprint;
     private readonly bool _canonicalCompiledPin;
     private readonly HttpClient _http;
     private readonly TimeProvider _clock;
 
-    public SignedBetaUpdate(ReadOnlySpan<byte> pinnedSubjectPublicKeyInfo)
-        : this(pinnedSubjectPublicKeyInfo, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false,
+    public BetaHelperIdentity EnrolledHelperIdentity { get; }
+
+    public SignedBetaUpdate(ReadOnlySpan<byte> pinnedSubjectPublicKeyInfo, BetaHelperIdentity enrolledHelper)
+        : this(pinnedSubjectPublicKeyInfo, enrolledHelper, new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false,
             UseDefaultCredentials = false }, TimeProvider.System) { }
 
-    internal SignedBetaUpdate(ReadOnlySpan<byte> pinnedSubjectPublicKeyInfo, HttpMessageHandler handler, TimeProvider clock)
+    internal SignedBetaUpdate(ReadOnlySpan<byte> pinnedSubjectPublicKeyInfo, BetaHelperIdentity enrolledHelper,
+        HttpMessageHandler handler, TimeProvider clock)
     {
+        if (enrolledHelper is null || !enrolledHelper.IsValid)
+        { handler.Dispose(); throw new InvalidDataException("Invalid or unsupported enrolled beta helper identity."); }
+        EnrolledHelperIdentity = enrolledHelper;
         _key = RSA.Create();
         try
         {
@@ -120,12 +136,17 @@ public sealed class SignedBetaUpdate : IDisposable
             long size = m.GetProperty("size").GetInt64();
             string sha256 = Text("sha256");
             string closure = Text("payload_closure_sha256");
+            int helperProtocol = m.GetProperty("helper_protocol").GetInt32();
+            string helperClosure = Text("helper_bundle_sha256");
+            var requiredHelper = new BetaHelperIdentity(helperProtocol, helperClosure);
+            if (!requiredHelper.IsValid || requiredHelper != EnrolledHelperIdentity)
+                throw new CryptographicException("Signed beta requires a different or unsupported protected helper; manual bootstrap required.");
             if (Text("asset") != asset || Text("url") != url || size <= 0 || size > GitHubUpdate.MaxInstallerBytes ||
                 expected.Installer.Name != asset || expected.Installer.Url.OriginalString != url || expected.Installer.Size != size ||
                 !Regex.IsMatch(sha256, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant) ||
                 !Regex.IsMatch(closure, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant))
                 throw new InvalidDataException("Beta installer metadata does not match signed manifest.");
-            return new(version, beta, tag, releaseId, serial, commit, issued, expires, new(asset, new Uri(url), size), sha256, closure);
+            return new(version, beta, tag, releaseId, serial, commit, issued, expires, new(asset, new Uri(url), size), sha256, closure, helperProtocol, helperClosure);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         { throw new InvalidDataException("Invalid beta manifest.", ex); }
@@ -151,7 +172,8 @@ public sealed class SignedBetaUpdate : IDisposable
             var authorization = readAuthorization();
             if (!_canonicalCompiledPin || !authorization.ExplicitManualEnrollmentApproved || !authorization.ProtectedJournalAbsent ||
                 !authorization.VerifiedProtectedBootstrapIdentity || !authorization.ImmutableGitHubReleaseVerified ||
-                authorization.IndependentlyVerifiedPinSha256 != _compiledPinFingerprint)
+                authorization.IndependentlyVerifiedPinSha256 != _compiledPinFingerprint ||
+                authorization.IndependentlyVerifiedHelperIdentity != EnrolledHelperIdentity)
                 throw new InvalidOperationException("Manual beta bootstrap enrollment is not authorized.");
             return authorization;
         }

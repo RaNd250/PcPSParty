@@ -15,7 +15,8 @@ public sealed class BetaUpdateTransferTests : IDisposable
     private const string Url = "https://github.com/RaNd250/squadock/releases/download/" + Tag + "/" + Asset;
     private static readonly byte[] Installer = [10, 20, 30, 40];
     private static readonly BetaReleaseIdentity Expected = new(Tag, 123, Commit, new(Asset, new Uri(Url), Installer.Length));
-    private static readonly ProtectedBetaInstallState State = new(Installed, 23, true);
+    private static readonly BetaHelperIdentity Helper = new(2, new string('e',64));
+    private static readonly ProtectedBetaInstallState State = new(Installed, 23, true, Helper);
     private static readonly byte[] Challenge = Enumerable.Range(1, 32).Select(x => (byte)x).ToArray();
     private readonly RSA _key = RSA.Create(3072);
     private sealed class Clock : TimeProvider
@@ -32,10 +33,10 @@ public sealed class BetaUpdateTransferTests : IDisposable
         schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64",
         version = Target, tag = Tag, release_id = 123L, serial = 24L, source_commit = Commit,
         issued_utc = "2027-01-02T13:00:00Z", expires_utc = "2027-01-03T13:00:00Z", asset = Asset, url = Url,
-        size = Installer.Length, sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), payload_closure_sha256 = new string('d', 64)
+        size = Installer.Length, sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), payload_closure_sha256 = new string('d', 64), helper_protocol = 2, helper_bundle_sha256 = Helper.ClosureSha256
     });
     private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
-    private SignedBetaUpdate Verifier() => new(_key.ExportSubjectPublicKeyInfo(), new NoNetwork(), new Clock());
+    private SignedBetaUpdate Verifier() => new(_key.ExportSubjectPublicKeyInfo(), Helper, new NoNetwork(), new Clock());
     private async Task<byte[]> Frame(bool badSignature = false)
     {
         byte[] manifest = Manifest(), signature = Sign(manifest);

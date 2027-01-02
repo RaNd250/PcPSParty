@@ -19,6 +19,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
     private static readonly DateTimeOffset Now = new(2027, 1, 2, 14, 0, 0, TimeSpan.Zero);
     private static readonly byte[] Installer = [1, 2, 3, 4];
     private readonly RSA _key = RSA.Create(3072);
+    private static readonly BetaHelperIdentity Helper = new(2, new string('e',64));
     private static readonly BetaReleaseIdentity Expected = new(Tag, 123, Commit, new(Asset, new Uri(Url), Installer.Length));
     private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
     private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
@@ -37,7 +38,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
         ["architecture"] = "x64", ["version"] = Next, ["tag"] = Tag, ["release_id"] = 123L, ["serial"] = 24L,
         ["source_commit"] = Commit, ["issued_utc"] = "2027-01-02T13:00:00Z", ["expires_utc"] = "2027-01-03T13:00:00Z",
         ["asset"] = Asset, ["url"] = Url, ["size"] = Installer.Length,
-        ["sha256"] = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), ["payload_closure_sha256"] = new string('d', 64)
+        ["sha256"] = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), ["payload_closure_sha256"] = new string('d', 64), ["helper_protocol"] = 2, ["helper_bundle_sha256"] = Helper.ClosureSha256
     };
     private static byte[] Manifest(string? field = null, object? value = null)
     {
@@ -47,7 +48,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
     }
     private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     private SignedBetaUpdate Verifier(Func<HttpRequestMessage, HttpResponseMessage>? respond = null) =>
-        new(_key.ExportSubjectPublicKeyInfo(), new Handler(respond ?? (_ => throw new InvalidOperationException("Unexpected network request."))), new Clock());
+        new(_key.ExportSubjectPublicKeyInfo(), Helper, new Handler(respond ?? (_ => throw new InvalidOperationException("Unexpected network request."))), new Clock());
 
     [Fact]
     public void AuthenticatesCanonicalPrereleaseWithoutChangingStableGate()
@@ -62,6 +63,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
         Assert.Equal(Commit, verified.SourceCommit);
         Assert.Equal(Expected.Installer, verified.Installer);
         Assert.Equal(new string('d', 64), verified.PayloadClosureSha256);
+        Assert.Equal(Helper.Protocol, verified.HelperProtocol); Assert.Equal(Helper.ClosureSha256, verified.HelperClosureSha256);
         using var stable = new GitHubUpdate();
         Assert.False(stable.CanStage);
     }
@@ -78,8 +80,8 @@ public sealed class SignedBetaUpdateTests : IDisposable
         var badSig = wrong.SignData(original, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         Assert.Throws<CryptographicException>(() => verifier.Verify(original, badSig, Expected, Installed, 23));
         using var weak = RSA.Create(2048);
-        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(weak.ExportSubjectPublicKeyInfo()));
-        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(_key.ExportPkcs8PrivateKey()));
+        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(weak.ExportSubjectPublicKeyInfo(), Helper));
+        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(_key.ExportPkcs8PrivateKey(), Helper));
     }
 
     [Theory]
@@ -210,7 +212,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
     }
 
     private BetaBootstrapEnrollmentAuthorization BootstrapGate() => new(true, true, true, true,
-        Convert.ToHexString(SHA256.HashData(_key.ExportSubjectPublicKeyInfo())).ToLowerInvariant());
+        Convert.ToHexString(SHA256.HashData(_key.ExportSubjectPublicKeyInfo())).ToLowerInvariant(), Helper);
 
     [Fact]
     public async Task SameVersionBootstrapAcceptedOnlyForExactManualRetainedIdentity()
@@ -240,7 +242,8 @@ public sealed class SignedBetaUpdateTests : IDisposable
         var valid = BootstrapGate();
         var gates = new[] { valid with { ExplicitManualEnrollmentApproved = false }, valid with { ProtectedJournalAbsent = false },
             valid with { VerifiedProtectedBootstrapIdentity = false }, valid with { ImmutableGitHubReleaseVerified = false },
-            valid with { IndependentlyVerifiedPinSha256 = new string('f',64) } };
+            valid with { IndependentlyVerifiedPinSha256 = new string('f',64) },
+            valid with { IndependentlyVerifiedHelperIdentity = new(2, new string('f',64)) } };
         foreach (var gate in gates)
         {
             using var installer = new MemoryStream(Installer);
@@ -271,6 +274,26 @@ public sealed class SignedBetaUpdateTests : IDisposable
         await Assert.ThrowsAsync<CryptographicException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => valid, wrongBytes));
         using var shortBytes = new MemoryStream(new byte[] {1,2,3});
         await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => valid, shortBytes));
+    }
+
+    [Fact]
+    public async Task RequiredHelperIdentityCannotRotateInNormalOrBootstrapManifest()
+    {
+        using var verifier = Verifier();
+        var gate = BootstrapGate();
+        foreach (var manifest in new[] { Manifest("helper_protocol", 3), Manifest("helper_bundle_sha256", new string('f',64)),
+            Manifest("helper_bundle_sha256", "not-a-hash") })
+        {
+            var sig = Sign(manifest);
+            Assert.Throws<CryptographicException>(() => verifier.Verify(manifest, sig, Expected, Installed, 23));
+            using var installer = new MemoryStream(Installer);
+            await Assert.ThrowsAsync<CryptographicException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => gate, installer));
+        }
+        var missing = Fields(); missing.Remove("helper_bundle_sha256");
+        byte[] incomplete = JsonSerializer.SerializeToUtf8Bytes(missing);
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(incomplete, Sign(incomplete), Expected, Installed, 23));
+        Assert.Throws<InvalidDataException>(() => new SignedBetaUpdate(_key.ExportSubjectPublicKeyInfo(), new(3, Helper.ClosureSha256)));
+        Assert.Throws<InvalidDataException>(() => new SignedBetaUpdate(_key.ExportSubjectPublicKeyInfo(), new(2, new string('0',64))));
     }
 
     public void Dispose() => _key.Dispose();

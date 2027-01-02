@@ -5,7 +5,8 @@ namespace SquadDock.Core.Updates;
 
 /// <summary>Facts read by the trusted bootstrap from its protected installation
 /// state. Never deserialize this record from caller-controlled update input.</summary>
-public sealed record ProtectedBetaInstallState(string Version, long SerialFloor, bool BetaUpdatesOptedIn);
+public sealed record ProtectedBetaInstallState(string Version, long SerialFloor, bool BetaUpdatesOptedIn,
+    BetaHelperIdentity HelperIdentity);
 
 /// <summary>Independent no-network verification/copy foundation. Caller supplies a
 /// verifier initialized from installed pinned key, a protected state reader, and
@@ -18,6 +19,8 @@ public static class ProtectedBetaStaging
     {
         var state = readProtectedState();
         if (!state.BetaUpdatesOptedIn) throw new InvalidOperationException("Beta updates not authorized.");
+        if (state.HelperIdentity is null || state.HelperIdentity != verifier.EnrolledHelperIdentity)
+            throw new CryptographicException("Protected enrolled helper identity changed; manual bootstrap required.");
         return verifier.Verify(manifest, signature, expected, state.Version, state.SerialFloor);
     }
 

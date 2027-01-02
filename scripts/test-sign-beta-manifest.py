@@ -36,19 +36,27 @@ class SigningTest(unittest.TestCase):
         cls.build_info.write_text("Squadock.Windows — UNSIGNED PUBLIC BETA\nVersion: " + cls.version + "\nCommit: 0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
         cls.inventory = cls.base / "PACKAGE-FILES.SHA256"
         cls.inventory.write_bytes((hashlib.sha256(cls.build_info.read_bytes()).hexdigest() + "  BUILD-INFO.txt\n" + "a" * 64 + "  Squadock.Windows.exe\n").encode("ascii"))
+        cls.helper_build_info = cls.base / "HELPER-BUILD-INFO.txt"
+        cls.helper_build_info.write_text("Protocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n", encoding="utf-8")
+        cls.helper_inventory = cls.base / "HELPER-FILES.SHA256"
+        cls.helper_inventory.write_bytes((hashlib.sha256(cls.helper_build_info.read_bytes()).hexdigest() + "  HELPER-BUILD-INFO.txt\n" + "b" * 64 + "  Squadock.UpdateHelper.exe\n").encode("ascii"))
+        cls.helper_digest = hashlib.sha256(cls.helper_inventory.read_bytes()).hexdigest()
         cls.descriptor = {"repository": signer.REPOSITORY, "channel": "beta", "platform": "windows", "architecture": "x64",
                           "version": cls.version, "tag": cls.tag, "release_id": 123,
                           "source_commit": "0123456789abcdef0123456789abcdef01234567", "asset": cls.asset,
                           "url": f"https://github.com/{signer.REPOSITORY}/releases/download/{cls.tag}/{cls.asset}",
                           "size": cls.installer.stat().st_size, "sha256": hashlib.sha256(cls.installer.read_bytes()).hexdigest(),
-                          "payload_closure_sha256": hashlib.sha256(cls.inventory.read_bytes()).hexdigest()}
+                          "payload_closure_sha256": hashlib.sha256(cls.inventory.read_bytes()).hexdigest(),
+                          "helper_protocol": 2, "helper_bundle_sha256": cls.helper_digest}
 
     @classmethod
     def tearDownClass(cls):
         cls.root.cleanup()
 
     def sign(self, output, **kwargs):
-        options = dict(descriptor=self.descriptor.copy(), installer=self.installer, payload_inventory=self.inventory, build_info=self.build_info, private_key=self.key,
+        options = dict(descriptor=self.descriptor.copy(), installer=self.installer, payload_inventory=self.inventory, build_info=self.build_info,
+                       helper_inventory=self.helper_inventory, helper_build_info=self.helper_build_info,
+                       expected_helper_protocol=2, expected_helper_bundle_digest=self.helper_digest, private_key=self.key,
                        expected_fingerprint=self.fingerprint, previous_version="2027.1.11.0", previous_serial=23, serial=24,
                        issued="2027-01-02T13:00:00Z", expires="2027-01-03T13:00:00Z", output=output,
                        now=dt.datetime(2027, 1, 2, 14, tzinfo=signer.UTC))
@@ -70,6 +78,8 @@ class SigningTest(unittest.TestCase):
         self.assertEqual(24, payload["serial"])
         self.assertEqual(self.descriptor["sha256"], payload["sha256"])
         self.assertEqual(self.descriptor["payload_closure_sha256"], payload["payload_closure_sha256"])
+        self.assertEqual(self.helper_digest, payload["helper_bundle_sha256"])
+        self.assertEqual(2, payload["helper_protocol"])
         command = [signer.OPENSSL, "dgst", "-sha256", "-verify", str(spki), "-keyform", "DER", "-signature", str(signature),
                    "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32", str(manifest)]
         self.assertEqual(0, subprocess.run(command, capture_output=True).returncode)
@@ -90,6 +100,10 @@ class SigningTest(unittest.TestCase):
             "version": {"previous_version": self.version},
             "hash": {"descriptor": dict(self.descriptor, sha256="f" * 64)},
             "closure": {"descriptor": dict(self.descriptor, payload_closure_sha256="f" * 64)},
+            "helper-closure": {"descriptor": dict(self.descriptor, helper_bundle_sha256="f" * 64)},
+            "helper-protocol": {"descriptor": dict(self.descriptor, helper_protocol=3)},
+            "helper-ledger-pin": {"expected_helper_bundle_digest": "f" * 64},
+            "helper-ledger-protocol": {"expected_helper_protocol": 3},
             "size": {"descriptor": dict(self.descriptor, size=1)},
             "url": {"descriptor": dict(self.descriptor, url="https://evil.example/asset")},
             "identity": {"descriptor": dict(self.descriptor, tag="v2027.1.12.0-beta.06")},
@@ -145,6 +159,34 @@ class SigningTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.sign(root / "wrong-version", descriptor=dict(self.descriptor, payload_closure_sha256=hashlib.sha256(raw).hexdigest()),
                       payload_inventory=inventory, build_info=build_info)
+
+    def test_independent_helper_inventory_protocol_and_build_identity_must_match(self):
+        root = self.base / "bad-helper"; root.mkdir()
+        inventory = root / "HELPER-FILES.SHA256"
+        build_info = root / "HELPER-BUILD-INFO.txt"
+        build_info.write_bytes(self.helper_build_info.read_bytes())
+        # Modifying the helper bundle, even with a matching downloaded descriptor,
+        # does not match the previously enrolled ledger digest.
+        changed = self.helper_inventory.read_bytes() + ("c" * 64 + "  other.dll\n").encode("ascii")
+        inventory.write_bytes(changed)
+        digest = hashlib.sha256(changed).hexdigest()
+        with self.assertRaises(ValueError):
+            self.sign(root / "untrusted-rotation", descriptor=dict(self.descriptor, helper_bundle_sha256=digest), helper_inventory=inventory, helper_build_info=build_info)
+        # An independently provided ledger digest still cannot authorize a
+        # mismatched protocol or helper build identity in the exact bytes.
+        for name, content in {
+            "protocol": "Protocol: 3\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n",
+            "version": "Protocol: 2\nVersion: 3.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n",
+            "commit": "Protocol: 2\nVersion: 2.0.0.0\nCommit: 0000000000000000000000000000000000000000\n",
+        }.items():
+            with self.subTest(name=name):
+                build_info.write_text(content)
+                raw = (hashlib.sha256(build_info.read_bytes()).hexdigest() + "  HELPER-BUILD-INFO.txt\n" + "b" * 64 + "  Squadock.UpdateHelper.exe\n").encode("ascii")
+                inventory.write_bytes(raw)
+                digest = hashlib.sha256(raw).hexdigest()
+                with self.assertRaises(ValueError):
+                    self.sign(root / name, descriptor=dict(self.descriptor, helper_bundle_sha256=digest), expected_helper_bundle_digest=digest,
+                              helper_inventory=inventory, helper_build_info=build_info)
 
     def test_duplicate_unexpected_descriptor_refused(self):
         path = self.base / "descriptor.json"
