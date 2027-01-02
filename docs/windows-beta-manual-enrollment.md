@@ -43,3 +43,11 @@ explicit enrollment consent, independently verified immutable release metadata
 and reviewed compiled pin/helper fingerprint. Phase one must additionally
 authenticate its separate reviewed bootstrap installer identity before copying
 anything; no phase-two proof exception is available there.
+
+Owned helper cleanup acquires and validates **every** exact exclusive file-delete
+handle before marking any file. A foreign held file, modified bytes, name/ACL
+change or failed preflight leaves the entire helper file set untouched (consent
+has already been durably revoked). Keep all directory identities pinned and
+compare exact names again before deletion. Unexpected OS failure during deletion
+itself remains a partial protected state requiring independent manual inspection,
+never automatic rollback or recursive cleanup.

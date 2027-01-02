@@ -589,16 +589,58 @@ internal static class ProtectedBetaEnrollment
             if(!plan.RemoveOwnedFiles.ToHashSet(StringComparer.Ordinal).SetEquals(_files.Select(f=>f.Relative))||
                 !plan.RemoveEmptyOwnedDirectories.ToHashSet(StringComparer.Ordinal).SetEquals(_dirs.Where(d=>d.Relative!="").Select(d=>d.Relative))||
                 !plan.RemoveRootOnlyIfEmpty)throw new UnauthorizedAccessException("Exact owned cleanup plan differs.");
-            // Keep all directory identities pinned during file deletion. Close
-            // only the exact file to reopen it exclusively with DELETE access.
+            // Keep all directory identities pinned. Close only our exact held
+            // read handles, then pre-acquire and verify the ENTIRE set of
+            // exclusive DELETE file handles before marking ANY file. Foreign
+            // open reader/loader/unknown handle blocks without partial helper
+            // file deletion (durable opt-out is intentionally retained).
             foreach(var file in _files)
+            { boundary();VerifyHelperFile(file.Stream.SafeFileHandle,file.Path,file.Id,_sid);file.Stream.Dispose(); }
+            var deletions=new List<(Member Member,FileStream Stream)>();
+            try
             {
-                boundary();VerifyHelperFile(file.Stream.SafeFileHandle,file.Path,file.Id,_sid);file.Stream.Dispose();
-                using var h=Native.OpenDelete(file.Path,false);VerifyHelperFile(h,file.Path,file.Id,_sid);
-                using var read=new FileStream(h,FileAccess.Read,65536,false);
-                if(ProtectedInstalledClosure.HashFile(read,CancellationToken.None)!=file.Digest)throw new CryptographicException("Owned helper cleanup bytes changed.");
-                boundary();VerifyHelperFile(h,file.Path,file.Id,_sid);Native.MarkDelete(h);
+                foreach(var file in _files)
+                {
+                    boundary();var h=Native.OpenDelete(file.Path,false);
+                    try
+                    {
+                        VerifyHelperFile(h,file.Path,file.Id,_sid);
+                        var read=new FileStream(h,FileAccess.Read,65536,false);
+                        try
+                        {
+                            if(ProtectedInstalledClosure.HashFile(read,CancellationToken.None)!=file.Digest)
+                                throw new CryptographicException("Owned helper cleanup bytes changed.");
+                            VerifyHelperFile(h,file.Path,file.Id,_sid);deletions.Add((file,read));
+                        }
+                        catch{read.Dispose();throw;}
+                    }
+                    catch{h.Dispose();throw;}
+                }
+                // Names/children stayed exactly as initially authenticated
+                // while all original directory identities remain held, and
+                // all exact file objects now deny any new sharing.
+                foreach(var d in _dirs)
+                {
+                    boundary();ProtectedBetaStage.VerifyDirectoryIdentity(d.Handle,d.Path,d.Id);
+                    if(!HelperAcl.Exact(ProtectedBetaStage.ReadAcl(d.Handle),_sid,true))
+                        throw new UnauthorizedAccessException("Owned helper cleanup directory ACL changed.");
+                    var wanted=_dirs.Where(x=>x.Relative!=""&&string.Equals(Path.GetDirectoryName(x.Path),d.Path,StringComparison.Ordinal)).Select(x=>Path.GetFileName(x.Path))
+                        .Concat(_files.Where(x=>string.Equals(Path.GetDirectoryName(x.Path),d.Path,StringComparison.Ordinal)).Select(x=>Path.GetFileName(x.Path)));
+                    var actual=new HashSet<string>(StringComparer.Ordinal);
+                    foreach(var path in Directory.EnumerateFileSystemEntries(d.Path))
+                        if(actual.Count>=ManagedPayloadInventory.MaxFiles+InstalledPayloadProbePolicy.MaxDirectories+1||!actual.Add(Path.GetFileName(path)))throw new InvalidDataException("Owned helper cleanup contents changed.");
+                    if(!actual.SetEquals(wanted))throw new InvalidDataException("Owned helper cleanup contents changed.");
+                }
+                boundary();
+                foreach(var (file,read) in deletions)
+                    VerifyHelperFile(read.SafeFileHandle,file.Path,file.Id,_sid);
+                // All file handles were acquired and checked before first
+                // mutation. Failure during OS marking is not auto-rolled back;
+                // preserve remaining exact/unrecognized protected residue.
+                foreach(var (file,read) in deletions)
+                { boundary();VerifyHelperFile(read.SafeFileHandle,file.Path,file.Id,_sid);Native.MarkDelete(read.SafeFileHandle); }
             }
+            finally{foreach(var (_,read) in deletions)read.Dispose();}
             foreach(var d in _dirs.OrderByDescending(x=>x.Path.Length))
             {
                 boundary();ProtectedBetaStage.VerifyDirectoryIdentity(d.Handle,d.Path,d.Id);
