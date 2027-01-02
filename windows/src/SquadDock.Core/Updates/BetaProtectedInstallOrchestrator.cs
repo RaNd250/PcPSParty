@@ -16,6 +16,10 @@ public sealed record BetaProtectedExecutionContext(JournalAuthorization Authoriz
     public bool AllSessionsKnownClear { get; init; }
     public bool CaptureRecordingAndOperationsInactive { get; init; }
     public bool AppOnlyPackageVerified { get; init; }
+    // Actual retained previous installer and historical signed metadata must
+    // have been independently reauthenticated and hashed, not merely present
+    // as a previous identity in the journal. Missing/mismatch blocks updates.
+    public JournalArtifact? IndependentlyVerifiedRetainedPrevious { get; init; }
     public bool AtomicInstallerMaintenanceHandoffVerified { get; init; }
     public bool PendingRestartKnownClear { get; init; }
 }
@@ -253,6 +257,7 @@ public sealed class BetaProtectedInstallOrchestrator(IProtectedBetaJournalStore 
         var context=runtime.Observe(head,purpose,artifact); var auth=context.Authorization; var state=head.State;
         if(!context.ProtectedHelperEnrollmentAndClosureVerified || !context.ExactRegisteredInstallVerified || !context.AllSessionsKnownClear ||
             !context.CaptureRecordingAndOperationsInactive || !context.AppOnlyPackageVerified || !context.AtomicInstallerMaintenanceHandoffVerified || !context.PendingRestartKnownClear ||
+            context.IndependentlyVerifiedRetainedPrevious!=(state.Transaction?.Previous??state.Current) ||
             auth.ExpectedRevision!=state.Revision || auth.InstallId!=state.InstallId || auth.UserSid!=state.AuthorizedUserSid || auth.PinnedKeySha256!=state.PinnedKeySha256 ||
             auth.IndependentlyVerifiedHelperIdentity!=new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256) ||
             artifact.HelperProtocol!=state.HelperProtocol || artifact.HelperClosureSha256!=state.HelperClosureSha256 ||

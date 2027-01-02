@@ -70,6 +70,7 @@ public sealed class BetaProtectedInstallOrchestratorTests
             {
                 ExitPhase=BetaLeasePhase.ExitObservedAndReverified,RecoveryOwnerConsentVerified=true,ProtectedHelperEnrollmentAndClosureVerified=true,
                 ExactRegisteredInstallVerified=true,AllSessionsKnownClear=true,CaptureRecordingAndOperationsInactive=true,AppOnlyPackageVerified=true,
+                IndependentlyVerifiedRetainedPrevious=head.State.Transaction?.Previous??head.State.Current,
                 AtomicInstallerMaintenanceHandoffVerified=Atomic,PendingRestartKnownClear=true
             };
             return ChangeContext?.Invoke(head,ctx)??ctx;
@@ -149,6 +150,7 @@ public sealed class BetaProtectedInstallOrchestratorTests
             c=>c with { ExitPhase=BetaLeasePhase.ExitIntentConfirmed },c=>c with { ProtectedHelperEnrollmentAndClosureVerified=false },
             c=>c with { ExactRegisteredInstallVerified=false },c=>c with { AllSessionsKnownClear=false },c=>c with { CaptureRecordingAndOperationsInactive=false },
             c=>c with { AppOnlyPackageVerified=false },c=>c with { AtomicInstallerMaintenanceHandoffVerified=false },c=>c with { PendingRestartKnownClear=false },
+            c=>c with { IndependentlyVerifiedRetainedPrevious=null },c=>c with { IndependentlyVerifiedRetainedPrevious=Prior with { InstallerSha256=Hex('9') } },
             c=>c with { Authorization=c.Authorization with { PartyInactive=false } },c=>c with { Authorization=c.Authorization with { AllClientsStopped=false } },
             c=>c with { Authorization=c.Authorization with { ExplicitUacApproved=false } },
             c=>c with { Authorization=c.Authorization with { IndependentlyVerifiedHelperIdentity=new BetaHelperIdentity(2,Hex('9')) } } })
@@ -289,6 +291,23 @@ public sealed class BetaProtectedInstallOrchestratorTests
         Assert.Equal(new BetaJournalPhase?[]{null,BetaJournalPhase.Staged,BetaJournalPhase.Installing,BetaJournalPhase.RollbackRecovery,BetaJournalPhase.RecoveryVerified,null},store.Phases);
         Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await orchestrator.RecoverExactPreviousAsync(Tx,true)); Assert.Equal(1,runtime.ExecuteCalls);
     }
+    [Fact]
+    public async Task RetainedExactRecoveryMaterialMustStayVerifiedThroughMaintenanceAndBeforeExecution()
+    {
+        foreach(var phase in new[]{BetaJournalPhase.Staged,BetaJournalPhase.Installing})
+        {
+            var store=new Store(); var runtime=new Runtime(store); var orchestrator=new BetaProtectedInstallOrchestrator(store,runtime);
+            runtime.ChangeContext=(h,c)=>h.State.Transaction?.Phase==phase?c with { IndependentlyVerifiedRetainedPrevious=null }:c;
+            Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await Update(orchestrator));
+            Assert.Equal(0,runtime.ExecuteCalls); Assert.Equal(phase,store.State.Transaction!.Phase);
+            Assert.Equal(Target.Serial,store.State.SerialFloor);
+        }
+        var interrupted=new Store(interrupted:true); var recovery=new Runtime(interrupted); var recovered=new BetaProtectedInstallOrchestrator(interrupted,recovery);
+        recovery.ChangeContext=(_,c)=>c with { IndependentlyVerifiedRetainedPrevious=Target };
+        Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await recovered.RecoverExactPreviousAsync(Tx,true));
+        Assert.Equal(0,recovery.ExecuteCalls); Assert.Equal(BetaJournalPhase.Installing,interrupted.State.Transaction!.Phase);
+    }
+
     [Fact]
     public async Task FailedRecoveryNeverAutoRepeatsOrFinalizes()
     {
