@@ -17,7 +17,12 @@ $src=Join-Path $root 'interactive-source'
 $out=Join-Path $root 'NOT-FOR-DISTRIBUTION'
 New-Item -ItemType Directory -Path $src,$out | Out-Null
 $archive=Join-Path $root 'source.zip'
-git -C $repo archive --format=zip "--output=$archive" $commit
+# Git archive applies working-tree EOL conversion (including the Windows
+# runner's core.autocrlf). Force raw tracked LF/binary archive semantics
+# for this command only. The reviewed native members are still verified
+# individually against exact committed raw blob IDs below; no normalized
+# comparison or mutation of the checkout/native companion bytes.
+git -C $repo -c core.autocrlf=false -c core.eol=lf archive --format=zip "--output=$archive" $commit
 if($LASTEXITCODE){throw 'Exact source archive failed.'}
 Expand-Archive -LiteralPath $archive -DestinationPath $src
 Set-Content -LiteralPath (Join-Path $src 'QA-SOURCE-COPY-ONLY') -Value 'isolated fixture source only' -Encoding ascii
