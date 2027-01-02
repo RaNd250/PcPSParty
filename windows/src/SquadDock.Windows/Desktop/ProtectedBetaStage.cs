@@ -18,9 +18,9 @@ internal sealed class ProtectedBetaStage : IDisposable
 {
     private readonly List<SafeFileHandle> _ancestors;
     private readonly SafeFileHandle _directoryHandle;
-    private readonly FileStream _installer;
+    private FileStream _installer;
     private readonly string _directory;
-    private bool _disposed;
+    private bool _disposed, _sealedForExecution;
     internal string InstallerPath { get; }
     internal SignedBetaManifest Manifest { get; }
 
@@ -125,7 +125,7 @@ internal sealed class ProtectedBetaStage : IDisposable
     internal async Task<bool> ReverifyBeforeJournalStageAsync(SignedBetaUpdate verifier,ReadOnlyMemory<byte> signedBytes,
         ReadOnlyMemory<byte> signature,BetaReleaseIdentity expected,Func<ProtectedBetaInstallState> readProtectedState,CancellationToken ct=default)
     {
-        if(_disposed || !IsElevatedAdminOrSystem() || signedBytes.Length is <1 or >SignedBetaUpdate.MaxManifestBytes ||
+        if(_disposed || _sealedForExecution || !IsElevatedAdminOrSystem() || signedBytes.Length is <1 or >SignedBetaUpdate.MaxManifestBytes ||
             signature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes) return false;
         byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray();
         try
@@ -147,6 +147,94 @@ internal sealed class ProtectedBetaStage : IDisposable
         }
         catch(Exception) { return false; }
         finally { if(!_disposed) _installer.Position=0; }
+    }
+
+    /// <summary>UNWIRED future execution lease. Require an exact durably committed
+    /// Installing phase before sealing the file. Reopen only this stage's own
+    /// protected path as a read/execute-share-compatible handle, compare the
+    /// volume/file identity, exact ACL, link count, path and hash, then reread the
+    /// protected journal and reverify the original signed pending package. The
+    /// pinned directory handles and read handle deny replacement/write/delete.
+    /// A sealed read lease still does NOT start a process; actual Windows loader
+    /// sharing compatibility and maintenance/rollback checks are activation gates.</summary>
+    internal async Task<PreparedExecutionLease> SealForFutureExecutionAsync(ProtectedBetaJournalStore journal,
+        ReadOnlyMemory<byte> pinnedSpki, ReadOnlyMemory<byte> signedBytes, ReadOnlyMemory<byte> signature,
+        BetaReleaseIdentity expected, CancellationToken ct=default)
+    {
+        if (_disposed || _sealedForExecution || !IsElevatedAdminOrSystem()) throw new UnauthorizedAccessException("Protected installer cannot be sealed.");
+        var before=BetaJournalCommit.Read(journal);
+        if (before.State.Transaction is not { Phase: BetaJournalPhase.Installing } tx)
+            throw new InvalidOperationException("Protected Installing journal phase must be durably committed before sealing.");
+        byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray(), pin=pinnedSpki.ToArray();
+        var artifact=BetaJournalPackageVerification.ReverifyPendingTarget(before.State,pin,manifestSnapshot,signatureSnapshot,expected,Manifest.PayloadClosureSha256);
+        if (artifact!=tx.Target || artifact.InstallerSha256!=Manifest.Sha256 || artifact.InstallerSize!=Manifest.Installer.Size)
+            throw new CryptographicException("Staged installer differs from protected pending identity.");
+        VerifyProtectedFile(_installer.SafeFileHandle,InstallerPath);
+        if (!GetFileInformationByHandle(_installer.SafeFileHandle,out var identity)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        _installer.Flush(flushToDisk:true);
+        // Exclusive writer cannot coexist with the loader. Seal while the
+        // private admin/System directory and ancestor handles remain pinned.
+        _sealedForExecution=true;
+        _installer.Dispose();
+        var read=CreateFileW(InstallerPath,0x80020000,1,IntPtr.Zero,3,0x40200000,IntPtr.Zero); // read + READ_CONTROL, share READ only, open reparse point/overlapped
+        if (read.IsInvalid) { int error=Marshal.GetLastWin32Error(); read.Dispose(); throw new Win32Exception(error,"Could not seal protected installer read handle."); }
+        try
+        {
+            VerifyProtectedFile(read,InstallerPath);
+            if (GetFileType(read)!=1 || !GetFileInformationByHandle(read,out var after) || identity.VolumeSerial!=after.VolumeSerial ||
+                identity.IndexHigh!=after.IndexHigh || identity.IndexLow!=after.IndexLow)
+                throw new UnauthorizedAccessException("Protected installer file identity changed during sealing.");
+            _installer=new FileStream(read,FileAccess.Read,65536,isAsync:true);
+        }
+        catch { read.Dispose(); throw; }
+        var lease=new PreparedExecutionLease(this,journal,before,pin,manifestSnapshot,signatureSnapshot,expected,artifact);
+        await lease.VerifyFreshAsync(ct).ConfigureAwait(false);
+        return lease;
+    }
+
+    /// <summary>Internal held read lease; not a launch permit. The future helper
+    /// must keep the owner alive through actual installer completion and recheck
+    /// all-session/maintenance authorization immediately before any execution.</summary>
+    internal sealed class PreparedExecutionLease
+    {
+        private readonly ProtectedBetaStage _stage;
+        private readonly ProtectedBetaJournalStore _journal;
+        private readonly BetaJournalReadResult _expectedJournal;
+        private readonly byte[] _pin,_manifest,_signature;
+        private readonly BetaReleaseIdentity _expected;
+        internal JournalArtifact Artifact { get; }
+        internal string InstallerPath => _stage.InstallerPath;
+        internal PreparedExecutionLease(ProtectedBetaStage stage,ProtectedBetaJournalStore journal,BetaJournalReadResult expectedJournal,
+            byte[] pin,byte[] manifest,byte[] signature,BetaReleaseIdentity expected,JournalArtifact artifact)
+        { _stage=stage; _journal=journal; _expectedJournal=expectedJournal; _pin=pin; _manifest=manifest; _signature=signature; _expected=expected; Artifact=artifact; }
+        internal async Task VerifyFreshAsync(CancellationToken ct=default)
+        {
+            if (_stage._disposed || !_stage._sealedForExecution || !_stage._installer.CanRead || _stage._installer.CanWrite || !IsElevatedAdminOrSystem())
+                throw new UnauthorizedAccessException("Protected read lease unavailable.");
+            if (_stage._ancestors.Count==0 || _stage._ancestors.Any(handle=>handle.IsClosed || handle.IsInvalid ||
+                !GetFileInformationByHandle(handle,out FileInformation info) || (info.Attributes&0x410)!=0x10) ||
+                !ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(_stage._ancestors[^1])) ||
+                !GetFileInformationByHandle(_stage._directoryHandle,out FileInformation dir) || (dir.Attributes&0x410)!=0x10 ||
+                !ProtectedBetaStageAcl.IsExactStage(ReadAcl(_stage._directoryHandle))) throw new UnauthorizedAccessException("Protected directories changed.");
+            VerifyProtectedFile(_stage._installer.SafeFileHandle,_stage.InstallerPath);
+            var current=BetaJournalCommit.Read(_journal);
+            if (current!=_expectedJournal || current.State.Transaction?.Phase!=BetaJournalPhase.Installing ||
+                BetaJournalPackageVerification.ReverifyPendingTarget(current.State,_pin,_manifest,_signature,_expected,Artifact.PayloadClosureSha256)!=Artifact)
+                throw new CryptographicException("Pending protected installer authorization changed.");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            _stage._installer.Position=0;
+            try
+            {
+                var hash=await SHA256.HashDataAsync(_stage._installer,timeout.Token).ConfigureAwait(false);
+                if (_stage._installer.Length!=Artifact.InstallerSize || !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(Artifact.InstallerSha256),hash))
+                    throw new CryptographicException("Protected read lease content changed.");
+                timeout.Token.ThrowIfCancellationRequested();
+                current=BetaJournalCommit.Read(_journal);
+                if (current!=_expectedJournal || BetaJournalPackageVerification.ReverifyPendingTarget(current.State,_pin,_manifest,_signature,_expected,Artifact.PayloadClosureSha256)!=Artifact)
+                    throw new CryptographicException("Protected installer authorization changed during final hash.");
+            }
+            finally { _stage._installer.Position=0; }
+        }
     }
 
     // No method opens or starts the installer. Disposal drops only the exact
