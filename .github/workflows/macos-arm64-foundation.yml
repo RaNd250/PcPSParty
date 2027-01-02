@@ -1,0 +1,242 @@
+name: Squadock macOS arm64 foundation (offline)
+
+on:
+  push:
+    branches:
+      - feat/macos-arm64-foundation-20270102
+  pull_request:
+    paths:
+      - 'macos/**'
+      - 'native/chiaki-party/**'
+      - 'windows/src/SquadDock.Core/**'
+      - 'windows/tests/SquadDock.Core.Tests/**'
+      - '.github/workflows/macos-arm64-foundation.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  managed-core:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify native Apple Silicon and test the shared managed core
+        run: |
+          test "$(uname -m)" = arm64
+          dotnet test windows/tests/SquadDock.Core.Tests/SquadDock.Core.Tests.csproj -c Release --logger 'console;verbosity=normal'
+
+  native-bridge:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          path: squaddock
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Checkout pinned public core
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          repository: chiaki-ng/chiaki-ng-core
+          ref: cfbb8b2f98717cd20aa5af44c2c8930889b4021c
+          path: core
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Install build dependencies (CI only)
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: |
+          test "$(uname -m)" = arm64
+          brew install llvm@21 ninja pkgconf opus openssl@3 curl
+          brew list --versions llvm@21 ninja pkgconf opus openssl@3 curl
+      - name: Configure pinned native bridge with HTTP and secure WebSocket providers
+        run: |
+          LLVM="$(brew --prefix llvm@21)"
+          OPENSSL="$(brew --prefix openssl@3)"
+          OPUS="$(brew --prefix opus)"
+          CURL="$(brew --prefix curl)"
+          export PKG_CONFIG_PATH="$CURL/lib/pkgconfig:$OPUS/lib/pkgconfig:$OPENSSL/lib/pkgconfig"
+          # Explicitly require the standard curl protocols from the real
+          # compiled library. No service is contacted by this capability check.
+          "$CURL/bin/curl" --version
+          for proto in http https ws wss; do
+            "$CURL/bin/curl-config" --protocols | tr '[:upper:]' '[:lower:]' | grep -Fx "$proto"
+          done
+          # The system libc++ does not implement floating-point from_chars.
+          # Use the actual bundled LLVM runtime as documented by Homebrew,
+          # not merely suppressed availability diagnostics against the system dylib.
+          test -f "$LLVM/lib/c++/libc++.dylib"
+          test -f "$LLVM/lib/unwind/libunwind.dylib"
+          export LDFLAGS="-L$LLVM/lib/c++ -L$LLVM/lib/unwind -lunwind -Wl,-rpath,$LLVM/lib/c++ -Wl,-rpath,$LLVM/lib/unwind"
+          export CXXFLAGS="-D_LIBCPP_DISABLE_AVAILABILITY"
+          cat > "$RUNNER_TEMP/charconv.cpp" <<'PROBE'
+          #include <charconv>
+          int main() {
+            const char text[] = "1.25";
+            double value = 0;
+            const auto result = std::from_chars(text, text + 4, value);
+            return result.ec == std::errc{} && result.ptr == text + 4 && value == 1.25 ? 0 : 1;
+          }
+          PROBE
+          "$LLVM/bin/clang++" -std=c++23 -arch arm64 -mmacosx-version-min=15.0 $CXXFLAGS $LDFLAGS "$RUNNER_TEMP/charconv.cpp" -o "$RUNNER_TEMP/charconv"
+          otool -L "$RUNNER_TEMP/charconv"
+          if otool -L "$RUNNER_TEMP/charconv" | grep -q '/usr/lib/libc++'; then
+            echo "Unexpected system libc++ linkage" >&2
+            exit 1
+          fi
+          "$RUNNER_TEMP/charconv"
+          cmake -S squaddock/native/chiaki-party -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_C_COMPILER="$LLVM/bin/clang" \
+            -DCMAKE_CXX_COMPILER="$LLVM/bin/clang++" \
+            -DOPENSSL_ROOT_DIR="$OPENSSL" \
+            -DCHIAKI_CORE_SRC="$PWD/core" \
+            -DSQUADDOCK_BUILD_BRIDGE=ON \
+            -DLIBCHIAKING_CRYPTO_OPENSSL=ON \
+            -DLIBCHIAKING_MEDIA_OPUS=ON \
+            -DCURL_ROOT="$CURL" \
+            -DLIBCHIAKING_CURL=ON \
+            -DLIBCHIAKING_LIBDATACHANNEL=OFF
+      - name: Build and verify offline tests and shared library
+        run: |
+          cmake --build build --target squaddock_party_bridge_shared squaddock_bridge_test -j 2
+          ctest --test-dir build --output-on-failure
+          dylib="$PWD/build/libsquaddock_party_bridge_shared.dylib"
+          test -f "$dylib"
+          test "$(lipo -archs "$dylib")" = arm64
+          file "$dylib"
+          otool -L "$dylib"
+          # Ensure the actual native bridge has linked the web-enabled curl
+          # rather than silently falling back to an older system build.
+          otool -L "$dylib" | grep -E '/(opt|Cellar)/curl(/|/)'
+          if otool -L "$dylib" | grep -q '/usr/lib/libcurl'; then
+            echo "Unexpected system curl linkage" >&2
+            exit 1
+          fi
+          dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$dylib"
+      - name: Verify relocatable native closure in a local development app
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/Squadock-native-QA.app"
+          stage="$RUNNER_TEMP/native-closure"
+          mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources/Notices"
+          LLVM="$(brew --prefix llvm@21)"
+          python3 squaddock/macos/tools/relocate_native.py \
+            --bridge "$PWD/build/libsquaddock_party_bridge_shared.dylib" \
+            --dest "$stage" --notices "$bundle/Contents/Resources/Notices" \
+            --brew "$(brew --prefix)" --rpath "$LLVM/lib/c++" --rpath "$LLVM/lib/unwind"
+          cp squaddock/LICENSE squaddock/THIRD_PARTY_NOTICES.md "$bundle/Contents/Resources/Notices/"
+          cp -R squaddock/LICENSES "$bundle/Contents/Resources/Notices/project-licenses"
+          # Apple treats DLLs in Contents/MacOS as nested code even when
+          # they are managed PE assemblies. Embed managed assemblies in
+          # the native apphost; retain native libraries for nested signing.
+          dotnet publish squaddock/macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:DebugType=none -p:DebugSymbols=false \
+            -o "$bundle/Contents/MacOS"
+          if find "$bundle/Contents/MacOS" -maxdepth 1 -name '*.dll' | grep -q .; then
+            echo "Unexpected loose managed DLL in MacOS code directory" >&2
+            exit 1
+          fi
+          cp squaddock/macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
+          cp "$stage"/*.dylib "$bundle/Contents/MacOS/"
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fvisibility=hidden -framework Security -framework CoreFoundation \
+            squaddock/macos/PlatformNative/keychain.c -o "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib"
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fblocks -fvisibility=hidden -framework AudioToolbox -framework AVFoundation -framework Foundation \
+            squaddock/macos/PlatformNative/audio.m -o "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib"
+          for platform in storage audio; do
+            library="$bundle/Contents/MacOS/libsquadock_macos_${platform}.dylib"
+            test "$(lipo -archs "$library")" = arm64
+            codesign --force --sign - "$library"
+            codesign --verify --strict "$library"
+          done
+          # Local ad-hoc app signature is only for CI verification. No
+          # Developer ID, hardened runtime, or notarization is asserted.
+          # Verify/sign native nested code inside-out, without --deep or
+          # disabling verification. Keep already-valid dependency signatures.
+          for library in "$bundle/Contents/MacOS/"*.dylib; do
+            if ! codesign --verify --strict "$library"; then
+              codesign --force --sign - "$library"
+              codesign --verify --strict "$library"
+            fi
+          done
+          codesign --force --sign - "$bundle"
+          codesign --verify --strict "$bundle"
+          # Move the development bundle before loading so build paths cannot
+          # satisfy the rewritten sibling imports. No DYLD overrides.
+          moved="$RUNNER_TEMP/relocated/Squadock.app"
+          mkdir -p "$(dirname "$moved")"
+          mv "$bundle" "$moved"
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$moved/Contents/MacOS/Squadock.Mac" --self-test
+          codesign --verify --strict "$moved"
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$moved/Contents/MacOS/Squadock.Mac" --self-test-bundle
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$moved/Contents/MacOS/libsquaddock_party_bridge_shared.dylib"
+          echo "Development closure verified after relocation; no release upload or notarization."
+
+
+  macos-desktop:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish ARM64 development app and verify offline gates
+        run: |
+          test "$(uname -m)" = arm64
+          bundle="$RUNNER_TEMP/Squadock.app"
+          mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+          dotnet publish macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true -o "$bundle/Contents/MacOS"
+          cp macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
+          plutil -lint "$bundle/Contents/Info.plist"
+          test "$(lipo -archs "$bundle/Contents/MacOS/Squadock.Mac")" = arm64
+          "$bundle/Contents/MacOS/Squadock.Mac" --self-test
+          # Build the platform-only adapter with Apple's Security framework.
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fvisibility=hidden -framework Security -framework CoreFoundation \
+            macos/PlatformNative/keychain.c -o "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib"
+          test "$(lipo -archs "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib")" = arm64
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fblocks -fvisibility=hidden -framework AudioToolbox -framework AVFoundation -framework Foundation \
+            macos/PlatformNative/audio.m -o "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib"
+          test "$(lipo -archs "$bundle/Contents/MacOS/libsquadock_macos_audio.dylib")" = arm64
+          "$bundle/Contents/MacOS/Squadock.Mac" --self-test-audio
+          echo "CoreAudio synthetic PCM framing, wraparound and bounded buffering passed; no device opened."
+          # Runner is disposable: a new isolated Keychain, synthetic data only.
+          keychain="$RUNNER_TEMP/squadock-ci.keychain-db"
+          pass="$(openssl rand -hex 32)"
+          security create-keychain -p "$pass" "$keychain"
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true' EXIT
+          security unlock-keychain -p "$pass" "$keychain"
+          security default-keychain -s "$keychain"
+          security list-keychains -d user -s "$keychain"
+          unset pass
+          SQUADOCK_DISPOSABLE_CI=1 "$bundle/Contents/MacOS/Squadock.Mac" --self-test-keychain
+          file "$bundle/Contents/MacOS/Squadock.Mac"
+          echo "Unsigned development bundle built; no live PSN session, microphone, or published artifact."
