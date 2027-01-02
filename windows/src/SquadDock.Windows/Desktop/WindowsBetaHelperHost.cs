@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
@@ -22,7 +23,22 @@ internal static class WindowsBetaHelperHost
     private static readonly SemaphoreSlim Single=new(1,1);
     private const uint QueryAndSynchronize=0x00101000;
 
-    internal static async Task<BetaExecutionDisposition> RunAsync(BetaPipeCorrelation correlation,CancellationToken ct=default)
+    // Exact future dispatch shape. No path, pin, URL, manifest or command
+    // arguments beyond the fixed operation and canonical local rendezvous.
+    internal static BetaPipeCorrelation? TryParseInvocation(string[] args)
+    {
+        if(args.Length!=3||args[0]!="--apply-verified-beta"||args[1].Length is <1 or >10||
+            !uint.TryParse(args[1],NumberStyles.None,CultureInfo.InvariantCulture,out uint pid)||pid==0||
+            args[1]!=pid.ToString(CultureInfo.InvariantCulture))return null;
+        try{return BetaPipeCorrelation.Parse(args[2],pid);}
+        catch(Exception){return null;}
+    }
+    internal static Task<BetaExecutionDisposition> RunInvocationAsync(string[] args,CancellationToken ct=default)
+    {
+        var correlation=TryParseInvocation(args);
+        return correlation is null?Task.FromResult(BetaExecutionDisposition.Blocked):RunAsync(correlation,ct);
+    }
+    private static async Task<BetaExecutionDisposition> RunAsync(BetaPipeCorrelation correlation,CancellationToken ct=default)
     {
         byte[] pin=CompiledReleaseSpki.ToArray();
         // Fail before even opening a peer handle, pipe or protected store if
