@@ -477,7 +477,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        qa-case: [normal, cancel]
+        qa_case: [normal, cancel]
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -489,7 +489,7 @@ jobs:
         shell: pwsh
         env:
           SQUADOCK_DISPOSABLE_BETA_QA: '1'
-          SQUADOCK_DISPOSABLE_BETA_QA_CASE: ${{ matrix.qa-case }}
+          SQUADOCK_DISPOSABLE_BETA_QA_CASE: ${{ matrix.qa_case }}
         run: ./windows/tests/Squadock.Beta.Qa/Run-DisposableWindowsQa.ps1
 
   maintenance-marker-qa:
