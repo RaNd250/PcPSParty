@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+using System.Net;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using SquadDock.Core.Updates;
+using Xunit;
+
+namespace SquadDock.Core.Tests.Updates;
+
+public sealed class SignedBetaUpdateTests : IDisposable
+{
+    private const string Installed = "2027.1.11.0";
+    private const string Next = "2027.1.12.0";
+    private const string Tag = "v" + Next + "-beta.6";
+    private const string Commit = "0123456789abcdef0123456789abcdef01234567";
+    private const string Asset = "Squadock-" + Next + "-Windows-x64-UNSIGNED-BETA-Setup.exe";
+    private const string Url = "https://github.com/RaNd250/squadock/releases/download/" + Tag + "/" + Asset;
+    private static readonly DateTimeOffset Now = new(2027, 1, 2, 14, 0, 0, TimeSpan.Zero);
+    private static readonly byte[] Installer = [1, 2, 3, 4];
+    private readonly RSA _key = RSA.Create(3072);
+    private static readonly BetaReleaseIdentity Expected = new(Tag, 123, Commit, new(Asset, new Uri(Url), Installer.Length));
+    private sealed class Clock : TimeProvider { public override DateTimeOffset GetUtcNow() => Now; }
+    private sealed class Handler(Func<HttpRequestMessage, HttpResponseMessage> respond) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var response = respond(request);
+            response.RequestMessage ??= request;
+            return Task.FromResult(response);
+        }
+    }
+    private static Dictionary<string, object> Fields() => new()
+    {
+        ["schema"] = 2, ["repository"] = GitHubUpdate.Repository, ["channel"] = "beta", ["platform"] = "windows",
+        ["architecture"] = "x64", ["version"] = Next, ["tag"] = Tag, ["release_id"] = 123L, ["serial"] = 24L,
+        ["source_commit"] = Commit, ["issued_utc"] = "2027-01-02T13:00:00Z", ["expires_utc"] = "2027-01-03T13:00:00Z",
+        ["asset"] = Asset, ["url"] = Url, ["size"] = Installer.Length,
+        ["sha256"] = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant()
+    };
+    private static byte[] Manifest(string? field = null, object? value = null)
+    {
+        var fields = Fields();
+        if (field is not null) fields[field] = value!;
+        return JsonSerializer.SerializeToUtf8Bytes(fields);
+    }
+    private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+    private SignedBetaUpdate Verifier(Func<HttpRequestMessage, HttpResponseMessage>? respond = null) =>
+        new(_key.ExportSubjectPublicKeyInfo(), new Handler(respond ?? (_ => throw new InvalidOperationException("Unexpected network request."))), new Clock());
+
+    [Fact]
+    public void AuthenticatesCanonicalPrereleaseWithoutChangingStableGate()
+    {
+        using var verifier = Verifier();
+        var manifest = Manifest();
+        var verified = verifier.Verify(manifest, Sign(manifest), Expected, Installed, 23);
+        Assert.Equal(Next, verified.Version.ToString());
+        Assert.Equal(6, verified.BetaNumber);
+        Assert.Equal(123, verified.ReleaseId);
+        Assert.Equal(24, verified.Serial);
+        Assert.Equal(Commit, verified.SourceCommit);
+        Assert.Equal(Expected.Installer, verified.Installer);
+        using var stable = new GitHubUpdate();
+        Assert.False(stable.CanStage);
+    }
+
+    [Fact]
+    public void AuthenticatingExactBytesRejectsTamperWrongKeyAndWeakKey()
+    {
+        using var verifier = Verifier();
+        var original = Manifest();
+        byte[] signature = Sign(original);
+        byte[] modified = [..original, (byte)' '];
+        Assert.Throws<CryptographicException>(() => verifier.Verify(modified, signature, Expected, Installed, 23));
+        using var wrong = RSA.Create(3072);
+        var badSig = wrong.SignData(original, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        Assert.Throws<CryptographicException>(() => verifier.Verify(original, badSig, Expected, Installed, 23));
+        using var weak = RSA.Create(2048);
+        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(weak.ExportSubjectPublicKeyInfo()));
+        Assert.Throws<CryptographicException>(() => new SignedBetaUpdate(_key.ExportPkcs8PrivateKey()));
+    }
+
+    [Theory]
+    [InlineData("schema", 1)]
+    [InlineData("repository", "RaNd250/SquadDock")]
+    [InlineData("channel", "stable")]
+    [InlineData("platform", "macos")]
+    [InlineData("architecture", "arm64")]
+    [InlineData("version", "2027.01.12.0")]
+    [InlineData("version", Installed)]
+    [InlineData("tag", "v2027.1.12.0-beta.06")]
+    [InlineData("tag", "2027.1.12.0-beta.6")]
+    [InlineData("release_id", 122)]
+    [InlineData("serial", 23)]
+    [InlineData("serial", -1)]
+    [InlineData("source_commit", "0000000000000000000000000000000000000000")]
+    [InlineData("source_commit", "0123456789ABCDEF0123456789ABCDEF01234567")]
+    [InlineData("issued_utc", "2027-01-02T15:00:00Z")]
+    [InlineData("expires_utc", "2027-01-02T14:00:00Z")]
+    [InlineData("expires_utc", "2027-01-10T13:00:00Z")]
+    [InlineData("issued_utc", "2027-01-02T13:00:00+00:00")]
+    [InlineData("asset", "unrelated.exe")]
+    [InlineData("url", "https://github.com.evil.example/setup.exe")]
+    [InlineData("url", Url + "?q=1")]
+    [InlineData("size", 0)]
+    [InlineData("size", GitHubUpdate.MaxInstallerBytes + 1)]
+    [InlineData("sha256", "not-a-hash")]
+    [InlineData("extra", "unexpected")]
+    public void RejectsEvenCorrectlySignedInvalidManifest(string field, object value)
+    {
+        using var verifier = Verifier();
+        var manifest = Manifest(field, value);
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, 23));
+    }
+
+    [Fact]
+    public void RejectsDuplicateMissingWrongTypesMalformedAndRollback()
+    {
+        using var verifier = Verifier();
+        var manifest = Manifest();
+        string text = Encoding.UTF8.GetString(manifest);
+        byte[] duplicate = Encoding.UTF8.GetBytes(text[..^1] + ",\"schema\":2}");
+        var fields = Fields(); fields.Remove("serial");
+        byte[][] malformed = [duplicate, JsonSerializer.SerializeToUtf8Bytes(fields), Manifest("size", "4"), "[1]"u8.ToArray(), "{"u8.ToArray()];
+        foreach (var bytes in malformed) Assert.Throws<InvalidDataException>(() => verifier.Verify(bytes, Sign(bytes), Expected, Installed, 23));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Next, 23));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, 24));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, -1));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { ReleaseId = 124 }, Installed, 23));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { SourceCommit = new string('a', 40) }, Installed, 23));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { Installer = Expected.Installer with { Size = 5 } }, Installed, 23));
+    }
+
+    [Fact]
+    public async Task OptInStagesOnlyExactBytesThroughAllowlistedRedirect()
+    {
+        int requests = 0;
+        using var verifier = Verifier(req =>
+        {
+            requests++;
+            if (req.RequestUri == new Uri(Url))
+            {
+                var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                redirect.Headers.Location = new Uri("https://release-assets.githubusercontent.com/asset?temporary=1");
+                return redirect;
+            }
+            Assert.Equal("release-assets.githubusercontent.com", req.RequestUri!.Host);
+            return new(HttpStatusCode.OK) { Content = new ByteArrayContent(Installer) };
+        });
+        var bytes = Manifest();
+        using var destination = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => verifier.VerifyAndStageAsync(bytes, Sign(bytes), Expected, Installed, 23, destination, false));
+        Assert.Equal(0, requests);
+        var staged = await verifier.VerifyAndStageAsync(bytes, Sign(bytes), Expected, Installed, 23, destination, true);
+        Assert.Equal(2, requests);
+        Assert.Equal(Installer, destination.ToArray());
+        Assert.Equal(0, destination.Position);
+        Assert.Equal(24, staged.Serial);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task RejectsWrongHashLengthAndOriginAndClearsStage(bool wrongOrigin, bool wrongLength)
+    {
+        using var verifier = Verifier(_ => new HttpResponseMessage(HttpStatusCode.OK)
+        {
+            RequestMessage = wrongOrigin ? new HttpRequestMessage(HttpMethod.Get, "https://evil.example/asset") : null,
+            Content = new ByteArrayContent(wrongLength ? [1, 2, 3] : [1, 2, 3, 9])
+        });
+        using var destination = new MemoryStream();
+        var bytes = Manifest();
+        await Assert.ThrowsAnyAsync<Exception>(() => verifier.VerifyAndStageAsync(bytes, Sign(bytes), Expected, Installed, 23, destination, true));
+        Assert.Equal(0, destination.Length);
+    }
+
+    [Fact]
+    public async Task RejectsUntrustedRedirectCancellationOrOccupiedDestination()
+    {
+        using var verifier = Verifier(_ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.Redirect);
+            response.Headers.Location = new Uri("https://release-assets.githubusercontent.com.evil.example/setup.exe");
+            return response;
+        });
+        using var destination = new MemoryStream();
+        var bytes = Manifest(); var sig = Sign(bytes);
+        await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyAndStageAsync(bytes, sig, Expected, Installed, 23, destination, true));
+        using var cancellation = new CancellationTokenSource(); cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => verifier.VerifyAndStageAsync(bytes, sig, Expected, Installed, 23, destination, true, cancellation.Token));
+        destination.WriteByte(9);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => verifier.VerifyAndStageAsync(bytes, sig, Expected, Installed, 23, destination, true));
+        Assert.Equal(new byte[] { 9 }, destination.ToArray());
+    }
+
+    public void Dispose() => _key.Dispose();
+}
