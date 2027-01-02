@@ -12,11 +12,11 @@ public sealed class BetaInstallJournalTests
     private const string UserSid = "S-1-5-21-1-2-3-1001";
     private static string Hex(char ch, int count = 64) => new(ch, count);
     private static JournalArtifact Artifact(int version, long serial, char hash) => new($"2027.1.{version}.0", $"v2027.1.{version}.0-beta.{serial}",
-        serial, serial, Hex('a', 40), 100, Hex(hash), Hex('b'), Hex('c'), Hex('d'));
+        serial, serial, Hex('a', 40), 100, Hex(hash), Hex('b'), Hex('c'), Hex('d'),2,Hex('e'));
     private static readonly JournalArtifact Prior = Artifact(11, 23, '1'), Target = Artifact(12, 24, '2');
     private static BetaJournalState Initial(string? key = null, JournalArtifact? prior = null) => BetaInstallJournal.Initialize(InstallId, UserSid, key ?? Hex('e'), prior ?? Prior);
     private static JournalAuthorization Auth(BetaJournalState state, bool owned = false) => new(state.Revision, InstallId, UserSid, state.PinnedKeySha256,
-        true, true, true, true, true, owned ? JournalMaintenance.OwnedByTransaction : JournalMaintenance.None, owned ? state.Transaction!.Id : null);
+        true, true, true, true, true, owned ? JournalMaintenance.OwnedByTransaction : JournalMaintenance.None, owned ? state.Transaction!.Id : null, new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256));
     private static JournalObservation Observed(JournalArtifact artifact) => new(InstallId, artifact, true, true);
     private static BetaJournalState Enrolled(BetaJournalState? initial = null)
     {
@@ -74,6 +74,21 @@ public sealed class BetaInstallJournalTests
         };
         Assert.Throws<InvalidOperationException>(() => BetaInstallJournal.Stage(state, auth, Observed(Prior), Target, TxId));
         Assert.Null(state.Transaction); Assert.Equal(23, state.SerialFloor);
+    }
+
+    [Fact]
+    public void OrdinaryTransitionsCannotRotateHelperPinOrProtocol()
+    {
+        var state=Enrolled();
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.Stage(state,Auth(state) with { IndependentlyVerifiedHelperIdentity=new BetaHelperIdentity(2,Hex('f')) },Observed(Prior),Target,TxId));
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.Stage(state,Auth(state),Observed(Prior),Target with { HelperClosureSha256=Hex('f') },TxId));
+        Assert.Throws<InvalidDataException>(()=>BetaInstallJournal.Stage(state,Auth(state),Observed(Prior),Target with { HelperProtocol=3 },TxId));
+        var frame=BetaJournalCodec.EncodeInitial(Initial()); var head=BetaJournalCodec.ProposedFrameSha256(frame);
+        var initial=Initial(); // same fixed install identity; normal writer cannot mutate enrolled helper
+        Assert.Throws<InvalidDataException>(()=>BetaJournalCodec.EncodeSuccessor(new(initial,head),initial with { Revision=1,OptedIn=true,HelperClosureSha256=Hex('f'),Current=initial.Current with { HelperClosureSha256=Hex('f') } }));
+        state=Installing(Staged(state));
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.BeginRecovery(state,Auth(state,true),InstallId,Prior with { HelperClosureSha256=Hex('f') }));
+        Assert.Equal(2,state.HelperProtocol);Assert.Equal(Hex('e'),state.HelperClosureSha256);
     }
 
     [Fact]
@@ -228,7 +243,7 @@ public sealed class BetaInstallJournalTests
         string tag = $"v{version}-beta.{serial}", asset = $"Squadock-{version}-Windows-x64-UNSIGNED-BETA-Setup.exe";
         return JsonSerializer.SerializeToUtf8Bytes(new { schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64", version,
             tag, release_id = serial, serial, source_commit = Hex('a', 40), issued_utc = issued.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"), expires_utc = expires.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
-            asset, url = $"https://github.com/{GitHubUpdate.Repository}/releases/download/{tag}/{asset}", size = installer.Length, sha256 = JournalArtifact.Digest(installer), payload_closure_sha256 = Hex('d') });
+            asset, url = $"https://github.com/{GitHubUpdate.Repository}/releases/download/{tag}/{asset}", size = installer.Length, sha256 = JournalArtifact.Digest(installer), payload_closure_sha256 = Hex('d'),helper_protocol=2,helper_bundle_sha256=Hex('e') });
     }
     private static BetaReleaseIdentity Expected(string version, long serial, byte[] installer)
     {
@@ -244,7 +259,7 @@ public sealed class BetaInstallJournalTests
         byte[] manifest = Manifest(Target.Version, Target.Serial, installer, now.AddMinutes(-2), now.AddHours(1));
         byte[] signature = key.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         var release = Expected(Target.Version, Target.Serial, installer);
-        using var verifier = new SignedBetaUpdate(spki);
+        using var verifier = new SignedBetaUpdate(spki,new BetaHelperIdentity(2,Hex('e')));
         var verified = verifier.Verify(manifest, signature, release, Prior.Version, Prior.Serial);
         var target = JournalArtifact.FromVerified(verified, manifest, signature, Hex('d'));
         Assert.Equal(target, JournalArtifact.FromVerifiedManifest(verified, manifest, signature));
@@ -269,7 +284,7 @@ public sealed class BetaInstallJournalTests
         var prior = Prior with { InstallerSize = installer.Length, InstallerSha256 = JournalArtifact.Digest(installer),
             ManifestSha256 = JournalArtifact.Digest(manifest), SignatureSha256 = JournalArtifact.Digest(signature) };
         var state = Installing(Staged(Enrolled(Initial(JournalArtifact.Digest(spki), prior))));
-        using var verifier = new SignedBetaUpdate(spki);
+        using var verifier = new SignedBetaUpdate(spki,new BetaHelperIdentity(2,Hex('e')));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, signature, Expected(prior.Version, prior.Serial, installer), "2027.1.10.0", 22));
         using var recovery = new MemoryStream(installer);
         Assert.Equal(prior, await BetaJournalPackageVerification.VerifyRecordedRecoveryAsync(state, spki, manifest, signature, recovery));

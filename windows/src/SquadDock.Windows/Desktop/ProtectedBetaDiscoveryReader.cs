@@ -16,7 +16,10 @@ internal sealed record ProtectedBetaDiscoverySnapshot(Guid InstallId, long Revis
 /// in the independently authenticated protected helper.</summary>
 internal static class ProtectedBetaDiscoveryReader
 {
-    internal static ProtectedBetaDiscoverySnapshot? TryRead(ReadOnlySpan<byte> compiledPublicKeySpki)
+    internal static ProtectedBetaDiscoverySnapshot? TryRead(ReadOnlySpan<byte> compiledPublicKeySpki,CancellationToken ct=default) => TryReadCore(compiledPublicKeySpki,true,ct);
+    internal static ProtectedBetaDiscoverySnapshot? TryReadEnrollment(ReadOnlySpan<byte> compiledPublicKeySpki,CancellationToken ct=default) => TryReadCore(compiledPublicKeySpki,false,ct);
+
+    private static ProtectedBetaDiscoverySnapshot? TryReadCore(ReadOnlySpan<byte> compiledPublicKeySpki,bool requireOptIn,CancellationToken ct)
     {
         if (compiledPublicKeySpki.Length is < 1 or > 2048 || !Environment.UserInteractive ||
             !Environment.Is64BitOperatingSystem || !Environment.Is64BitProcess || !Program.VerifiedUnelevatedToken()) return null;
@@ -65,8 +68,13 @@ internal static class ProtectedBetaDiscoveryReader
             if (reader != sid) return null;
             byte[] bytes = ProtectedBetaJournalStore.ReadAnchorBytes(anchorKey.Handle);
             var anchor = ProtectedBetaJournalAnchor.Decode(bytes); anchor.MatchReader(reader);
-            var state = anchor.DiscoveryState(sid!,compiledVersion,key);
+            var state = anchor.DiscoveryState(sid!,compiledVersion,key,BetaHelperIdentity.CurrentProtocol,requireOptIn);
             if (state is null) return null;
+            // Fixed independently enrolled helper closure, not part of the app
+            // payload. QA helper explicitly disabled: never mark it ready.
+            using var helper = ProtectedHelperClosure.Probe(anchor.HelperClosureSha256,anchor.HelperProtocol,ct);
+            if (!helper.Identity.ExecutionEnabledClaim || helper.Identity.Protocol != anchor.HelperProtocol || helper.ClosureSha256 != anchor.HelperClosureSha256) return null;
+            ct.ThrowIfCancellationRequested();
             // No hidden frame access is permitted to this normal user. If a
             // crash left an older idle anchor with a new unmatched frame, the
             // protected helper MUST independently read the chain and block handoff.

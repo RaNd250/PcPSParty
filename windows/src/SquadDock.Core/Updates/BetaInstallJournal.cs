@@ -8,7 +8,7 @@ namespace SquadDock.Core.Updates;
 /// payload-closure identity. Values are trusted only when constructed by a pinned
 /// verifier and protected local installation probe, not by deserializing a request.</summary>
 public sealed record JournalArtifact(string Version, string Tag, long ReleaseId, long Serial, string SourceCommit,
-    long InstallerSize, string InstallerSha256, string ManifestSha256, string SignatureSha256, string PayloadClosureSha256)
+    long InstallerSize, string InstallerSha256, string ManifestSha256, string SignatureSha256, string PayloadClosureSha256, int HelperProtocol, string HelperClosureSha256)
 {
     /// <summary>Expected target identity from the authenticated manifest, not an observed installed closure.</summary>
     public static JournalArtifact FromVerifiedManifest(SignedBetaManifest manifest, ReadOnlySpan<byte> originalManifest,
@@ -24,7 +24,7 @@ public sealed record JournalArtifact(string Version, string Tag, long ReleaseId,
         if (originalManifest.Length is < 1 or > SignedBetaUpdate.MaxManifestBytes || originalSignature.Length is < 1 or > SignedBetaUpdate.MaxSignatureBytes)
             throw new InvalidDataException("Invalid signed identity bytes.");
         var artifact = new JournalArtifact(manifest.Version.ToString(), manifest.Tag, manifest.ReleaseId, manifest.Serial,
-            manifest.SourceCommit, manifest.Installer.Size, manifest.Sha256, Digest(originalManifest), Digest(originalSignature), independentlyVerifiedClosureSha256);
+            manifest.SourceCommit, manifest.Installer.Size, manifest.Sha256, Digest(originalManifest), Digest(originalSignature), independentlyVerifiedClosureSha256, manifest.HelperProtocol, manifest.HelperClosureSha256);
         artifact.Validate(); return artifact;
     }
 
@@ -36,7 +36,7 @@ public sealed record JournalArtifact(string Version, string Tag, long ReleaseId,
         if (Tag is null || !Regex.IsMatch(Tag, @"\Av" + Regex.Escape(version.ToString()) + @"-beta\.[1-9][0-9]{0,5}\z", RegexOptions.CultureInvariant) ||
             ReleaseId <= 0 || Serial <= 0 || SourceCommit is null || !Regex.IsMatch(SourceCommit, @"\A[0-9a-f]{40}\z", RegexOptions.CultureInvariant) || SourceCommit.All(c => c == '0') ||
             InstallerSize <= 0 || InstallerSize > GitHubUpdate.MaxInstallerBytes || !IsDigest(InstallerSha256) || !IsDigest(ManifestSha256) ||
-            !IsDigest(SignatureSha256) || !IsDigest(PayloadClosureSha256)) throw new InvalidDataException("Invalid exact journal artifact identity.");
+            !IsDigest(SignatureSha256) || !IsDigest(PayloadClosureSha256) || !new BetaHelperIdentity(HelperProtocol,HelperClosureSha256).IsValid) throw new InvalidDataException("Invalid exact journal artifact identity.");
     }
 }
 
@@ -48,14 +48,15 @@ public sealed record BetaJournalTransaction(Guid Id, JournalArtifact Previous, J
 /// <summary>Protected machine state. Persist using an authenticated machine-local
 /// store, never a caller-writable settings file. A burned serial is never lowered.</summary>
 public sealed record BetaJournalState(long Revision, Guid InstallId, string AuthorizedUserSid, string PinnedKeySha256,
-    bool OptedIn, long SerialFloor, JournalArtifact Current, JournalArtifact? HistoricalPrevious, BetaJournalTransaction? Transaction);
+    bool OptedIn, long SerialFloor, JournalArtifact Current, JournalArtifact? HistoricalPrevious, BetaJournalTransaction? Transaction,
+    int HelperProtocol, string HelperClosureSha256);
 
 /// <summary>In-process results from the future trusted helper's live token/
 /// authorization/maintenance gate. These records are decisions' inputs, not
 /// proof by themselves; never accept them from caller-controlled IPC data.</summary>
 public sealed record JournalAuthorization(long ExpectedRevision, Guid InstallId, string UserSid, string PinnedKeySha256,
     bool VerifiedSameNormalUser, bool ExplicitUacApproved, bool ElevatedTrustedHelper, bool AllClientsStopped, bool PartyInactive,
-    JournalMaintenance Maintenance, Guid? MaintenanceTransactionId);
+    JournalMaintenance Maintenance, Guid? MaintenanceTransactionId, BetaHelperIdentity IndependentlyVerifiedHelperIdentity);
 
 /// <summary>Trusted local probe, not updater metadata. Healthy means a complete
 /// verified payload closure and deterministic offline health check of this exact install.</summary>
@@ -69,29 +70,32 @@ public static class BetaInstallJournal
 {
     public static BetaJournalState Initialize(Guid installId, string userSid, string pinnedKeySha256, JournalArtifact verifiedCurrent)
     {
-        var state = new BetaJournalState(0, installId, userSid, pinnedKeySha256, false, verifiedCurrent.Serial, verifiedCurrent, null, null);
+        var state = new BetaJournalState(0, installId, userSid, pinnedKeySha256, false, verifiedCurrent.Serial, verifiedCurrent, null, null, verifiedCurrent.HelperProtocol, verifiedCurrent.HelperClosureSha256);
         Validate(state); return state;
     }
 
     internal static void Validate(BetaJournalState state)
     {
         if (state.Revision < 0 || state.InstallId == Guid.Empty || !IsCanonicalNormalUserSid(state.AuthorizedUserSid) || !JournalArtifact.IsDigest(state.PinnedKeySha256) ||
-            state.Current is null || state.SerialFloor < state.Current.Serial) throw new InvalidDataException("Invalid protected installation journal.");
+            state.Current is null || state.SerialFloor < state.Current.Serial || !new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256).IsValid || !SameHelper(state, state.Current)) throw new InvalidDataException("Invalid protected installation journal.");
         state.Current.Validate();
         if (state.HistoricalPrevious is { } history)
         {
             history.Validate();
-            if (history.Serial >= state.Current.Serial || GitHubUpdate.ParseVersion(history.Version) >= GitHubUpdate.ParseVersion(state.Current.Version))
+            if (!SameHelper(state, history) || history.Serial >= state.Current.Serial || GitHubUpdate.ParseVersion(history.Version) >= GitHubUpdate.ParseVersion(state.Current.Version))
                 throw new InvalidDataException("Invalid historical installation identity.");
         }
         if (state.Transaction is { } tx)
         {
-            if (tx.Id == Guid.Empty || tx.Previous != state.Current || tx.Target is null || tx.Target.Serial != state.SerialFloor || tx.Target.Serial <= tx.Previous.Serial ||
+            if (tx.Id == Guid.Empty || tx.Previous != state.Current || tx.Target is null || !SameHelper(state, tx.Target) || tx.Target.Serial != state.SerialFloor || tx.Target.Serial <= tx.Previous.Serial ||
                 GitHubUpdate.ParseVersion(tx.Target.Version) <= GitHubUpdate.ParseVersion(tx.Previous.Version) || !Enum.IsDefined(tx.Phase))
                 throw new InvalidDataException("Invalid protected transaction identity.");
             tx.Target.Validate();
         }
     }
+
+    private static bool SameHelper(BetaJournalState state, JournalArtifact artifact) =>
+        artifact.HelperProtocol == state.HelperProtocol && artifact.HelperClosureSha256 == state.HelperClosureSha256;
 
     // Canonical shape only; the OS token and same-user gate independently establish identity.
     public static bool IsCanonicalNormalUserSid(string? value)
@@ -106,7 +110,7 @@ public static class BetaInstallJournal
     {
         Validate(state);
         if (state.Revision != auth.ExpectedRevision || state.InstallId != auth.InstallId || state.AuthorizedUserSid != auth.UserSid ||
-            state.PinnedKeySha256 != auth.PinnedKeySha256 || !auth.VerifiedSameNormalUser || !auth.ExplicitUacApproved || !auth.ElevatedTrustedHelper ||
+            state.PinnedKeySha256 != auth.PinnedKeySha256 || auth.IndependentlyVerifiedHelperIdentity != new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256) || !auth.VerifiedSameNormalUser || !auth.ExplicitUacApproved || !auth.ElevatedTrustedHelper ||
             !auth.AllClientsStopped || !auth.PartyInactive || (requireOptIn && !state.OptedIn))
             throw new InvalidOperationException("Protected transaction authorization is unavailable or stale.");
         if (requireMaintenance ? auth.Maintenance != JournalMaintenance.OwnedByTransaction || state.Transaction is null || auth.MaintenanceTransactionId != state.Transaction.Id
@@ -137,7 +141,7 @@ public static class BetaInstallJournal
         JournalArtifact freshlyVerifiedTarget, Guid transactionId)
     {
         Authorize(state, auth, true, false); RequireObservation(state, installed, state.Current); freshlyVerifiedTarget.Validate();
-        if (state.Transaction is not null || transactionId == Guid.Empty || freshlyVerifiedTarget.Serial <= state.SerialFloor ||
+        if (state.Transaction is not null || transactionId == Guid.Empty || !SameHelper(state, freshlyVerifiedTarget) || freshlyVerifiedTarget.Serial <= state.SerialFloor ||
             GitHubUpdate.ParseVersion(freshlyVerifiedTarget.Version) <= GitHubUpdate.ParseVersion(state.Current.Version))
             throw new InvalidOperationException("Beta update is replayed, not newer, or another transaction exists.");
         // Burn serial in the protected journal before any installation side effect.
@@ -220,7 +224,7 @@ public static class BetaInstallJournal
     {
         Validate(old); Validate(next);
         if (next.Revision != checked(old.Revision + 1) || next.InstallId != old.InstallId || next.AuthorizedUserSid != old.AuthorizedUserSid ||
-            next.PinnedKeySha256 != old.PinnedKeySha256 || next.SerialFloor < old.SerialFloor)
+            next.PinnedKeySha256 != old.PinnedKeySha256 || next.HelperProtocol != old.HelperProtocol || next.HelperClosureSha256 != old.HelperClosureSha256 || next.SerialFloor < old.SerialFloor)
             throw new InvalidDataException("Invalid journal successor identity or serial.");
         // Independently check persisted state transitions, without accepting
         // purported authorization from stored/requested data.

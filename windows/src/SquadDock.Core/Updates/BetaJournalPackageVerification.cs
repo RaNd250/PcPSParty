@@ -28,7 +28,7 @@ public static class BetaJournalPackageVerification
             originalManifest.Length is < 1 or > SignedBetaUpdate.MaxManifestBytes || originalSignature.Length is < 1 or > SignedBetaUpdate.MaxSignatureBytes)
             throw new InvalidOperationException("No exact pending target to reverify.");
         byte[] manifest = originalManifest.ToArray(), signature = originalSignature.ToArray();
-        using var verifier = new SignedBetaUpdate(pinned);
+        using var verifier = new SignedBetaUpdate(pinned,new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256));
         // Stage consumed the target's serial. Permit re-verification of only that
         // pending identity by using its exact protected predecessor floor, never
         // a caller-supplied lowered floor. Every signed field and digest below
