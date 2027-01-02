@@ -146,7 +146,16 @@ jobs:
             --brew "$(brew --prefix)" --rpath "$LLVM/lib/c++" --rpath "$LLVM/lib/unwind"
           cp squaddock/LICENSE squaddock/THIRD_PARTY_NOTICES.md "$bundle/Contents/Resources/Notices/"
           cp -R squaddock/LICENSES "$bundle/Contents/Resources/Notices/project-licenses"
-          dotnet publish squaddock/macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true -o "$bundle/Contents/MacOS"
+          # Apple treats DLLs in Contents/MacOS as nested code even when
+          # they are managed PE assemblies. Embed managed assemblies in
+          # the native apphost; retain native libraries for nested signing.
+          dotnet publish squaddock/macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true \
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=false -p:DebugType=none -p:DebugSymbols=false \
+            -o "$bundle/Contents/MacOS"
+          if find "$bundle/Contents/MacOS" -maxdepth 1 -name '*.dll' | grep -q .; then
+            echo "Unexpected loose managed DLL in MacOS code directory" >&2
+            exit 1
+          fi
           cp squaddock/macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
           cp "$stage"/*.dylib "$bundle/Contents/MacOS/"
           xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
@@ -163,6 +172,14 @@ jobs:
           done
           # Local ad-hoc app signature is only for CI verification. No
           # Developer ID, hardened runtime, or notarization is asserted.
+          # Verify/sign native nested code inside-out, without --deep or
+          # disabling verification. Keep already-valid dependency signatures.
+          for library in "$bundle/Contents/MacOS/"*.dylib; do
+            if ! codesign --verify --strict "$library"; then
+              codesign --force --sign - "$library"
+              codesign --verify --strict "$library"
+            fi
+          done
           codesign --force --sign - "$bundle"
           codesign --verify --strict "$bundle"
           # Move the development bundle before loading so build paths cannot
