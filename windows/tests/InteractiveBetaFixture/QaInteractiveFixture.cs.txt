@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// GENERATED ONLY IN AN ISOLATED DISPOSABLE QA SOURCE COPY. NOT FOR DISTRIBUTION.
+using Microsoft.Win32;
+using SquadDock.Core.Updates;
+
+namespace SquadDock.Windows.Desktop;
+internal static class QaInteractiveFixture
+{
+    internal static readonly byte[] Pin=Convert.FromBase64String("@@SPKI@@");
+    internal const string Fingerprint="@@FINGERPRINT@@";
+    internal const string SourceCommit="@@COMMIT@@";
+    internal const string VersionA="2099.1.1.0",VersionB="2099.1.2.0";
+    internal const long ReleaseA=900000000000001,ReleaseB=900000000000002;
+    internal static string Root=>Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"Squadock-Interactive-QA");
+    // This source is never part of production projects. The per-build marker
+    // must be deliberately provisioned by the VM owner in protected HKLM.
+    internal static bool Enabled
+    {
+        get
+        {
+            try
+            {
+                if(!OperatingSystem.IsWindows()||!Environment.Is64BitOperatingSystem||!Environment.Is64BitProcess)return false;
+                using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+                using var bios=machine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
+                string? product=bios?.GetValue("SystemProductName") as string;
+                if(product is not ("Virtual Machine" or "VMware Virtual Platform" or "VirtualBox")&&
+                    !(product?.StartsWith("Standard PC (",StringComparison.Ordinal)??false))return false;
+                using var marker=machine.OpenSubKey(@"SOFTWARE\SquadockInteractiveQa",false);
+                if(marker is null||!ProtectedBetaStageAcl.IsProtectedRegistryParent(ProtectedBetaJournalStore.ReadRegistryAcl(marker.Handle)))return false;
+                return marker.GetValueKind("FixtureFingerprint")==RegistryValueKind.String&&
+                    marker.GetValue("FixtureFingerprint") as string==Fingerprint;
+            }
+            catch(Exception){return false;}
+        }
+    }
+}

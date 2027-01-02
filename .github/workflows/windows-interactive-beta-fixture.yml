@@ -1,0 +1,36 @@
+name: Squadock disposable interactive fixture
+on:
+  push:
+    branches:
+      - feat/windows-verified-beta-update-foundation-20270102
+    paths:
+      - 'windows/tests/InteractiveBetaFixture/**'
+      - '.github/workflows/windows-interactive-beta-fixture.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build-fixtures:
+    if: github.repository == 'RaNd250/squadock' && github.ref == 'refs/heads/feat/windows-verified-beta-update-foundation-20270102'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build exact isolated local fixtures — do not distribute
+        id: fixture
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./windows/tests/InteractiveBetaFixture/Build-InteractiveFixture.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Squadock-Interactive-VM-QA-NOT-FOR-DISTRIBUTION
+          path: ${{ steps.fixture.outputs.fixture_path }}
+          if-no-files-found: error
+          retention-days: 7

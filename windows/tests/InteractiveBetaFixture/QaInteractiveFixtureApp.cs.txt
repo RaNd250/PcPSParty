@@ -1,0 +1,69 @@
+// GENERATED ONLY IN ISOLATED QA COPY. No GUI/PSN/network paths are reachable.
+using System.Runtime.InteropServices;
+using SquadDock.Core.Updates;
+
+namespace SquadDock.Windows.Desktop;
+internal static class QaInteractiveFixtureApp
+{
+    private static bool Confirm(string message)=>MessageBoxW(IntPtr.Zero,message,"Squadock disposable interactive QA — NOT FOR DISTRIBUTION",0x00000124)==6;
+    internal static async Task<int> RunAsync(string[] args)
+    {
+        if(!QaInteractiveFixture.Enabled||args.Length!=1||!SquadDock.Windows.Program.VerifiedUnelevatedToken())return 5;
+        try
+        {
+            if(args[0] is "--qa-consent-enable" or "--qa-consent-disable")
+            {
+                bool desired=args[0]=="--qa-consent-enable";
+                if(!Confirm("Change the protected verified-update preference for this disposable QA VM?"))return 5;
+                var outcome=await WindowsBetaConsentClient.RequestAsync(QaInteractiveFixture.Pin,desired);
+                MessageBoxW(IntPtr.Zero,"Protected consent outcome: "+outcome,"Disposable QA",0x40);
+                return outcome is BetaConsentOutcome.Committed or BetaConsentOutcome.AlreadySet?0:5;
+            }
+            if(args[0]!="--qa-local-update"||!Confirm("Run the local signed A-to-B fixture update with ordinary Windows UAC? No real account or PSN session will start."))return 5;
+            using var running=new Mutex(false,@"Local\SquadDock.Windows.Running",out bool created);
+            if(!created)return 5;
+            // This QA executable is headless, never initializes account/bridge,
+            // audio, recording, WinUI or network. All other process and
+            // enrolled identity observations remain actual production adapters.
+            var runtime=WindowsBetaNormalRuntime.TryCreate(QaInteractiveFixture.Pin,()=>new BetaUpdateRunSnapshot
+            { UserOptedIn=QaInteractiveFixture.Enabled,AccountAndBridgeKnown=true,VoiceParty=BetaUpdateActivity.Clear,
+              CaptureOrRecording=BetaUpdateActivity.Clear,AppOperation=BetaUpdateActivity.Clear,Maintenance=BetaUpdateActivity.Clear });
+            if(runtime is null)return 5;
+            await using(runtime)
+            {
+                if(await runtime.Coordinator.CheckAndStageWhenIdleAsync()!=BetaCoordinatorResult.VerifiedCandidate)return 5;
+                if(!Confirm("The local exact signed fixture is verified. Request ordinary UAC now?"))return 5;
+                if(await runtime.Coordinator.HandoffWhenIdleAsync(true)!=BetaCoordinatorResult.AwaitingExitIntent)return 5;
+                if(!Confirm("Voluntarily exit this headless fixture so the protected helper can independently observe exit and update?"))return 5;
+                return await runtime.Coordinator.CompleteVoluntaryExitAsync(true)==BetaCoordinatorResult.VoluntaryExitAllowed?0:5;
+            }
+        }
+        catch(Exception){return 5;}
+    }
+
+    // The local fixture's canonical URL is an identity only. No HTTP handler,
+    // feed bypass in production, credentials, or arbitrary caller path.
+    internal static async Task<StagedBetaRelease?> DiscoverLocalAsync(bool optIn,Func<ProtectedBetaInstallState> read,Stream destination,CancellationToken ct)
+    {
+        if(!QaInteractiveFixture.Enabled||!optIn)return null;
+        var state=read();
+        if(state.Version!=QaInteractiveFixture.VersionA)return null;
+        string folder=Path.Combine(QaInteractiveFixture.Root,"B");
+        string asset="Squadock-"+QaInteractiveFixture.VersionB+"-Windows-x64-UNSIGNED-BETA-Setup.exe";
+        string tag="v"+QaInteractiveFixture.VersionB+"-beta.1";
+        byte[] ReadSmall(string name,int max)
+        {
+            using var file=new FileStream(Path.Combine(folder,name),FileMode.Open,FileAccess.Read,FileShare.Read);
+            if(file.Length is <1||file.Length>max)throw new InvalidDataException("Local fixture bounds.");
+            byte[] data=new byte[(int)file.Length];file.ReadExactly(data);return data;
+        }
+        byte[] manifest=ReadSmall("manifest.json",SignedBetaUpdate.MaxManifestBytes),sig=ReadSmall("manifest.sig",SignedBetaUpdate.MaxSignatureBytes);
+        await using var source=new FileStream(Path.Combine(folder,asset),FileMode.Open,FileAccess.Read,FileShare.Read);
+        var expected=new BetaReleaseIdentity(tag,QaInteractiveFixture.ReleaseB,QaInteractiveFixture.SourceCommit,
+            new UpdateAsset(asset,new Uri("https://github.com/"+GitHubUpdate.Repository+"/releases/download/"+tag+"/"+asset),source.Length));
+        using var verifier=new SignedBetaUpdate(QaInteractiveFixture.Pin,state.HelperIdentity);
+        var verified=await ProtectedBetaStaging.VerifyCopyAndReverifyAsync(verifier,manifest,sig,expected,read,source,destination,ct);
+        return new(expected,verified,manifest,sig);
+    }
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]private static extern int MessageBoxW(IntPtr owner,string message,string title,uint flags);
+}
