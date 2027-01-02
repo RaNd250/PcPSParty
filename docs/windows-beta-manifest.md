@@ -23,7 +23,7 @@ The existing stable channel, schema 1 and Authenticode/pinned publisher gate are
   "serial": 24,
   "source_commit": "0123456789abcdef0123456789abcdef01234567",
   "issued_utc": "2027-01-02T13:00:00Z",
-  "expires_utc": "2027-01-03T13:00:00Z",
+  "expires_utc": "2027-07-01T13:00:00Z",
   "asset": "Squadock-2027.1.12.0-Windows-x64-UNSIGNED-BETA-Setup.exe",
   "url": "https://github.com/RaNd250/squadock/releases/download/v2027.1.12.0-beta.6/Squadock-2027.1.12.0-Windows-x64-UNSIGNED-BETA-Setup.exe",
   "size": 1,
@@ -48,7 +48,7 @@ python3 scripts/sign-beta-manifest.py \
   --private-key /protected-offline-storage/project-release-key.pem \
   --expected-key-fingerprint '<independently-enrolled-lowercase-64-hex-SPKI-fingerprint>' \
   --previous-version 2027.1.11.0 --previous-serial 23 --serial 24 \
-  --issued-utc 2027-01-02T13:00:00Z --expires-utc 2027-01-03T13:00:00Z \
+  --issued-utc 2027-01-02T13:00:00Z --expires-utc 2027-07-01T13:00:00Z \
   --output /verified-artifacts/beta6-signed-manifest
 ```
 

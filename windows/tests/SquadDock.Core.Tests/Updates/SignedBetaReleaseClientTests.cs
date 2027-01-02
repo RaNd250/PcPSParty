@@ -218,9 +218,27 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
             throw new InvalidOperationException("Unexpected metadata URL.");
         }, _ => { installs++; return Content(Installer); });
         using var output = new MemoryStream();
-        await Assert.ThrowsAnyAsync<Exception>(() => client.DiscoverAndStageAsync(true, () => State, output));
+        Func<Task> stage = () => client.DiscoverAndStageAsync(true, () => State, output);
+        if (failure is "signature" or "manifest-digest") await Assert.ThrowsAsync<CryptographicException>(stage);
+        else if (failure == "metadata-redirect") await Assert.ThrowsAsync<HttpRequestException>(stage);
+        else await Assert.ThrowsAsync<InvalidDataException>(stage);
         Assert.Equal(0, installs);
         Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task OversizeListingAndDuplicateReleaseIdentityFailWithoutAssetRequests()
+    {
+        var manifest = SignedManifest(); var signature = Sign(manifest);
+        foreach (byte[] reply in new byte[][] { new byte[2 * 1024 * 1024 + 1], Json(new[] { Release(manifest, signature), Release(manifest, signature) }) })
+        {
+            int requests = 0;
+            using var client = Client(req => { requests++; return Content(reply); }, _ => throw new InvalidOperationException("Unexpected installer."));
+            using var output = new MemoryStream();
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.DiscoverAndStageAsync(true, () => State, output));
+            Assert.Equal(1, requests);
+            Assert.Equal(0, output.Length);
+        }
     }
 
     [Fact]
