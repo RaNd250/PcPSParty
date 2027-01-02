@@ -1,6 +1,19 @@
 # Squadock
 
-An independent open-source Windows companion for PlayStation parties. Squadock is not affiliated with or endorsed by Sony Interactive Entertainment.
+An independent open-source desktop companion for PlayStation parties. A public Windows beta is available; a macOS Apple Silicon development beta/preview is in progress. Squadock is not affiliated with or endorsed by Sony Interactive Entertainment.
+
+## Platforms
+
+| Platform | Status |
+| --- | --- |
+| Windows x64 | [Public Beta 4](https://github.com/RaNd250/squadock/releases/tag/v2027.1.10.0-beta.4) — installer and portable ZIP available below. |
+| macOS 15+ (Apple Silicon / ARM64) | [Development beta/preview](https://github.com/RaNd250/squadock/pull/33) — CI-tested foundation; not a public download or live PSN client yet. |
+
+## macOS (development beta/preview)
+
+The Apple Silicon port is being developed in [draft PR #33](https://github.com/RaNd250/squadock/pull/33), using the shared managed core and a responsive Avalonia desktop UI. The [verified ARM64 CI run](https://github.com/RaNd250/squadock/actions/runs/53241888909) passed 309 managed tests, native offline tests and relocatable app-bundle diagnostics, including synthetic Keychain and CoreAudio checks. The development bundle uses ad-hoc signing; it is not a distributed, notarized beta.
+
+Live PSN login, invitations, conversations and party voice are not enabled or verified in this macOS preview. Secure transport integration, physical Mac QA, license review, Developer ID signing and notarization are still pending. Follow the draft PR for development progress; no macOS installer or download is published at this time.
 
 ## Windows beta
 
@@ -19,7 +32,7 @@ A checksum verifies file integrity, not publisher identity. Builds through 2027.
 
 Project site: [squadock.cc](https://squadock.cc/). See [Windows installer instructions](docs/windows-installer.md), [changelog](CHANGELOG.md), [privacy](docs/privacy.md) and [roadmap](docs/roadmap.md).
 
-## Current capabilities and limits
+## Windows beta capabilities and limits
 
 - Existing native PSN code-approval flow, friends and invitations, party creation/join/leave, voice playback and explicitly enabled microphone, local audio devices and volume.
 - Responsive Account & Login, Party & Friends, Settings and Conversation; app-owned overlay, tray controls and local history. Avatar/profile details appear only if the existing bridge supplies valid provider data, otherwise initials or truthful fallback.
