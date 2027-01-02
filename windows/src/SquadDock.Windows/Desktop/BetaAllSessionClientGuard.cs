@@ -9,14 +9,9 @@ namespace SquadDock.Windows.Desktop;
 /// maintenance. Never inspect or kill unrelated process contents. Other helper
 /// processes deny maintenance; only an independently held current helper may
 /// be excluded. Enumeration error, truncation or unknown filename fails closed.</summary>
-internal static class BetaAllSessionClientGuard
+internal static partial class BetaAllSessionClientGuard
 {
     internal static bool IsClear(uint? exactVerifiedCurrentHelperPid=null)=>IsClearCore(exactVerifiedCurrentHelperPid,null);
-    internal static bool IsClearWithExactHealth(uint helperPid,BetaPipeProcessProof.NormalHealthToken owner,SafeProcessHandle child)
-    {
-        uint? id=owner.VerifyExactSuspendedChild(child);
-        return id is not null&&IsClearCore(helperPid,id)&&owner.VerifyExactSuspendedChild(child)==id;
-    }
     private static bool IsClearCore(uint? exactVerifiedCurrentHelperPid,uint? exactVerifiedSuspendedHealthPid)
     {
         if(!OperatingSystem.IsWindows()) return false;
@@ -42,7 +37,11 @@ internal static class BetaAllSessionClientGuard
         if(string.IsNullOrWhiteSpace(name) || name.Length>=259) return false;
         if(name.Equals("Squadock.Windows.exe",StringComparison.OrdinalIgnoreCase))
             return pid!=0 && exactVerifiedSuspendedHealthPid==pid;
-        if(name.Equals("SquadDock.exe",StringComparison.OrdinalIgnoreCase)||name.Equals("PcPSParty.exe",StringComparison.OrdinalIgnoreCase))return false;
+        // Historical two-d image is distinct even ignoring case. No
+        // health/helper exception is ever permitted for legacy clients.
+        if(name.Equals("SquadDock.Windows.exe",StringComparison.OrdinalIgnoreCase) ||
+           name.Equals("SquadDock.exe",StringComparison.OrdinalIgnoreCase) ||
+           name.Equals("PcPSParty.exe",StringComparison.OrdinalIgnoreCase)) return false;
         if(name.Equals("Squadock.UpdateHelper.exe",StringComparison.OrdinalIgnoreCase))
             return pid!=0 && exactVerifiedCurrentHelperPid==pid;
         return true;

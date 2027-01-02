@@ -36,6 +36,7 @@
     <Compile Include="..\SquadDock.Windows\Desktop\BetaAuthenticatedPipe.cs" Link="Desktop\BetaAuthenticatedPipe.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeNative.cs" Link="Desktop\BetaPipeNative.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaWindowsMaintenanceLease.cs" Link="Desktop\BetaWindowsMaintenanceLease.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\BetaAllSessionClientGuard.Health.cs" Link="Desktop\BetaAllSessionClientGuard.Health.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaAllSessionClientGuard.cs" Link="Desktop\BetaAllSessionClientGuard.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaTransactionMaintenance.cs" Link="Desktop\BetaTransactionMaintenance.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeProcessProof.Health.cs" Link="Desktop\BetaPipeProcessProof.Health.cs" />

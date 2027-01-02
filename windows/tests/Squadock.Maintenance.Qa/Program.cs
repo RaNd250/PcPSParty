@@ -37,7 +37,10 @@ static void ContentionDenied()
     Require(refused,"exclusive acquisition denied");
 }
 Require(BetaAllSessionClientGuard.Allows(42,"other.exe",null),"nonmatching process allowed");
-Require(!BetaAllSessionClientGuard.Allows(42,"SquadDock.Windows.exe",42),"app cannot be exempted by PID");
+Require(!BetaAllSessionClientGuard.Allows(42,"SquadDock.Windows.exe",42,42),"legacy two-d app cannot be exempted by helper or health PID");
+Require(!BetaAllSessionClientGuard.Allows(42,"Squadock.Windows.exe",42),"current one-d app cannot be exempted by helper PID");
+Require(!BetaAllSessionClientGuard.Allows(42,"SquadDock.exe",42,42),"legacy app cannot be exempted");
+Require(!BetaAllSessionClientGuard.Allows(42,"PcPSParty.exe",42,42),"old prototype cannot be exempted");
 Require(!BetaAllSessionClientGuard.Allows(42,"Squadock.UpdateHelper.exe",null),"other helper blocks");
 Require(BetaAllSessionClientGuard.Allows(42,"Squadock.UpdateHelper.exe",42),"exact separately verified helper PID permitted");
 Require(!BetaAllSessionClientGuard.Allows(42,null,null),"unknown basename blocks");
