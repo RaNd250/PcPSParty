@@ -147,6 +147,63 @@ Only a separately provisioned disposable VM can execute test dispatch.
         & python.exe scripts/build-payload-inventory.py $helper --kind helper
         if($LASTEXITCODE){throw 'QA helper inventory failed.'}
         $helperHash=(Get-FileHash (Join-Path $helper 'HELPER-FILES.SHA256')).Hash.ToLowerInvariant()
+        function ImportReviewedNativeForFixture([string]$publish,[string]$slot){
+            # Original checked-out repository provides the real git source
+            # identity required by the unchanged reviewed importer. The
+            # isolated QA archive remains free of .git and credentials.
+            if((git -C $repo rev-parse HEAD).Trim() -cne $commit -or $LASTEXITCODE){throw 'Native checkout head changed.'}
+            $paths=@('native/chiaki-party','windows/legal/native','windows/packaging/import-native-bundle.ps1','windows/packaging/native-bundle-pin.json')
+            git -C $repo diff --exit-code HEAD -- @paths
+            if($LASTEXITCODE){throw 'Reviewed native checkout content changed.'}
+            $tracked=@(git -C $repo ls-tree -r $commit -- @paths)
+            if($LASTEXITCODE -or $tracked.Count -lt 1){throw 'Exact reviewed native tree unavailable.'}
+            $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            foreach($row in $tracked){
+                if($row -cnotmatch '^100(?:644|755) blob ([0-9a-f]{40})\t([A-Za-z0-9._+/-]+)$'){throw 'Unexpected native reviewed git member.'}
+                $expected=$Matches[1];$relative=$Matches[2]
+                if(!$seen.Add($relative)){throw 'Duplicate native reviewed git path.'}
+                $archivePath=Join-Path $src $relative
+                $checkoutPath=Join-Path $repo $relative
+                foreach($itemPath in @($archivePath,$checkoutPath)){
+                    $item=Get-Item -LiteralPath $itemPath -Force
+                    if($item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){throw 'Nonordinary reviewed native path.'}
+                }
+                # git archive bytes match actual tracked blob with no filters.
+                # Original Windows checkout may apply declared EOL conversion;
+                # use Git's path-filtered hash for its canonical blob identity.
+                $archiveBlob=(git -C $repo hash-object --no-filters -- $archivePath).Trim()
+                if($LASTEXITCODE -or $archiveBlob -cne $expected){throw "Native archived bytes differ: $relative"}
+                $checkoutBlob=(git -C $repo hash-object "--path=$relative" -- $checkoutPath).Trim()
+                if($LASTEXITCODE -or $checkoutBlob -cne $expected){throw "Native checked-out bytes differ: $relative"}
+                # Licensing companions are explicitly -text protected by git
+                # attributes; enforce exact raw bytes too. Importer rechecks
+                # each independently pinned SHA256 before copying.
+                if($relative.StartsWith('windows/legal/native/',[StringComparison]::Ordinal) -and
+                    (Get-FileHash -LiteralPath $archivePath).Hash -cne (Get-FileHash -LiteralPath $checkoutPath).Hash){throw 'Native companion raw bytes differ.'}
+            }
+            foreach($directory in @('native/chiaki-party','windows/legal/native')){
+                $archiveMembers=@(Get-ChildItem -LiteralPath (Join-Path $src $directory) -File -Recurse -Force)
+                $count=@($seen|Where-Object {$_.StartsWith($directory+'/',[StringComparison]::Ordinal)}).Count
+                if($archiveMembers.Count -ne $count){throw 'Unexpected archived native tree members.'}
+            }
+            $pinPath=Join-Path $src 'windows/packaging/native-bundle-pin.json'
+            $nativePin=Get-Content -LiteralPath $pinPath -Raw|ConvertFrom-Json
+            $tree=(git -C $repo rev-parse 'HEAD:native/chiaki-party').Trim()
+            if($LASTEXITCODE -or $tree -cne $nativePin.sourceTree){throw 'Reviewed native source tree hash differs.'}
+            $priorTemp=$env:RUNNER_TEMP
+            $nativeTemp=Join-Path $root ('native-'+$slot)
+            New-Item -ItemType Directory -Path $nativeTemp|Out-Null
+            Push-Location $repo
+            try {
+                $env:RUNNER_TEMP=$nativeTemp
+                & (Join-Path $repo 'windows/packaging/import-native-bundle.ps1') -PinFile $pinPath -PublishDirectory $publish
+            } finally {
+                $env:RUNNER_TEMP=$priorTemp
+                Pop-Location
+            }
+            if((Get-FileHash -LiteralPath (Join-Path $publish 'BRIDGE-PIN.json')).Hash -cne (Get-FileHash -LiteralPath $pinPath).Hash){throw 'Copied native pin bytes differ.'}
+            Write-Host "Verified exact archived native source tree $tree for fixture $slot."
+        }
         $versions=@([ordered]@{slot='A';version='2099.1.1.0';release=900000000000001L;serial=1L},[ordered]@{slot='B';version='2099.1.2.0';release=900000000000002L;serial=2L})
         foreach($row in $versions){
             $slot=$row.slot;$version=$row.version
@@ -174,7 +231,7 @@ Commit: $commit
 Fixture fingerprint: $fingerprint
 Synthetic local fixture; no real release/tag. Explicit offline VM test UI only.
 "@ | Set-Content -LiteralPath (Join-Path $publish 'BUILD-INFO.txt') -Encoding utf8NoBOM
-            & ./windows/packaging/import-native-bundle.ps1 -PinFile 'windows/packaging/native-bundle-pin.json' -PublishDirectory $publish
+            ImportReviewedNativeForFixture $publish $slot
             Copy-Item -LiteralPath THIRD_PARTY_NOTICES.md,windows/legal/NAudio-LICENSE.txt,LICENSE,CHANGELOG.md,windows/legal/InnoSetup-LICENSE.txt -Destination $publish
             Copy-Item -LiteralPath LICENSES/MIT.txt -Destination (Join-Path $publish 'SquadDock-historical-MIT.txt')
             Copy-Item -LiteralPath docs/privacy.md -Destination (Join-Path $publish 'PRIVACY.md')
