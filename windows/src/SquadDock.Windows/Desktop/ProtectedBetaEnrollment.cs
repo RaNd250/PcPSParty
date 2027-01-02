@@ -405,17 +405,26 @@ internal static class ProtectedBetaEnrollment
                 throw new UnauthorizedAccessException("Exact installed elevated helper proof changed.");
             if(_disposed||!NativeOwner(_sid,_session,_normal)||!_marker.VerifyOwned()||auth.InstallId!=TransactionId||auth.UserSid!=_sid||
                 !auth.VerifiedSameNormalOwner||!auth.ExplicitLifecycleApproval||!auth.ExplicitUacApproved||!auth.ElevatedTrustedBootstrap||
-                !auth.AllClientsStopped||(_elevatedHelper is null&&(!auth.HelperNotRunning||!auth.NoHelperHandlesHeld))||
-                !auth.ExclusiveBootstrapMaintenanceOwned)
+                (_elevatedHelper is null&&(!auth.HelperNotRunning||!auth.NoHelperHandlesHeld)))
                 throw new UnauthorizedAccessException("Live independently authenticated manual owner approval changed.");
+            // Marker and process-exclusion facts belong to this adapter, not
+            // the interactive host callback. Do not accept or require its
+            // assertions for facts only our acquired handle can establish.
             if(BetaTransactionMaintenance.Active(BetaTransactionMaintenance.MachineInstallerMarker)||
                 BetaTransactionMaintenance.Active(@"Global\SquadDock.Windows.Maintenance")||
                 BetaTransactionMaintenance.Active(@"Local\SquadDock.Windows.Maintenance")||
                 BetaTransactionMaintenance.Active(@"Local\SquadDock.Windows.Running"))
                 throw new UnauthorizedAccessException("App/installer still active.");
-            return auth;
+            if(!_marker.VerifyOwned())throw new UnauthorizedAccessException("Owned bootstrap marker changed.");
+            return auth with { ExclusiveBootstrapMaintenanceOwned=true, AllClientsStopped=false };
         }
-        internal HelperLifecycleAuthority Observe(){var a=RequireAuthority();if(!BetaAllSessionClientGuard.IsClear(_elevatedHelper is null?null:checked((uint)Environment.ProcessId)))throw new UnauthorizedAccessException("App/helper session remains active.");return a;}
+        internal HelperLifecycleAuthority Observe()
+        {
+            var a=RequireAuthority();
+            if(!BetaAllSessionClientGuard.IsClear(_elevatedHelper is null?null:checked((uint)Environment.ProcessId))||!_marker.VerifyOwned())
+                throw new UnauthorizedAccessException("App/helper session remains active or marker changed.");
+            return a with { AllClientsStopped=true };
+        }
         internal void RequireIdle()=>_=Observe();
         internal JournalAuthorization Authorization(BetaJournalState state)
         {
@@ -425,7 +434,18 @@ internal static class ProtectedBetaEnrollment
         }
         public Task<bool> VerifyOwnedAsync(CancellationToken ct){ct.ThrowIfCancellationRequested();RequireIdle();return Task.FromResult(true);}
         public bool VerifyForExactHealthProcess(BetaPipeProcessProof.NormalHealthToken owner,SafeProcessHandle child)
-        {try{_=RequireAuthority();return _elevatedHelper is not null&&ReferenceEquals(owner,_normal)&&BetaAllSessionClientGuard.IsClearWithExactHealth(checked((uint)Environment.ProcessId),owner,child)&&_marker.VerifyOwned();}catch(Exception){return false;}}
+        {
+            try
+            {
+                _=RequireAuthority();
+                // Only the actual verified suspended normal health child and
+                // exact held current helper are exceptions to all-session
+                // exclusion. This does not publish an idle lifecycle observation.
+                return _elevatedHelper is not null&&ReferenceEquals(owner,_normal)&&
+                    BetaAllSessionClientGuard.IsClearWithExactHealth(checked((uint)Environment.ProcessId),owner,child)&&_marker.VerifyOwned();
+            }
+            catch(Exception){return false;}
+        }
         public ValueTask DisposeAsync(){if(!_disposed){_disposed=true;_marker.Dispose();_elevatedHelper?.Dispose();}return ValueTask.CompletedTask;}
     }
 

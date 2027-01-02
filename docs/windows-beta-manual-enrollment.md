@@ -16,3 +16,21 @@ A separately approved same-owner manual UAC action with exact idle protected jou
 ## Qualification limits
 
 The adapter is linked into the disabled helper for compile verification only. No production dispatch, key, machine enrollment, external executable or test against a user's installation. The existing native disposable QA verifies related protected journal/stage/job/retained components; the full interactive same-owner bootstrap/UAC/normal health path still needs its own real Windows qualification. Synthetic ACL self-test is available in this adapter for that guarded harness.
+
+The bootstrap host reports explicit authenticated owner/approval/elevation and,
+for the helper-only installer or removal, no foreign helper/held handles. It does
+not attest the transaction marker or all-session idle state: those are derived
+only inside the adapter from the actually acquired verified marker and actual
+kernel process guard, including the narrow exact suspended health child exception.
+
+A first-phase manual installer still needs an independently reviewed bootstrap
+host/normal launcher transport. Capture the normal token from the original held
+normal installed app process via a verified kernel local pipe peer (or an
+equivalent independently verified actual launch context), then observe normal
+peer voluntary exit before acquiring the marker. The reviewed installer must be
+the actual UAC-launched binary authenticated by its original normal launcher and
+independently reviewed exact closure/fingerprint. A normal app's ordinary update
+peer proof cannot authenticate a nonexistent installed helper, and a generic
+elevated shell, environment variable, numeric PID or caller-created token is not
+a substitute. This bridge remains a separate interactive host qualification
+gate; the adapter does not invent or bypass it.
