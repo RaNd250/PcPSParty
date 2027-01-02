@@ -1,5 +1,9 @@
 # Squadock changelog
 
+## 2027.1.12.0 — Next Windows beta (unreleased)
+
+- Add an optional Support Squadock link to Settings → About & support. Opens the project’s public Buy Me a Coffee page only when clicked; no in-app payments, startup prompts or paid features.
+
 ## 2027.1.11.0 — [Windows Beta 5 (published, unsigned)](https://github.com/RaNd250/squadock/releases/tag/v2027.1.11.0-beta.5)
 
 - Check public Windows releases (including betas) asynchronously at startup by default. Display a dismissible notice and open only the verified canonical GitHub release page when explicitly clicked. Persist opt-out in Settings; do not make a startup request when disabled. No asset downloads, silent installations or untrusted updates; signed stable staging remains independently gated.

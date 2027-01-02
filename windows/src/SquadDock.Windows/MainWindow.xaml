@@ -243,7 +243,7 @@
                 </ScrollViewer>
 
                 <!-- Settings -->
-                <ScrollViewer x:Name="SettingsPanel" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+                <ScrollViewer x:Name="SettingsPanel" AutomationProperties.Name="Settings content" Visibility="Collapsed" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
                 <StackPanel Spacing="8" Padding="12">
                     <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
                     <TextBlock TextWrapping="Wrap"
@@ -299,6 +299,14 @@
                             <ListView x:Name="HistoryList" MaxHeight="260" SelectionMode="None">
                                 <ListView.ItemTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" Padding="3"/></DataTemplate></ListView.ItemTemplate>
                             </ListView>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource PartyCardStyle}">
+                        <StackPanel Spacing="8">
+                            <TextBlock Text="About &amp; support" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock Text="Squadock is free and open source. Optional donations support development; no features require payment. Opens an external website." TextWrapping="Wrap" Opacity="0.8" />
+                            <Button Content="Support Squadock" Click="OpenSupport_Click" />
+                            <TextBlock x:Name="SupportStatusText" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
                         </StackPanel>
                     </Border>
                 </StackPanel>

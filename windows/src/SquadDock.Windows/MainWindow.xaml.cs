@@ -283,6 +283,27 @@ public sealed partial class MainWindow : Window
 #endif
     }
 
+    private async void OpenSupport_Click(object sender, RoutedEventArgs e)
+    {
+        if (_windowClosed) return;
+        // Fixed public URL, no PSN/session data or payment processing in the app.
+        var uri = new Uri("https://buymeacoffee.com/squadock");
+#if SQUADDOCK_QA_FIXTURE
+        SupportStatusText.Text = $"Support page selected: {uri.AbsoluteUri} (fixture; not opened).";
+        await Task.CompletedTask;
+#else
+        try
+        {
+            if (!await global::Windows.System.Launcher.LaunchUriAsync(uri) && !_windowClosed)
+                SupportStatusText.Text = "Could not open support page.";
+        }
+        catch (Exception)
+        {
+            if (!_windowClosed) SupportStatusText.Text = "Could not open support page.";
+        }
+#endif
+    }
+
     public void InitializeTray()
     {
         try
