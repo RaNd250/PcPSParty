@@ -13,7 +13,7 @@ namespace SquadDock.Windows.Desktop;
 /// <summary>UNWIRED future beta pipe peer proof. The caller must pass the actual
 /// expected process handle from its authorized launch context, not open a PID
 /// obtained from IPC. All queries are read-only; denial fails closed.</summary>
-internal sealed class BetaPipeProcessProof : IDisposable
+internal sealed partial class BetaPipeProcessProof : IDisposable
 {
     private const string InstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1";
     private const string AdminSid = "S-1-5-32-544", SystemSid = "S-1-5-18";
@@ -211,8 +211,10 @@ internal sealed class BetaPipeProcessProof : IDisposable
     {
         const uint tokenQuery=8;
         if (!OpenProcessToken(process,tokenQuery,out SafeAccessTokenHandle token)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        using(token)
-        {
+        using(token) return ObserveToken(token);
+    }
+    private static BetaPipePeerObservation ObserveToken(SafeAccessTokenHandle token)
+    {
             int type=ReadTokenInt(token,8), session=ReadTokenInt(token,12), elevated=ReadTokenInt(token,20), container=ReadTokenInt(token,29);
             if(session<0 || elevated is not (0 or 1) || container is not (0 or 1)) throw new UnauthorizedAccessException("Unknown process token role.");
             // Read only TOKEN_QUERY on the primary process token. No duplication
@@ -228,7 +230,6 @@ internal sealed class BetaPipeProcessProof : IDisposable
                 NotServiceOrSystem=!service, NotAppContainer=container==0, Elevated=elevated==1,
                 AdministratorEnabled=Enabled(AdminSid)
             };
-        }
     }
     private static string ReadTokenUser(SafeAccessTokenHandle token)
     {

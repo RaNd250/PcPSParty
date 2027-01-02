@@ -37,6 +37,7 @@
     <Compile Include="..\SquadDock.Windows\Desktop\BetaWindowsMaintenanceLease.cs" Link="Desktop\BetaWindowsMaintenanceLease.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaAllSessionClientGuard.cs" Link="Desktop\BetaAllSessionClientGuard.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaTransactionMaintenance.cs" Link="Desktop\BetaTransactionMaintenance.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeProcessProof.Health.cs" Link="Desktop\BetaPipeProcessProof.Health.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeProcessProof.cs" Link="Desktop\BetaPipeProcessProof.cs" />
   </ItemGroup>
 </Project>
