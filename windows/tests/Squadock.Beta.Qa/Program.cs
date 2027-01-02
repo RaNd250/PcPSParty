@@ -139,7 +139,17 @@ internal static class Program
             {
                 var current=BetaJournalCommit.Read(store);
                 Require(current==firstHead,"Exact enrolled initial frame and anchor.");
-                Refuse(()=>{using var other=ProtectedBetaJournalStore.OpenExisting();},"exclusive journal writer lock");
+                // Native CreateFileW deliberately fails with ERROR_SHARING_VIOLATION or
+                // ERROR_LOCK_VIOLATION when another writer owns the fixed lock.
+                // Accept ONLY these Win32 codes at this precise probe; ACL,
+                // pathname, journal and unrelated native failures must surface.
+                try
+                {
+                    using var other=ProtectedBetaJournalStore.OpenExisting();
+                    throw new InvalidOperationException("Unexpected second protected journal writer.");
+                }
+                catch(Win32Exception ex) when(ex.NativeErrorCode is 32 or 33)
+                { Check("exclusive journal writer lock"); }
                 Check("protected anchor and canonical journal read");
                 var normal=Native.RestrictedToken();
                 using(normal)
