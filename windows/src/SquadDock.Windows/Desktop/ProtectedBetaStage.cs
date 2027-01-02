@@ -249,17 +249,17 @@ internal sealed class ProtectedBetaStage : IDisposable
         VerifyDirectoryIdentity(candidate.Handle,candidate.Path,candidate.Identity);
         if(!ProtectedBetaStageAcl.IsExactStage(ReadAcl(candidate.Handle)))throw new UnauthorizedAccessException("Candidate directory ACL changed.");
     }
-    private static void VerifyDirectoryIdentity(SafeFileHandle handle,string path,NativeFileId identity)
+    internal static void VerifyDirectoryIdentity(SafeFileHandle handle,string path,NativeFileId identity)
     {
         if(handle.IsClosed||handle.IsInvalid||GetFileType(handle)!=1||!GetFileInformationByHandle(handle,out var info)||(info.Attributes&0x450)!=0x10||!ReadIdentity(handle).Equals(identity))
             throw new UnauthorizedAccessException("Protected directory identity changed.");
         VerifyFinalPath(handle,path,directory:true);
     }
-    private static void VerifyExactFile(SafeFileHandle handle,string path,NativeFileId identity)
+    internal static void VerifyExactFile(SafeFileHandle handle,string path,NativeFileId identity)
     {
         VerifyProtectedFile(handle,path);if(!ReadIdentity(handle).Equals(identity))throw new UnauthorizedAccessException("Protected installer identity changed.");
     }
-    private static NativeFileId ReadIdentity(SafeFileHandle handle)
+    internal static NativeFileId ReadIdentity(SafeFileHandle handle)
     {
         if(!GetFileInformationByHandleEx(handle,18 /* FileIdInfo */,out NativeFileId id,(uint)Marshal.SizeOf<NativeFileId>()))
             throw new Win32Exception(Marshal.GetLastWin32Error(),"Full protected file identifier unavailable.");
@@ -430,7 +430,7 @@ internal sealed class ProtectedBetaStage : IDisposable
         finally { _ = LocalFree(descriptor); }
     }
 
-    private static void CreateProtectedDirectory(string path)
+    internal static void CreateProtectedDirectory(string path)
     {
         // Apply the protected ACL atomically at creation, not after a writable
         // directory already exists. ERROR_ALREADY_EXISTS is a hard failure.
@@ -462,7 +462,7 @@ internal sealed class ProtectedBetaStage : IDisposable
     }
 
     [StructLayout(LayoutKind.Sequential)]
-    private struct NativeFileId { public ulong VolumeSerial, IdLow, IdHigh; }
+    internal struct NativeFileId { public ulong VolumeSerial, IdLow, IdHigh; }
     [StructLayout(LayoutKind.Sequential)]
     private struct FileDisposition { public byte DeleteFile; }
     [StructLayout(LayoutKind.Sequential)]

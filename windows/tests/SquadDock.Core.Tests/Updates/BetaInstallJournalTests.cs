@@ -286,6 +286,13 @@ public sealed class BetaInstallJournalTests
         var state = Installing(Staged(Enrolled(Initial(JournalArtifact.Digest(spki), prior))));
         using var verifier = new SignedBetaUpdate(spki,new BetaHelperIdentity(2,Hex('e')));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, signature, Expected(prior.Version, prior.Serial, installer), "2027.1.10.0", 22));
+        var idle=Enrolled(Initial(JournalArtifact.Digest(spki),prior));
+        using var retained=new MemoryStream(installer);
+        Assert.Equal(prior,await BetaJournalPackageVerification.VerifyRetainedPreviousAsync(idle,spki,manifest,signature,retained));
+        retained.Position=0;
+        await Assert.ThrowsAsync<InvalidOperationException>(()=>BetaJournalPackageVerification.VerifyRecordedRecoveryAsync(idle,spki,manifest,signature,retained));
+        retained.Position=0;
+        await Assert.ThrowsAsync<CryptographicException>(()=>BetaJournalPackageVerification.VerifyRetainedPreviousAsync(idle,spki,manifest.Append((byte)0).ToArray(),signature,retained));
         using var recovery = new MemoryStream(installer);
         Assert.Equal(prior, await BetaJournalPackageVerification.VerifyRecordedRecoveryAsync(state, spki, manifest, signature, recovery));
         using var tampered = new MemoryStream([7, 8]);

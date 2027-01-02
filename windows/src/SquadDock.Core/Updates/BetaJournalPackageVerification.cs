@@ -44,13 +44,37 @@ public static class BetaJournalPackageVerification
         Stream recoveryBytes, CancellationToken ct = default)
     {
         VerifyPin(state, installedPinnedSpki.Span);
-        if (state.Transaction is not { Phase: BetaJournalPhase.Installing or BetaJournalPhase.VerifiedInstalled or BetaJournalPhase.RollbackRecovery } tx ||
-            !recoveryBytes.CanRead || originalManifest.Length is < 1 or > SignedBetaUpdate.MaxManifestBytes ||
-            originalSignature.Length is < 1 or > SignedBetaUpdate.MaxSignatureBytes)
+        if (state.Transaction is not { Phase: BetaJournalPhase.Installing or BetaJournalPhase.VerifiedInstalled or BetaJournalPhase.RollbackRecovery } tx)
             throw new InvalidOperationException("No authenticated historical recovery package is authorized by the pending transaction.");
-        byte[] manifest = originalManifest.ToArray(), signature = originalSignature.ToArray(), spki = installedPinnedSpki.ToArray();
-        VerifyPin(state, spki);
-        var prior = tx.Previous;
+        return await VerifyExactRecordedBytesAsync(state,tx.Previous,installedPinnedSpki,originalManifest,originalSignature,recoveryBytes,ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Prove exact retained current material before future update. No execution authorization.</summary>
+    public static Task<JournalArtifact> VerifyRetainedPreviousAsync(BetaJournalState state,
+        ReadOnlyMemory<byte> installedPinnedSpki,ReadOnlyMemory<byte> originalManifest,ReadOnlyMemory<byte> originalSignature,
+        Stream retainedBytes,CancellationToken ct=default)
+    {
+        VerifyPin(state,installedPinnedSpki.Span);
+        return VerifyExactRecordedBytesAsync(state,state.Transaction?.Previous??state.Current,installedPinnedSpki,originalManifest,originalSignature,retainedBytes,ct);
+    }
+
+    /// <summary>Prove exact pending target retained as future recovery material. Requires still-valid signed release.</summary>
+    public static async Task<JournalArtifact> VerifyRetainedTargetAsync(BetaJournalState state,ReadOnlyMemory<byte> installedPinnedSpki,
+        ReadOnlyMemory<byte> originalManifest,ReadOnlyMemory<byte> originalSignature,BetaReleaseIdentity expected,Stream retainedBytes,CancellationToken ct=default)
+    {
+        var artifact=ReverifyPendingTarget(state,installedPinnedSpki.Span,originalManifest.Span,originalSignature.Span,expected,state.Transaction?.Target.PayloadClosureSha256??string.Empty);
+        return await VerifyExactRecordedBytesAsync(state,artifact,installedPinnedSpki,originalManifest,originalSignature,retainedBytes,ct).ConfigureAwait(false);
+    }
+
+    private static async Task<JournalArtifact> VerifyExactRecordedBytesAsync(BetaJournalState state,JournalArtifact prior,
+        ReadOnlyMemory<byte> installedPinnedSpki,ReadOnlyMemory<byte> originalManifest,ReadOnlyMemory<byte> originalSignature,
+        Stream recoveryBytes,CancellationToken ct)
+    {
+        VerifyPin(state,installedPinnedSpki.Span);
+        if(!recoveryBytes.CanRead||originalManifest.Length is <1 or >SignedBetaUpdate.MaxManifestBytes||originalSignature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes)
+            throw new InvalidOperationException("Invalid recorded retained package bounds.");
+        byte[] manifest=originalManifest.ToArray(), signature=originalSignature.ToArray(), spki=installedPinnedSpki.ToArray();
+        VerifyPin(state,spki);
         if (JournalArtifact.Digest(manifest) != prior.ManifestSha256 || JournalArtifact.Digest(signature) != prior.SignatureSha256)
             throw new CryptographicException("Recovery metadata differs from the exact previously installed recorded identity.");
         // Reauthenticate the EXACT historical signed bytes recorded during the
