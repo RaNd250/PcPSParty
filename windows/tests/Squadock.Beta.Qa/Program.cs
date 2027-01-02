@@ -37,6 +37,20 @@ internal static class Program
         try { await action(); } catch(Exception ex) when(ex is UnauthorizedAccessException or IOException or CryptographicException or InvalidOperationException) { Check(name);return; }
         throw new InvalidOperationException("Unexpected success: " + name);
     }
+    private static void RefuseExact<T>(Action action,string name) where T:Exception
+    {
+        bool refused=false;
+        try { action(); } catch(T) { refused=true; }
+        Require(refused,"Unexpected success: "+name);
+        Check(name);
+    }
+    private static async Task RefuseExactAsync<T>(Func<Task> action,string name) where T:Exception
+    {
+        bool refused=false;
+        try { await action(); } catch(T) { refused=true; }
+        Require(refused,"Unexpected success: "+name);
+        Check(name);
+    }
     private static JournalAuthorization Auth(BetaJournalState s,bool maintenance=false) =>
         new(s.Revision,s.InstallId,s.AuthorizedUserSid,s.PinnedKeySha256,true,true,true,true,true,
             maintenance?JournalMaintenance.OwnedByTransaction:JournalMaintenance.None,maintenance?s.Transaction?.Id:null,Helper);
@@ -186,7 +200,7 @@ internal static class Program
                 finally { MutateKnownFixtureByte(priorManifestPath,(byte)(priorManifest[0]^1),priorManifest[0]); }
                 await using(var retained=await ProtectedRetainedBetaPackage.OpenPreviousEvidenceAsync(store,current,spki))
                     Require(retained.Artifact==installed && await retained.VerifyEvidenceAsync(current),"Restored exact retained fixture proof failed.");
-                await RefuseAsync(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(store,current,spki);},
+                await RefuseExactAsync<InvalidOperationException>(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(store,current,spki);},
                     "idle previous evidence cannot become recovery execution lease");
                 current=BetaJournalCommit.Commit(store,current,BetaInstallJournal.SetOptIn(current.State,Auth(current.State),true));
                 TrackCommitted(store,anchor,directory,current,ref expectedAnchor);
@@ -251,9 +265,17 @@ internal static class Program
                 Require(BetaJournalCommit.Read(store)==current,"Durable exact Installing state.");
                 byte[] liveAnchor=ProtectedBetaJournalStore.ReadAnchorBytes(anchor.Handle);
                 anchor.SetValue(ProtectedBetaJournalStore.AnchorValue,initialAnchor,RegistryValueKind.Binary);Native.Flush(anchor.Handle);
-                try { Refuse(()=>BetaJournalCommit.Read(store),"replayed anchor against newer frames rejected"); }
+                try
+                {
+                    Require(initialAnchor.AsSpan().SequenceEqual(ProtectedBetaJournalStore.ReadAnchorBytes(anchor.Handle)),
+                        "Deliberately replayed QA anchor bytes did not persist.");
+                    RefuseExact<InvalidDataException>(()=>BetaJournalCommit.Read(store),"replayed anchor against newer frames rejected");
+                    Require(initialAnchor.AsSpan().SequenceEqual(ProtectedBetaJournalStore.ReadAnchorBytes(anchor.Handle)),
+                        "Rejected replay unexpectedly changed protected QA anchor.");
+                }
                 finally { anchor.SetValue(ProtectedBetaJournalStore.AnchorValue,liveAnchor,RegistryValueKind.Binary);Native.Flush(anchor.Handle); }
-                Require(BetaJournalCommit.Read(store)==current,"Restored exact QA anchor.");
+                Require(liveAnchor.AsSpan().SequenceEqual(ProtectedBetaJournalStore.ReadAnchorBytes(anchor.Handle)) &&
+                    BetaJournalCommit.Read(store)==current,"Restored exact QA anchor.");
             }
             using(var reopened=ProtectedBetaJournalStore.OpenExisting())
             {
@@ -273,7 +295,7 @@ internal static class Program
                         !await evidence.VerifyFreshAsync(current,CancellationToken.None),"Interrupted retained prior evidence not exact.");
                     provenPrior=evidence.Artifact;
                 }
-                Refuse(()=>BetaInstallJournal.BeginRecovery(current.State,Auth(current.State,true),current.State.InstallId,target),
+                RefuseExact<InvalidOperationException>(()=>BetaInstallJournal.BeginRecovery(current.State,Auth(current.State,true),current.State.InstallId,target),
                     "pending target cannot authorize historical rollback");
                 current=BetaJournalCommit.Commit(reopened,current,BetaInstallJournal.BeginRecovery(current.State,Auth(current.State,true),current.State.InstallId,provenPrior));
                 TrackCommitted(reopened,anchor,directory,current,ref expectedAnchor);
@@ -295,8 +317,8 @@ internal static class Program
                 current=BetaJournalCommit.Commit(reopened,current,BetaInstallJournal.FinalizeRecovery(current.State,Auth(current.State,true),restored));
                 TrackCommitted(reopened,anchor,directory,current,ref expectedAnchor);
                 Require(current.State.Transaction is null && current.State.Current==installed && current.State.SerialFloor==24,"Recovery lowered floor or changed installed identity.");
-                Refuse(()=>verifier.Verify(manifest,signature,expected,Installed,current.State.SerialFloor),"burned update serial cannot replay after recovery");
-                await RefuseAsync(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(reopened,current,spki);},
+                RefuseExact<InvalidDataException>(()=>verifier.Verify(manifest,signature,expected,Installed,current.State.SerialFloor),"burned update serial cannot replay after recovery");
+                await RefuseExactAsync<InvalidOperationException>(async()=>{await using var no=await ProtectedRetainedBetaPackage.OpenRecoveryExecutionAsync(reopened,current,spki);},
                     "finalized recovery cannot automatically rerun");
                 Check("explicit inert recovery + synthetic health finalized, monotonic floor retained");
             }
