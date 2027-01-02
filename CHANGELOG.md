@@ -1,5 +1,9 @@
 # Squadock changelog
 
+## macOS — Apple Silicon development beta/preview (unreleased)
+
+- Development foundation available for review in [draft PR #33](https://github.com/RaNd250/squadock/pull/33); shared managed core, responsive Avalonia desktop shell, Keychain/CoreAudio adapters and relocated ARM64 app bundle. [Offline CI passed](https://github.com/RaNd250/squadock/actions/runs/53241888909). No public macOS download, live PSN login or voice/chat support yet. Physical Mac QA, secure transport, signing and notarization remain pending. Windows releases are unchanged.
+
 ## 2027.1.10.0 — Next Windows beta (unreleased)
 
 - Use the **Squadock** spelling consistently for the visible app, installer, executable, Start Menu, artifact filenames and new release metadata. Previous release assets and compatibility identifiers remain unchanged.
