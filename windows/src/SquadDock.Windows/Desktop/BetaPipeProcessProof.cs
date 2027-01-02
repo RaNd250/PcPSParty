@@ -128,17 +128,19 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
     // Elevated repair dispatch opens only the kernel-reported connected
     // repair server PID after strict correlation match, never a commandline
     // PID by itself. Retain the actual process object and recheck endpoint.
-    internal static BetaPipeProcessProof HoldKernelRepairPeer(BetaPipePeerExpectation expected,Func<uint> kernelServerPid)
+    internal static BetaPipeProcessProof HoldKernelRepairPeer(SafePipeHandle pipe,BetaPipePeerExpectation expected)
     {
-        if(expected.Role!=BetaPipePeerRole.NormalManualRepair || expected.ExpectedPid==0 || kernelServerPid()!=expected.ExpectedPid)
+        BetaPipeNative.VerifyHandle(pipe,expected.AuthorizedNormalSid);
+        uint kernelPid=BetaPipeNative.ServerPid(pipe);
+        if(expected.Role!=BetaPipePeerRole.NormalManualRepair || kernelPid==0 || kernelPid!=expected.ExpectedPid)
             throw new UnauthorizedAccessException("Repair kernel peer mismatch.");
-        var handle=OpenProcess(QueryAndSynchronize,false,expected.ExpectedPid);
+        var handle=OpenProcess(QueryAndSynchronize,false,kernelPid);
         if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}
         BetaPipeProcessProof? proof=null;
         try
         {
             proof=new(handle,expected);
-            if(!proof.Verify(kernelServerPid)) throw new UnauthorizedAccessException("Repair kernel peer identity changed.");
+            if(!proof.Verify(()=>BetaPipeNative.ServerPid(pipe))) throw new UnauthorizedAccessException("Repair kernel peer identity changed.");
             return proof;
         }
         catch{if(proof is not null)proof.Dispose();else handle.Dispose();throw;}

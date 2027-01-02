@@ -51,7 +51,7 @@ internal sealed class BetaManualRepairPeer : IDisposable
             var expected=new BetaPipePeerExpectation(correlation.ServerPid,local.Expectation.SessionId,
                 local.Expectation.AuthorizedNormalSid,BetaPipePeerRole.NormalManualRepair);
             if(KernelServerPid()!=expected.ExpectedPid) throw new UnauthorizedAccessException("Repair correlation does not match kernel server.");
-            repair=expectedRepair is null?BetaPipeProcessProof.HoldKernelRepairPeer(expected,KernelServerPid):
+            repair=expectedRepair is null?BetaPipeProcessProof.HoldKernelRepairPeer(pipe.SafePipeHandle,expected):
                 BetaPipeProcessProof.HoldExpected(expectedRepair,expected);
             var connection=new BetaManualRepairPeer(pipe,local,repair,closure,journal,head,correlation);
             connection.VerifyLive();

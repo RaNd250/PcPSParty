@@ -12,7 +12,7 @@ namespace SquadDock.Windows.Desktop;
 /// requires an independently reviewed compiled SPKI and audited readiness.
 /// No journal mutation until authenticated receipt, EOF, exact original exit
 /// and independent all-session recheck.</summary>
-internal static class WindowsBetaHelperHost
+internal static partial class WindowsBetaHelperHost
 {
     // Deliberately absent in draft builds. Only reviewed helper source/build
     // can enroll the independently distributed trust root, never IPC/feed.
