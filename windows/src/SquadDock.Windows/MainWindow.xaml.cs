@@ -67,14 +67,13 @@ public sealed partial class MainWindow : Window
     private readonly LocalDiagnostics _diagnostics;
     private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
-    private readonly BetaUpdatePreference _betaUpdatePreference;
-    private readonly BetaUpdateBootstrapState _betaUpdateBootstrap;
+    private BetaUpdatePreference _betaUpdatePreference;
+    private readonly string? _betaPreferencePath;
+    private BetaUpdateBootstrapState _betaUpdateBootstrap;
     // Draft-only composition: no production release key has been enrolled.
     // Replace the empty constant only through a manually trusted bootstrap.
     private static ReadOnlySpan<byte> CompiledBetaReleaseKeySpki => [];
-    // A real probe must prove the protected helper and its install context.
-    // Never use a registry/environment flag or release metadata as that proof.
-    private static bool ProtectedBetaHelperReady() => false;
+
     private readonly LoginLaunchRegistration _loginLaunch = new();
     private readonly CancellationTokenSource _updateLifetime = new();
     private CancellationTokenSource? _startupCheckCancellation;
@@ -133,7 +132,8 @@ public sealed partial class MainWindow : Window
         _updatePreference = new UpdatePreference(localData.UpdatePreference);
         string? betaPreferencePath = localData.BetaUpdatePreferencePath;
 #endif
-        _betaUpdateBootstrap = BetaUpdateBootstrapPolicy.Evaluate(CompiledBetaReleaseKeySpki, ProtectedBetaHelperReady(),
+        _betaPreferencePath=betaPreferencePath;
+        _betaUpdateBootstrap = BetaUpdateBootstrapPolicy.Evaluate(CompiledBetaReleaseKeySpki, false,
             new BetaUpdatePreference(betaPreferencePath).StorageAvailable);
         _betaUpdatePreference = new BetaUpdatePreference(betaPreferencePath, _betaUpdateBootstrap == BetaUpdateBootstrapState.Ready);
         RefreshAutomaticBetaUpdatesUi();
@@ -165,7 +165,7 @@ public sealed partial class MainWindow : Window
         _accountViewModel.PropertyChanged += (_, _) => UpdateAccountUi();
         _partyViewModel.PropertyChanged += (_, _) => UpdatePartyUi();
         _friendsViewModel.PropertyChanged += (_, _) => UpdateFriendsUi();
-        _conversationViewModel.PropertyChanged += (_, _) => UpdateConversationUi();
+        _conversationViewModel.PropertyChanged += (_, _) => { UpdateConversationUi(); PublishBetaGuiSnapshot(); };
 
         SetCompactStartupSize();
         UpdateAccountUi();
@@ -180,8 +180,11 @@ public sealed partial class MainWindow : Window
         _controllerTimer.Start();
         _conversationTimer.Tick += async (_, _) => await ConversationTickAsync();
         _conversationTimer.Start();
+        InitializeBetaGuiLifecycle();
         AppWindow.Closing += (_, e) =>
         {
+            if (HandleBetaWindowClosing()) { e.Cancel=true; return; }
+            CancelBetaGuiAttempt();
             if (!_reallyClose && _tray?.Available == true)
             {
                 StopVoiceRecording();
@@ -192,6 +195,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             _windowClosed = true;
+            CloseBetaGuiLifecycle();
             _conversationViewModel.Dispose();
             AvatarView.ResetCache();
             ConversationInput.Text = string.Empty;
@@ -279,18 +283,8 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private void AutomaticBetaUpdates_Click(object sender, RoutedEventArgs e)
-    {
-        // Explicit click only. This draft stores preference state, not a launch
-        // permission. No check, staging, network call, or helper invocation here.
-        if (_windowClosed || _betaUpdateBootstrap != BetaUpdateBootstrapState.Ready || !_betaUpdatePreference.StorageAvailable)
-        {
-            RefreshAutomaticBetaUpdatesUi(); return;
-        }
-        bool saved = _betaUpdatePreference.TrySet(AutomaticBetaUpdatesCheck.IsChecked == true);
-        RefreshAutomaticBetaUpdatesUi();
-        if (!saved) AutomaticBetaUpdatesStatus.Text = "Could not save your beta update preference. No update was started.";
-    }
+    private async void AutomaticBetaUpdates_Click(object sender,RoutedEventArgs e)
+        => await ChangeProtectedBetaConsentAsync(AutomaticBetaUpdatesCheck.IsChecked==true);
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckUpdatesAsync();
 
@@ -298,6 +292,7 @@ public sealed partial class MainWindow : Window
     {
         if (_checkingUpdate || _windowClosed || (startup && !_updatePreference.Enabled)) return;
         _checkingUpdate = true;
+        PublishBetaGuiSnapshot();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         if (startup) _startupCheckCancellation = timeout;
@@ -343,6 +338,7 @@ public sealed partial class MainWindow : Window
         {
             if (startup) _startupCheckCancellation = null;
             _checkingUpdate = false;
+            PublishBetaGuiSnapshot();
             if (!_windowClosed) CheckUpdatesButton.IsEnabled = true;
         }
     }
@@ -402,8 +398,8 @@ public sealed partial class MainWindow : Window
         }
         catch (Exception) { _tray = null; }
     }
-    private void RestoreFromTray() { AppWindow.Show(); Activate(); }
-    private void ExitFromTray() { _reallyClose = true; _audio?.SetLive(false); Close(); }
+    private void RestoreFromTray() { AppWindow.Show(); Activate(); PublishBetaGuiSnapshot(); }
+    private void ExitFromTray() { if(HandleBetaWindowClosing())return; CancelBetaGuiAttempt(); _reallyClose = true; _audio?.SetLive(false); Close(); }
     private void Overlay_Click(object sender, RoutedEventArgs e)
     {
         if (_overlay is not null) { _overlay.Close(); _overlay = null; OverlayButton.Content = "Show overlay"; return; }
@@ -418,6 +414,7 @@ public sealed partial class MainWindow : Window
     }
     private void PollController()
     {
+        if(_betaFinalizing)return;
         try
         {
             bool pressed = global::Windows.Gaming.Input.Gamepad.Gamepads.Any(g => (g.GetCurrentReading().Buttons & global::Windows.Gaming.Input.GamepadButtons.View) != 0);
@@ -598,6 +595,7 @@ public sealed partial class MainWindow : Window
     private void Silence_Click(object sender, RoutedEventArgs e) { _audio?.SendTestSilence(); UpdateControls(); }
     private async void MuteButton_Click(object sender, RoutedEventArgs e)
     {
+        if(_betaFinalizing){CancelBetaGuiAttempt();return;}
         _audio?.StopMic();
         await RunOperation(async () => { await _partyViewModel.MuteAsync(); Log(HistoryAction.MuteMic, HistoryResult.On); });
     }
@@ -706,11 +704,12 @@ public sealed partial class MainWindow : Window
     private async Task PartyTickAsync()
     {
         // Background reads must not put every control into the user-action busy state.
-        if (_polling || _operation || _accountViewModel.IsQrSignInActive || !_accountViewModel.IsBridgeAvailable) return;
+        if (_betaFinalizing || _polling || _operation || _accountViewModel.IsQrSignInActive || !_accountViewModel.IsBridgeAvailable) return;
         _polling = true;
         try
         {
             await _accountViewModel.RefreshAsync(); await _partyViewModel.RefreshAsync();
+            RecordBetaConfirmedPoll();
             if (!_accountViewModel.IsSignedIn)
             {
                 if (_accountViewModel.StatusMessage == "Signed out." && (_friendsViewModel.Friends.Count > 0 || _friendsViewModel.Invitations.Count > 0)) _friendsViewModel.Clear();
@@ -788,7 +787,7 @@ public sealed partial class MainWindow : Window
         content.Children.Add(list);
         var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Invite friends", Content = content, PrimaryButtonText = "Send invitations", CloseButtonText = "Cancel", IsPrimaryButtonEnabled = false };
         list.SelectionChanged += (_, _) => { int count = list.SelectedItems.Count; dialog.IsPrimaryButtonEnabled = count > 0; dialog.PrimaryButtonText = count > 0 ? $"Send {count} invitation(s)" : "Send invitations"; };
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        if (await ShowBetaTrackedDialogAsync(dialog) != ContentDialogResult.Primary) return;
         FriendInfo[] selected = list.SelectedItems.OfType<FriendInfo>().ToArray();
         if (_partyViewModel.PartyId != confirmedParty) { InviteResultText.Visibility = Visibility.Visible; InviteResultText.Text = "Party changed; select friends again."; return; }
         await RunOperation(async () =>
@@ -808,7 +807,7 @@ public sealed partial class MainWindow : Window
             if (invitation.Kind == "game")
             {
                 var dialog = new ContentDialog { XamlRoot = Nav.XamlRoot, Title = "Join game?", Content = "This sends the selected invitation to your linked console.", PrimaryButtonText = "Join game", CloseButtonText = "Cancel" };
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await ShowBetaTrackedDialogAsync(dialog) != ContentDialogResult.Primary) return;
             }
             if (invitation.Kind == "party")
                 await EnterPartyAsync(HistoryAction.AcceptPartyInvite, () => _friendsViewModel.AcceptInvitationAsync(invitation));
@@ -817,7 +816,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) { ClearConversation(); _accountViewModel.ClearStoredTokens(); Log(HistoryAction.ClearSession, HistoryResult.Requested); }
+    private void ClearStoredTokensButton_Click(object sender, RoutedEventArgs e) { CancelBetaGuiAttempt(); ClearConversation(); _accountViewModel.ClearStoredTokens(); Log(HistoryAction.ClearSession, HistoryResult.Requested); }
     private void Log(HistoryAction action, HistoryResult result, int? count = null)
     {
         _history.Add(action, result, count); RefreshHistoryUi();
@@ -878,7 +877,7 @@ public sealed partial class MainWindow : Window
         Record(ref _lastPartyState, DiagnosticOperation.PartyState, stage);
     }
 
-    private bool CanUseConversation => !_windowClosed && AppWindow.IsVisible &&
+    private bool CanUseConversation => !_windowClosed && !_betaFinalizing && AppWindow.IsVisible &&
         (AppWindow.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized) &&
         _conversationForeground && _accountViewModel.IsSignedIn && !_accountViewModel.IsQrSignInActive && _conversationViewModel.IsAvailable;
     private void ClearConversation()
@@ -962,6 +961,7 @@ public sealed partial class MainWindow : Window
     }
     private async Task ConversationTickAsync()
     {
+        if (_betaFinalizing) return;
         if (!CanUseConversation)
         {
             if (_conversationPolling && !_conversationViewModel.IsSending) _conversationViewModel.Cancel();
@@ -982,7 +982,7 @@ public sealed partial class MainWindow : Window
             else okay = true;
             _conversationDue = DateTimeOffset.UtcNow.AddSeconds(okay ? 20 : 60);
         }
-        finally { _conversationPolling = false; }
+        finally { _conversationPolling = false; PublishBetaGuiSnapshot(); }
     }
     private async void RefreshConversations_Click(object sender, RoutedEventArgs e)
     {
@@ -1171,5 +1171,6 @@ public sealed partial class MainWindow : Window
         InviteFriendsButton.IsEnabled = party && _partyViewModel.CanInvite && _friendsViewModel.Friends.Count > 0;
         InviteHintText.Text = !_partyViewModel.StatusKnown ? "Waiting for confirmed party status." : !_partyViewModel.CanInvite ? "Create or join a party and wait for its ID." : _friendsViewModel.Friends.Count == 0 ? "Refresh friends to invite someone." : "Choose one or more friends, then send the invitations.";
         AcceptSelectedButton.IsEnabled = signedIn && !_operation && InvitationsList.SelectedItem is InvitationInfo { Joining: "joinable" } invitation && (invitation.Kind == "game" || (party && !_partyViewModel.InParty && invitation.Kind == "party"));
+        PublishBetaGuiSnapshot();
     }
 }
