@@ -1,4 +1,4 @@
-# Privacy in the Windows research build
+# Privacy in the Squadock Windows public beta
 
 The native bridge can contact PSN. Offline tests need no account.
 
@@ -81,16 +81,18 @@ The native bridge can contact PSN. Offline tests need no account.
   exceeding 10 MiB and retains at most three ZIP archives. Clear debug logs
   deletes these local records; there is no automatic upload. The separate
   local action history has its own clear control.
-- The source installer copies project files locally and creates a Start menu
-  shortcut. The separate WinUI beta setup (pending Windows CI) installs only for
-  the current Windows user, creates a Start Menu shortcut and uninstall entry,
-  and does not launch the app or register it for startup. Uninstall removes
+- The Windows x64 beta setup requests normal administrator approval for a
+  machine-wide Program Files installation and creates a Start Menu shortcut and
+  uninstall entry. The optional checked Finish launch starts the app only in a
+  verified original normal-user context. The separate Launch with Windows
+  choice is off by default and requires an explicit current-user opt-in; it
+  does not run elevated or modify unrelated startup entries. Uninstall removes
   installed program files but preserves local settings, history, diagnostics
-  and Documents recordings. It is not signed or eligible for automatic updates.
+  and Documents recordings. This beta is unsigned; startup checks are read-only
+  release notices and automatic installation is not enabled.
 
-This research build has no Sony endorsement. See the
+Squadock is an independent open-source project and is not affiliated with,
+sponsored by or endorsed by Sony Interactive Entertainment. See the
 [PlayStation privacy policy](https://www.playstation.com/legal/privacy-policy/).
-Review network exposure, deletion, revocation and dependency policies before
-any public distribution.
 
 Contact hello@squadock.cc. Do not send sensitive account information.
