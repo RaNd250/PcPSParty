@@ -51,5 +51,27 @@ public sealed class BetaUpdatePreferenceTests : IDisposable
         Assert.False(new BetaUpdatePreference(Path.Combine(_directory, "missing", "marker"), true).TrySet(true));
     }
 
+    [Fact]
+    public void NonCanonicalOrReparsePreferencePathsAreUnavailable()
+    {
+        Assert.False(new BetaUpdatePreference("relative-marker", true).StorageAvailable);
+        Assert.False(new BetaUpdatePreference(Path.Combine(_directory, "..", Path.GetFileName(_directory), "marker"), true).StorageAvailable);
+        Assert.True(new BetaUpdatePreference(Marker, true).StorageAvailable);
+        if (!OperatingSystem.IsWindows())
+        {
+            string target = Path.Combine(_directory, "outside");
+            Directory.CreateDirectory(target);
+            string link = Path.Combine(_directory, "link");
+            Directory.CreateSymbolicLink(link, target);
+            Assert.False(new BetaUpdatePreference(Path.Combine(link, "marker"), true).StorageAvailable);
+            File.WriteAllBytes(Path.Combine(target, "marker"), [1]);
+            File.CreateSymbolicLink(Marker, Path.Combine(target, "marker"));
+            var unsafeMarker = new BetaUpdatePreference(Marker, true);
+            Assert.False(unsafeMarker.StorageAvailable); Assert.False(unsafeMarker.Enabled);
+            Assert.False(unsafeMarker.TrySet(false));
+            Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(target, "marker")));
+        }
+    }
+
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 }

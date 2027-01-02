@@ -10,11 +10,23 @@ public sealed class BetaUpdatePreference(string? path, bool trustedBootstrapRead
 {
     public bool Enabled => trustedBootstrapReady && ReadEnabled();
 
+    // Read-only readiness check. This path is user preference storage, never
+    // evidence of trust, helper enrollment, or authorization to install.
+    public bool StorageAvailable
+    {
+        get
+        {
+            try { return path is not null && SafeParent(path) && SafeFileIfPresent(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            { return false; }
+        }
+    }
+
     private bool ReadEnabled()
     {
         try
         {
-            if (path is null || !SafeParent(path) || !SafeFileIfPresent(path) || !File.Exists(path)) return false;
+            if (path is null || !StorageAvailable || !File.Exists(path)) return false;
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             return stream.Length == 1 && stream.ReadByte() == 1;
         }
@@ -29,14 +41,14 @@ public sealed class BetaUpdatePreference(string? path, bool trustedBootstrapRead
         string? temporary = null;
         try
         {
-            if (!SafeParent(path) || !SafeFileIfPresent(path)) return false;
+            if (!StorageAvailable) return false;
             temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 stream.WriteByte(enabled ? (byte)1 : (byte)0);
                 stream.Flush(flushToDisk: true);
             }
-            if (!SafeParent(path) || !SafeFileIfPresent(path)) return false;
+            if (!StorageAvailable) return false;
             File.Move(temporary, path, overwrite: true);
             temporary = null;
             return ReadEnabled() == enabled;
@@ -54,7 +66,17 @@ public sealed class BetaUpdatePreference(string? path, bool trustedBootstrapRead
 
     private static bool SafeParent(string path)
     {
-        var directory = new FileInfo(Path.GetFullPath(path)).Directory;
+        // Accept only the app's normal absolute path, not relative/device/UNC
+        // paths, or paths with lexical traversal through an unchecked ancestor.
+        if (!Path.IsPathFullyQualified(path)) return false;
+        string full = Path.GetFullPath(path);
+        if (!string.Equals(path, full, StringComparison.Ordinal)) return false;
+        if (OperatingSystem.IsWindows())
+        {
+            string? root = Path.GetPathRoot(full);
+            if (root is null || root.Length != 3 || !char.IsAsciiLetter(root[0]) || root[1] != ':') return false;
+        }
+        var directory = new FileInfo(full).Directory;
         for (var parent = directory; parent is not null; parent = parent.Parent)
             if (!parent.Exists || (parent.Attributes & FileAttributes.ReparsePoint) != 0) return false;
         return directory is not null;

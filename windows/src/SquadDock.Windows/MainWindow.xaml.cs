@@ -67,6 +67,14 @@ public sealed partial class MainWindow : Window
     private readonly LocalDiagnostics _diagnostics;
     private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
+    private readonly BetaUpdatePreference _betaUpdatePreference;
+    private readonly BetaUpdateBootstrapState _betaUpdateBootstrap;
+    // Draft-only composition: no production release key has been enrolled.
+    // Replace the empty constant only through a manually trusted bootstrap.
+    private static ReadOnlySpan<byte> CompiledBetaReleaseKeySpki => [];
+    // A real probe must prove the protected helper and its install context.
+    // Never use a registry/environment flag or release metadata as that proof.
+    private static bool ProtectedBetaHelperReady() => false;
     private readonly LoginLaunchRegistration _loginLaunch = new();
     private readonly CancellationTokenSource _updateLifetime = new();
     private CancellationTokenSource? _startupCheckCancellation;
@@ -120,9 +128,15 @@ public sealed partial class MainWindow : Window
         RefreshHistoryUi();
 #if SQUADDOCK_QA_FIXTURE
         _updatePreference = new UpdatePreference(Path.Combine(Path.GetTempPath(), "SquadDock-fixture-" + Guid.NewGuid().ToString("N") + ".update"));
+        string? betaPreferencePath = null;
 #else
         _updatePreference = new UpdatePreference(localData.UpdatePreference);
+        string? betaPreferencePath = localData.BetaUpdatePreferencePath;
 #endif
+        _betaUpdateBootstrap = BetaUpdateBootstrapPolicy.Evaluate(CompiledBetaReleaseKeySpki, ProtectedBetaHelperReady(),
+            new BetaUpdatePreference(betaPreferencePath).StorageAvailable);
+        _betaUpdatePreference = new BetaUpdatePreference(betaPreferencePath, _betaUpdateBootstrap == BetaUpdateBootstrapState.Ready);
+        RefreshAutomaticBetaUpdatesUi();
         StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
         RefreshWindowsLoginLaunchUi();
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
@@ -248,6 +262,34 @@ public sealed partial class MainWindow : Window
             }
             UpdateStatusText.Text = enabled ? "Startup checks enabled. No updates will be downloaded." : "Startup checks disabled.";
         }
+    }
+
+    private void RefreshAutomaticBetaUpdatesUi()
+    {
+        bool available = _betaUpdateBootstrap == BetaUpdateBootstrapState.Ready && _betaUpdatePreference.StorageAvailable;
+        AutomaticBetaUpdatesCheck.IsEnabled = available;
+        AutomaticBetaUpdatesCheck.IsChecked = available && _betaUpdatePreference.Enabled;
+        AutomaticBetaUpdatesStatus.Text = _betaUpdateBootstrap switch
+        {
+            BetaUpdateBootstrapState.MissingTrustedKey => "Unavailable: this build has no trusted beta update key and protected installer helper. No automatic download or installation.",
+            BetaUpdateBootstrapState.ProtectedHelperUnavailable => "Unavailable: the protected beta installer helper has not been verified. No automatic download or installation.",
+            BetaUpdateBootstrapState.PreferenceStorageUnavailable => "Unavailable: safe local beta preference storage is not available.",
+            _ when !available => "Unavailable: safe local beta preference storage is not available.",
+            _ => _betaUpdatePreference.Enabled ? "Verified beta update preference saved. Installation requires idle checks and normal Windows approval." : "Off. Automatic beta updates are optional."
+        };
+    }
+
+    private void AutomaticBetaUpdates_Click(object sender, RoutedEventArgs e)
+    {
+        // Explicit click only. This draft stores preference state, not a launch
+        // permission. No check, staging, network call, or helper invocation here.
+        if (_windowClosed || _betaUpdateBootstrap != BetaUpdateBootstrapState.Ready || !_betaUpdatePreference.StorageAvailable)
+        {
+            RefreshAutomaticBetaUpdatesUi(); return;
+        }
+        bool saved = _betaUpdatePreference.TrySet(AutomaticBetaUpdatesCheck.IsChecked == true);
+        RefreshAutomaticBetaUpdatesUi();
+        if (!saved) AutomaticBetaUpdatesStatus.Text = "Could not save your beta update preference. No update was started.";
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckUpdatesAsync();
