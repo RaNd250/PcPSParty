@@ -37,6 +37,7 @@ internal static class SelfTest
             CheckXamlResourcesPresent(),
             CheckVoiceRecording(),
             CheckProtectedBetaAcl(),
+            CheckBetaPipeAcl(),
         };
 
         bool ok = checks.All(c => c.Passed);
@@ -48,6 +49,12 @@ internal static class SelfTest
     {
         try { return ("protectedBetaAclPolicy", Desktop.ProtectedBetaStageAcl.SelfTest() && Desktop.ProtectedBetaJournalAnchor.SelfTest(), "synthetic ACL and anchor decisions only; no machine writes or elevation"); }
         catch (Exception) { return ("protectedBetaAclPolicy", false, "synthetic ACL decision failed"); }
+    }
+
+    private static (string, bool, string) CheckBetaPipeAcl()
+    {
+        try { return ("betaPipeAclPolicy", Desktop.BetaPipeNative.SelfTest(), "synthetic pipe flags and ACL only; no IPC, process launch or elevation"); }
+        catch (Exception) { return ("betaPipeAclPolicy", false, "synthetic pipe ACL decision failed"); }
     }
 
     private static (string, bool, string) CheckVoiceRecording()
