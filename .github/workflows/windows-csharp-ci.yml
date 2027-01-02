@@ -52,23 +52,6 @@ jobs:
         shell: pwsh
         run: dotnet test windows/tests/SquadDock.Core.Tests/SquadDock.Core.Tests.csproj -c Release --no-build --verbosity normal
 
-      - name: Disposable native beta journal, ACL, and sealed loader QA (fixture only)
-        if: runner.environment == 'github-hosted'
-        shell: pwsh
-        env:
-          SQUADOCK_DISPOSABLE_BETA_QA: '1'
-        run: ./windows/tests/Squadock.Beta.Qa/Run-DisposableWindowsQa.ps1
-
-      - name: Disposable protected cross-session maintenance marker QA (fixture only)
-        if: runner.environment == 'github-hosted'
-        shell: pwsh
-        env:
-          SQUADOCK_DISPOSABLE_MAINTENANCE_QA: '1'
-        run: |
-          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable GitHub-hosted runner required.' }
-          dotnet run --project windows/tests/Squadock.Maintenance.Qa/Squadock.Maintenance.Qa.csproj -c Release -- --disposable-test
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-
       - name: Publish unsigned portable QA build of SquadDock.Windows (never a release)
         id: publish
         shell: pwsh
@@ -487,3 +470,43 @@ jobs:
           path: ${{ runner.temp }}/squaddock-windows-qa/
           retention-days: 7
           if-no-files-found: error
+
+  native-protected-qa:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        qa-case: [normal, cancel]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Disposable native journal, ACL, sealed loader and job fixture
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_BETA_QA: '1'
+          SQUADOCK_DISPOSABLE_BETA_QA_CASE: ${{ matrix.qa-case }}
+        run: ./windows/tests/Squadock.Beta.Qa/Run-DisposableWindowsQa.ps1
+
+  maintenance-marker-qa:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Disposable protected cross-session maintenance marker fixture
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_MAINTENANCE_QA: '1'
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable GitHub-hosted runner required.' }
+          dotnet run --project windows/tests/Squadock.Maintenance.Qa/Squadock.Maintenance.Qa.csproj -c Release -- --disposable-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
