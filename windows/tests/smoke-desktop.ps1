@@ -98,6 +98,19 @@ function Select-FixtureFriend($Root, [string]$Prefix) {
     $selection.AddToSelection()
     Write-Host "Selected synthetic friend $Prefix"
 }
+function Select-Chat($Root, [string]$Name) {
+    $condition = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::ListItem)
+    $item = Wait-Until {
+        foreach ($candidate in $Root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)) {
+            try {
+                if ($candidate.Current.IsOffscreen -or -not $candidate.Current.IsEnabled) { continue }
+                if ($candidate.Current.Name -eq $Name -or (By-Name $candidate $Name).Count -gt 0) { return $candidate }
+            } catch { }
+        }
+        return $null
+    } "chat list item $Name"
+    $item.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+}
 function Select-Nav($Root, [string]$Name) {
     foreach ($element in (By-Name $Root $Name)) {
         try {
@@ -152,10 +165,11 @@ try {
         $null = Wait-Until { $root.Current.Name.Contains('Signed in as QA You') } 'identity restored after synthetic approval'
         Resize-Window $hwnd 1180 820
         Select-Nav $root 'Conversation'
-        Invoke-Name $root 'Refresh conversations'
-        $direct = Wait-Until { Visible-Name $root 'QA direct' } 'existing direct conversation'
-        $null = Wait-Until { Visible-Name $root 'QA group' } 'existing group conversation'
-        $direct.GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern).Select()
+        $null = Wait-Until { Visible-Name $root 'Party / Group Chats' } 'group section'
+        $null = Wait-Until { Visible-Name $root 'Direct Messages' } 'direct section'
+        $null = Wait-Until { Visible-Name $root 'QA direct' } 'existing direct conversation auto-loaded'
+        $null = Wait-Until { Visible-Name $root 'QA group' } 'existing group conversation auto-loaded'
+        Select-Chat $root 'QA direct'
         $null = Wait-Until { Visible-Name $root 'QA received message' } 'selected thread read only'
         $pane = Wait-Until { Visible-Name $root 'Conversation content' } 'conversation scroll container'
         $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
@@ -177,10 +191,34 @@ try {
         Invoke-Name $root 'Send message'
         $null = Wait-Until { By-Name $root 'Send not confirmed. Refresh before sending again.' } 'honest failed send, no automatic retry'
         Save-Screenshot $hwnd '00b-synthetic-conversation'
+        $position = $scroll.Current.VerticalScrollPercent
         Select-Nav $root 'Account & Login'
         Select-Nav $root 'Conversation'
-        if (Visible-Name $root 'QA direct') { throw 'Private conversation remained after leaving view' }
-        if (Visible-Name $root 'QA received message') { throw 'Private message remained after leaving view' }
+        $null = Wait-Until { By-Name $root 'QA direct' } 'same cached conversation on return'
+        $null = Wait-Until { By-Name $root 'QA received message' } 'same cached history on return despite failed refresh'
+        $input = Wait-Until { By-Name $root 'Message' } 'draft restored on return'
+        $value = @($input)[0].GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+        if ($value.Current.Value -ne 'QA failed') { throw 'Unsent draft lost on return to tab' }
+        $pane = Wait-Until { Visible-Name $root 'Conversation content' } 'restored conversation pane'
+        $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable -and $position -ge 0 -and [Math]::Abs($position - $scroll.Current.VerticalScrollPercent) -gt 5) { throw 'Conversation scroll position was not restored' }
+        $refresh = Wait-Until { By-Name $root 'Refresh messages' | Where-Object { $_.Current.IsEnabled } } 'refresh after offline cached read'
+        @($refresh)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $null = Wait-Until { By-Name $root 'QA reconnected message' } 'reconnect loads new message'
+        if (@(By-Name $root 'QA explicit send').Count -ne 1) { throw 'Confirmed send duplicated during reconnect' }
+        Resize-Window $hwnd 760 660
+        Save-Screenshot $hwnd '00c-conversations-compact'
+        Resize-Window $hwnd 600 660
+        Save-Screenshot $hwnd '00d-conversations-narrow'
+        Resize-Window $hwnd 1180 820
+        $pane = Wait-Until { Visible-Name $root 'Conversation content' } 'chat list scroll container'
+        $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1,0); Start-Sleep -Milliseconds 400 }
+        Select-Chat $root 'QA group'
+        $null = Wait-Until { By-Name $root 'QA group message' } 'group thread loads independently'
+        Select-Chat $root 'QA direct'
+        $null = Wait-Until { By-Name $root 'QA reconnected message' } 'direct cached thread restored'
+        Write-Host 'PASS: grouped sidebar, cached history and draft survive tab switch/offline, reconnect dedupe, compact/narrow layout'
         Select-Nav $root 'Party & Friends'
         Invoke-Name $root 'Create party'
         $invite = Wait-Until { Visible-Name $root 'Invite friends' } 'fixture invite control'
@@ -188,6 +226,12 @@ try {
         $null = Wait-Until { Visible-Name $root 'Party ID: 123456' } 'actual fixture legacy status parsed'
         $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'confirmed live party state'
         if (Visible-Name $root 'No active party.') { throw 'Confirmed party must not display contradictory no-party label.' }
+        Select-Nav $root 'Conversation'
+        $null = Wait-Until { Visible-Name $root 'Voice party is separate from the selected text chat.' } 'active voice separate from actual group text'
+        $null = Wait-Until { Visible-Name $root 'Party controls' } 'voice party controls available from chat'
+        Invoke-Name $root 'Party controls'
+        $null = Wait-Until { Visible-Name $root 'Party voice connected.' } 'voice persists navigating between chat and party'
+
         # Voice now lives below Current party. Scroll the actual pane, rather than expecting offscreen controls to be visible.
         Scroll-Party 50
         if (-not (Visible-Name $root 'Enable mic')) { Scroll-Party 30 }

@@ -2,6 +2,7 @@
 
 ## 2027.1.12.0 — Next Windows beta (unreleased)
 
+- Reorganize existing PSN conversations in a compact grouped/direct sidebar, selected-message timeline with real sender/timestamps and provider avatars, and separate active voice-party controls. Preserve selected thread, draft and bounded in-memory history through tab switches; refresh only while the chat view is visible, back off on failures and never automatically resend. Sign-out/account changes clear the cache.
 - Add an optional Support Squadock link to Settings → About & support. Opens the project’s public Buy Me a Coffee page only when clicked; no in-app payments, startup prompts or paid features.
 
 ## 2027.1.11.0 — [Windows Beta 5 (published, unsigned)](https://github.com/RaNd250/squadock/releases/tag/v2027.1.11.0-beta.5)
