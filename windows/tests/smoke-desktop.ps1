@@ -165,7 +165,7 @@ try {
         $null = Wait-Until { $root.Current.Name.Contains('Signed in as QA You') } 'identity restored after synthetic approval'
         Resize-Window $hwnd 1180 820
         Select-Nav $root 'Conversation'
-        $null = Wait-Until { Visible-Name $root 'Party / Group Chats' } 'group section'
+        $null = Wait-Until { Visible-Name $root 'Party chats' } 'group section'
         $null = Wait-Until { Visible-Name $root 'Direct Messages' } 'direct section'
         $null = Wait-Until { Visible-Name $root 'QA direct' } 'existing direct conversation auto-loaded'
         $null = Wait-Until { Visible-Name $root 'QA group' } 'existing group conversation auto-loaded'
@@ -207,6 +207,7 @@ try {
         $null = Wait-Until { By-Name $root 'QA reconnected message' } 'reconnect loads new message'
         if (@(By-Name $root 'QA explicit send').Count -ne 1) { throw 'Confirmed send duplicated during reconnect' }
         Resize-Window $hwnd 760 660
+        $null = Wait-Until { Visible-Name $root 'Send message' } 'compact composer remains reachable'
         Save-Screenshot $hwnd '00c-conversations-compact'
         Resize-Window $hwnd 600 660
         Save-Screenshot $hwnd '00d-conversations-narrow'

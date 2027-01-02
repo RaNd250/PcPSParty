@@ -56,7 +56,11 @@ public sealed partial class MainWindow : Window
         public string DisplayName => Conversation.DisplayName;
         public override string ToString() => DisplayName;
     }
-    private sealed record ChatMessageRow(string SenderLabel, string Initials, Uri? AvatarUrl, string TimeLabel, string DisplayText, HorizontalAlignment BubbleAlignment);
+    private sealed record ChatMessageRow(string SenderLabel, string Initials, Uri? AvatarUrl, string TimeLabel, string DisplayText, HorizontalAlignment BubbleAlignment)
+    {
+        public int AvatarColumn => BubbleAlignment == HorizontalAlignment.Right ? 2 : 0;
+        public Visibility TimeVisibility => string.IsNullOrEmpty(TimeLabel) ? Visibility.Collapsed : Visibility.Visible;
+    }
     private readonly WindowsPartyAudio? _audio;
     private readonly PartyPlaybackPolicy _playbackPolicy = new();
     private readonly LocalActionHistory _history;
@@ -407,6 +411,16 @@ public sealed partial class MainWindow : Window
         ChatSecondRow.Height = wide ? new GridLength(0) : GridLength.Auto;
         Grid.SetColumn(ChatTimeline, wide ? 1 : 0);
         Grid.SetRow(ChatTimeline, wide ? 0 : 1);
+        UpdateChatTimelineHeight();
+    }
+
+    private void UpdateChatTimelineHeight()
+    {
+        double height = ConversationPanel.ActualHeight;
+        if (height <= 0) return;
+        // Keep the composer reachable in compact windows while scrolling within the timeline.
+        double reserved = ConversationVoiceCard.Visibility == Visibility.Visible ? 385 : 270;
+        ConversationMessagesList.MaxHeight = Math.Clamp(height - reserved, 90, 320);
     }
 
     private void PartyFriendsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -1061,7 +1075,12 @@ public sealed partial class MainWindow : Window
         SpeakerButton.Content = speaker ? "Party speaker: on" : "Party speaker: off";
         SpeakerMuteButton.IsEnabled = party && live && _audio is not null;
         SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
-        ConversationVoiceCard.Visibility = signedIn && _partyViewModel.InParty ? Visibility.Visible : Visibility.Collapsed;
+        var voiceCardVisibility = signedIn && _partyViewModel.InParty ? Visibility.Visible : Visibility.Collapsed;
+        if (ConversationVoiceCard.Visibility != voiceCardVisibility)
+        {
+            ConversationVoiceCard.Visibility = voiceCardVisibility;
+            UpdateChatTimelineHeight();
+        }
         ConversationVoiceState.Text = "Current voice party · " + _partyViewModel.StateSummary;
         ConversationVoiceRoster.Text = _partyViewModel.Members.Count == 0 ? "Waiting for participants." :
             string.Join(" · ", _partyViewModel.Members.Select(m => m.OnlineId + (m.IsTalking && !m.IsMuted ? " (speaking)" : "")));

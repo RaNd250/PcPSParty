@@ -349,7 +349,7 @@
                             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition x:Name="ChatSecondRow" Height="0"/></Grid.RowDefinitions>
                             <Border Style="{StaticResource PartyCardStyle}" x:Name="ChatSidebar">
                                 <StackPanel Spacing="8">
-                                    <Expander Header="Party / Group Chats" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                    <Expander Header="Party chats" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                                         <StackPanel Spacing="4">
                                             <TextBlock x:Name="EmptyGroupChats" Text="No group conversations." Opacity="0.7" TextWrapping="Wrap" />
                                             <ListView x:Name="GroupConversationList" AutomationProperties.Name="Group chats" ItemTemplate="{StaticResource ChatRowTemplate}" SelectionMode="Single" SelectionChanged="Conversation_SelectionChanged" MaxHeight="170" />
@@ -374,12 +374,12 @@
                                     <TextBlock x:Name="EmptyConversationText" Text="Select a chat to see its messages." Opacity="0.7" TextWrapping="Wrap" />
                                     <ListView x:Name="ConversationMessagesList" AutomationProperties.Name="Conversation messages" SelectionMode="None" MaxHeight="320">
                                         <ListView.ItemTemplate><DataTemplate>
-                                            <Grid ColumnSpacing="8" Padding="2,3">
-                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                <controls:AvatarView Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="32" Height="32" VerticalAlignment="Top" />
-                                                <StackPanel Grid.Column="1" Spacing="3">
-                                                    <TextBlock Text="{Binding SenderLabel}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                                    <TextBlock Text="{Binding TimeLabel}" Opacity="0.65" FontSize="11" />
+                                            <Grid ColumnSpacing="6" Padding="2,2">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                <controls:AvatarView Grid.Column="{Binding AvatarColumn}" Initials="{Binding Initials}" AvatarUrl="{Binding AvatarUrl}" Width="28" Height="28" VerticalAlignment="Center" />
+                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                    <TextBlock Text="{Binding SenderLabel}" FontWeight="SemiBold" TextWrapping="Wrap" HorizontalAlignment="{Binding BubbleAlignment}" />
+                                                    <TextBlock Text="{Binding TimeLabel}" Visibility="{Binding TimeVisibility}" Opacity="0.65" FontSize="11" HorizontalAlignment="{Binding BubbleAlignment}" />
                                                     <Border Background="{ThemeResource SquadDockPageBrush}" CornerRadius="7" Padding="8,5" HorizontalAlignment="{Binding BubbleAlignment}">
                                                         <TextBlock Text="{Binding DisplayText}" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
                                                     </Border>
