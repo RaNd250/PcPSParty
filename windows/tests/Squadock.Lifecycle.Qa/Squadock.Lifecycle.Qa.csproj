@@ -1,0 +1,49 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>Squadock.QaLifecycleHost</AssemblyName>
+    <RootNamespace>SquadDock.Windows.Desktop</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <PlatformTarget>x64</PlatformTarget>
+    <IsPackable>false</IsPackable>
+    <Product>Squadock Disposable Interactive Lifecycle QA</Product>
+    <Description>QA only - independently reviewed external owned helper removal</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/SquadDock.Core/SquadDock.Core.csproj" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaStage.cs" Link="Desktop/ProtectedBetaStage.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaInstallerExecutor.cs" Link="Desktop/WindowsBetaInstallerExecutor.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaHelperHost.Repair.cs" Link="Desktop/WindowsBetaHelperHost.Repair.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaHelperHost.Consent.cs" Link="Desktop/WindowsBetaHelperHost.Consent.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaHelperHost.Enrollment.cs" Link="Desktop/WindowsBetaHelperHost.Enrollment.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaEnrollmentActivation.cs" Link="Desktop/WindowsBetaEnrollmentActivation.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBootstrapEvidence.cs" Link="Desktop/ProtectedBootstrapEvidence.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaConsentActivation.cs" Link="Desktop/WindowsBetaConsentActivation.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaConsentPipeFrames.cs" Link="Desktop/BetaConsentPipeFrames.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaHelperHost.cs" Link="Desktop/WindowsBetaHelperHost.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaUpdateRuntime.cs" Link="Desktop/WindowsBetaUpdateRuntime.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaWindowsRecoveryMaintenanceLease.cs" Link="Desktop/BetaWindowsRecoveryMaintenanceLease.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaRecoveryRuntime.cs" Link="Desktop/WindowsBetaRecoveryRuntime.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaUpdateExecutionLease.cs" Link="Desktop/ProtectedBetaUpdateExecutionLease.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaStageAcl.cs" Link="Desktop/ProtectedBetaStageAcl.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaJournalAnchor.cs" Link="Desktop/ProtectedBetaJournalAnchor.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaJournalStore.cs" Link="Desktop/ProtectedBetaJournalStore.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaEnrollment.cs" Link="Desktop/ProtectedBetaEnrollment.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedInstalledClosure.cs" Link="Desktop/ProtectedInstalledClosure.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedHelperClosure.cs" Link="Desktop/ProtectedHelperClosure.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedRetainedBetaPackage.cs" Link="Desktop/ProtectedRetainedBetaPackage.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaAuthenticatedPipe.cs" Link="Desktop/BetaAuthenticatedPipe.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaPipeNative.cs" Link="Desktop/BetaPipeNative.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaWindowsMaintenanceLease.cs" Link="Desktop/BetaWindowsMaintenanceLease.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaAllSessionClientGuard.Health.cs" Link="Desktop/BetaAllSessionClientGuard.Health.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaAllSessionClientGuard.cs" Link="Desktop/BetaAllSessionClientGuard.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaTransactionMaintenance.cs" Link="Desktop/BetaTransactionMaintenance.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaPipeProcessProof.Health.cs" Link="Desktop/BetaPipeProcessProof.Health.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaManualRepairActivation.cs" Link="Desktop/BetaManualRepairActivation.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaManualRepairPeer.cs" Link="Desktop/BetaManualRepairPeer.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedNormalRepairConfirmation.cs" Link="Desktop/ProtectedNormalRepairConfirmation.cs" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/BetaPipeProcessProof.cs" Link="Desktop/BetaPipeProcessProof.cs" />
+  </ItemGroup>
+</Project>

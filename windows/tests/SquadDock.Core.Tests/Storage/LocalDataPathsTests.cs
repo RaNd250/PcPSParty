@@ -20,6 +20,8 @@ public sealed class LocalDataPathsTests : IDisposable
         Assert.Equal(Path.Combine(New, "action-history.json"), paths.History);
         Assert.Equal(Path.Combine(New, "Diagnostics"), paths.Diagnostics);
         Assert.Equal(Path.Combine(New, "startup-update-check"), paths.UpdatePreference);
+        Assert.Equal(Path.Combine(New, "beta-updates-opt-in"), paths.BetaUpdatePreferencePath);
+        Assert.False(new BetaUpdatePreference(paths.BetaUpdatePreferencePath, true).Enabled);
         Assert.False(paths.ReviewLegacy); Assert.False(paths.StorageDisabled);
     }
     [Fact]
@@ -53,6 +55,32 @@ public sealed class LocalDataPathsTests : IDisposable
         var paths = LocalDataPaths.Prepare(_root); Assert.True(paths.StorageDisabled); Assert.Null(paths.History); Assert.Equal("old", File.ReadAllText(Path.Combine(Old, "action-history.json")));
         var history = new LocalActionHistory(paths.History); history.Add(HistoryAction.Login, HistoryResult.Started); Assert.Single(history.Entries); Assert.False(history.StorageAvailable);
         var diag = new LocalDiagnostics(paths.Diagnostics); diag.SetEnabled(true); Assert.False(diag.StorageAvailable); Assert.False(diag.Clear()); Assert.False(new UpdatePreference(paths.UpdatePreference).TrySet(true));
+    }
+    [Fact]
+    public void BetaOptInIsNeverMigratedFromPreviousBrandOrReadOnlyStartupMarker()
+    {
+        Directory.CreateDirectory(Old);
+        File.WriteAllBytes(Path.Combine(Old, "beta-updates-opt-in"), [1]);
+        Assert.True(new UpdatePreference(Path.Combine(Old, "startup-update-check")).TrySet(true));
+        var paths = LocalDataPaths.Prepare(_root);
+        Assert.True(new UpdatePreference(paths.UpdatePreference).Enabled);
+        Assert.False(new BetaUpdatePreference(paths.BetaUpdatePreferencePath, true).Enabled);
+        Assert.Equal(new byte[] { 1 }, File.ReadAllBytes(Path.Combine(Old, "beta-updates-opt-in")));
+        Assert.False(File.Exists(paths.BetaUpdatePreferencePath));
+        Assert.False(paths.ReviewLegacy);
+    }
+    [Fact]
+    public void UnsafeBetaPreferenceDoesNotDisableOtherStorageOrReadOnlyUpdates()
+    {
+        Directory.CreateDirectory(Path.Combine(New, "beta-updates-opt-in"));
+        var paths = LocalDataPaths.Prepare(_root);
+        Assert.Null(paths.BetaUpdatePreferencePath);
+        Assert.False(paths.StorageDisabled);
+        Assert.NotNull(paths.History);
+        Assert.True(new UpdatePreference(paths.UpdatePreference).Enabled);
+        paths = LocalDataPaths.Prepare(_root);
+        Assert.Null(paths.BetaUpdatePreferencePath);
+        Assert.True(new UpdatePreference(paths.UpdatePreference).Enabled);
     }
     [Fact]
     public void LegacyReparsePointNeverFollowed()

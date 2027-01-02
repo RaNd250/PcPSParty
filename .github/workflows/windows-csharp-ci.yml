@@ -4,12 +4,14 @@ on:
   push:
     paths:
       - 'windows/**'
+      - 'scripts/build-payload-inventory.py'
       - 'docs/csharp-port.md'
       - 'native/chiaki-party/squadbridge.h'
       - '.github/workflows/windows-csharp-ci.yml'
   pull_request:
     paths:
       - 'windows/**'
+      - 'scripts/build-payload-inventory.py'
       - 'docs/csharp-port.md'
       - 'native/chiaki-party/squadbridge.h'
       - '.github/workflows/windows-csharp-ci.yml'
@@ -84,6 +86,62 @@ jobs:
             throw 'Invalid public beta BUILD-INFO metadata.'
           }
 
+      - name: Build separate fixed-protocol disabled helper QA bundle (never a release)
+        shell: pwsh
+        run: |
+          $helper = Join-Path $env:RUNNER_TEMP 'squaddock-update-helper-qa'
+          dotnet publish windows/src/Squadock.UpdateHelper/Squadock.UpdateHelper.csproj `
+            -c Release -p:Platform=x64 -r win-x64 --self-contained true `
+            -p:SquadockHelperVersion=2.0.0.0 -o $helper
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $exe = Join-Path $helper 'Squadock.UpdateHelper.exe'
+          $info = (Get-Item -LiteralPath $exe).VersionInfo
+          if ($info.FileVersion -cne '2.0.0.0' -or $info.ProductName -cne 'Squadock Update Helper') { throw 'Update helper protocol version/product metadata mismatch.' }
+          $result = & $exe --self-test | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $result.helper -ne 'draft' -or $result.executionEnabled -ne $false -or !$result.acl -or !$result.journal -or !$result.pipe) { throw 'Disabled helper synthetic self-test failed.' }
+          & $exe --apply-verified-beta
+          if ($LASTEXITCODE -ne 5) { throw 'Draft helper must reject all execution modes.' }
+          @"
+          Squadock.UpdateHelper — DISABLED QA FOUNDATION
+          Protocol: 2
+          Version: 2.0.0.0
+          Commit: $env:GITHUB_SHA
+          Built by: $env:GITHUB_WORKFLOW ($env:GITHUB_RUN_ID)
+          ExecutionEnabled: false
+          "@ | Out-File -LiteralPath (Join-Path $helper 'HELPER-BUILD-INFO.txt') -Encoding utf8
+          # The self-contained helper is independently distributed (QA artifact only).
+          # Include actual resolved .NET runtime notices, not an arbitrary SDK copy.
+          Copy-Item -LiteralPath 'LICENSE' -Destination (Join-Path $helper 'LICENSE')
+          Copy-Item -LiteralPath 'LICENSES/MIT.txt' -Destination (Join-Path $helper 'SquadDock-historical-MIT.txt')
+          $deps = Get-Content -LiteralPath (Join-Path $helper 'Squadock.UpdateHelper.deps.json') -Raw | ConvertFrom-Json
+          $runtime = @($deps.libraries.PSObject.Properties.Name | Where-Object { $_ -cmatch '^runtimepack\.Microsoft\.NETCore\.App\.Runtime\.win-x64/[0-9]+\.[0-9]+\.[0-9]+$' })
+          if ($runtime.Count -ne 1) { throw 'Expected one exact resolved self-contained helper runtime.' }
+          $runtimeVersion = ($runtime[0] -split '/')[1]
+          $assets = Get-Content -LiteralPath 'windows/src/Squadock.UpdateHelper/obj/project.assets.json' -Raw | ConvertFrom-Json
+          $pack = $null
+          foreach ($folder in $assets.packageFolders.PSObject.Properties.Name) {
+            $candidate = Join-Path $folder "microsoft.netcore.app.runtime.win-x64/$runtimeVersion"
+            if ((Test-Path -LiteralPath (Join-Path $candidate 'LICENSE.TXT') -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $candidate 'THIRD-PARTY-NOTICES.TXT') -PathType Leaf)) {
+              $pack = $candidate; break
+            }
+          }
+          if (!$pack) { throw 'Exact helper runtime license and third-party notices not found.' }
+          $noticeDir = Join-Path $helper "RuntimeNotices/microsoft.netcore.app.runtime.win-x64-$runtimeVersion"
+          New-Item -ItemType Directory -Force -Path $noticeDir | Out-Null
+          Copy-Item -LiteralPath (Join-Path $pack 'LICENSE.TXT') -Destination $noticeDir
+          Copy-Item -LiteralPath (Join-Path $pack 'THIRD-PARTY-NOTICES.TXT') -Destination $noticeDir
+          & python.exe scripts/build-payload-inventory.py $helper --kind helper
+          if ($LASTEXITCODE -ne 0) { throw 'Separate helper closure inventory failed.' }
+          Write-Host 'PASS: disabled separate protocol-2 helper, synthetic checks only, no GUI payload changes.'
+          exit 0
+
+      - name: Upload disabled helper QA bundle only
+        uses: actions/upload-artifact@v4
+        with:
+          name: Squadock-UpdateHelper-Protocol2-DISABLED-QA
+          path: ${{ runner.temp }}/squaddock-update-helper-qa
+          if-no-files-found: error
+
       - name: Package the exact reviewed native bridge artifact
         shell: pwsh
         env:
@@ -115,6 +173,16 @@ jobs:
               break
             }
           }
+
+      - name: Generate exact managed-payload closure inventory (QA only)
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          & python.exe scripts/build-payload-inventory.py $out
+          if ($LASTEXITCODE -ne 0) { throw 'Managed payload inventory generation failed.' }
+          $inventory = Join-Path $out 'PACKAGE-FILES.SHA256'
+          if (!(Test-Path -LiteralPath $inventory -PathType Leaf)) { throw 'Missing managed payload inventory.' }
+          Write-Host "Managed payload inventory SHA256: $((Get-FileHash -LiteralPath $inventory -Algorithm SHA256).Hash.ToLowerInvariant())"
 
       - name: Native bridge load and signed-out status smoke (offline)
         shell: pwsh
@@ -402,3 +470,43 @@ jobs:
           path: ${{ runner.temp }}/squaddock-windows-qa/
           retention-days: 7
           if-no-files-found: error
+
+  native-protected-qa:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        qa_case: [normal, cancel]
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Disposable native journal, ACL, sealed loader and job fixture
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_BETA_QA: '1'
+          SQUADOCK_DISPOSABLE_BETA_QA_CASE: ${{ matrix.qa_case }}
+        run: ./windows/tests/Squadock.Beta.Qa/Run-DisposableWindowsQa.ps1
+
+  maintenance-marker-qa:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Disposable protected cross-session maintenance marker fixture
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_MAINTENANCE_QA: '1'
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable GitHub-hosted runner required.' }
+          dotnet run --project windows/tests/Squadock.Maintenance.Qa/Squadock.Maintenance.Qa.csproj -c Release -- --disposable-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

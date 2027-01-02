@@ -301,6 +301,15 @@ try {
         $afterStartup = (Get-ItemProperty -LiteralPath $fixtureRunKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock
         if ($beforeStartup -cne $afterStartup) { throw 'Fixture changed the real startup entry' }
         Write-Host 'PASS: explicit login-launch preference, no real registry changes in fixture'
+        # No production key or protected helper exists in the draft; automatic
+        # beta installation remains unavailable and independent of read-only checks.
+        $betaOptIn = Wait-Until { By-Name $root 'Automatic updates (verified beta)' } 'separate verified beta opt-in'
+        $betaElement = @($betaOptIn)[0]
+        if ($betaElement.Current.IsEnabled) { throw 'Automatic beta update opt-in unexpectedly enabled without trusted bootstrap' }
+        $betaToggle = $betaElement.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($betaToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Automatic beta update opt-in must default OFF' }
+        $betaUnavailable = 'Unavailable: this build has no trusted beta update key and protected installer helper. No automatic download or installation.'
+        $null = Wait-Until { By-Name $root $betaUnavailable } 'honest unavailable beta updater state on startup'
         # No network in the fixture: exercise the exact user-facing read-only flow.
         $updateCheck = Wait-Until { By-Name $root 'Check for updates' } 'update check button'
         $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update preference'
@@ -318,6 +327,11 @@ try {
         $null = Wait-Until { By-Name $root "Version $expectedNext Beta 1 is available on GitHub. Automatic installation is disabled until release signing and installer trust are configured." } 'fixture release status'
         $null = Wait-Until { By-Name $root 'Check only. Automatic installation is disabled until release signing and installer trust are configured.' } 'unsigned install is not enabled'
         Write-Host 'PASS: update check mock status and explicit startup opt-out/re-enable'
+        $betaElement = @(By-Name $root 'Automatic updates (verified beta)')[0]
+        if ($betaElement.Current.IsEnabled -or $betaElement.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Read-only update checks enabled automatic beta installation' }
+        $null = Wait-Until { By-Name $root $betaUnavailable } 'automatic beta unavailable despite ordinary check'
+        Write-Host 'PASS: automatic beta opt-in stays disabled and OFF on startup, distinct from read-only metadata check'
+
         $debugCheck = Wait-Until { By-Name $root 'Enable debug logging for this session' } 'debug logging opt-in'
         $debugToggle = @($debugCheck)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if ($debugToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Debug logging must default OFF' }

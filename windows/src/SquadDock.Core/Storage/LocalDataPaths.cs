@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using System.Text.RegularExpressions;
+using SquadDock.Core.Updates;
 
 namespace SquadDock.Core.Storage;
 
@@ -7,6 +8,14 @@ namespace SquadDock.Core.Storage;
 /// overwrites a destination, or touches credential blobs/unknown files.</summary>
 public sealed record LocalDataPaths(string? History, string? Diagnostics, string? UpdatePreference, bool ReviewLegacy, bool StorageDisabled)
 {
+    // No earlier beta automatic update opt-in was released. Never import an
+    // old-brand or read-only startup-check marker as consent for this feature.
+    public string? BetaUpdatePreferencePath { get; init; }
+    private static string? BetaPreferencePath(string current)
+    {
+        string path = Path.Combine(current, "beta-updates-opt-in");
+        return new BetaUpdatePreference(path).StorageAvailable ? path : null;
+    }
     private const string Marker = "storage-migration-v1.done";
     private static readonly Regex Archive = new(@"\Adiagnostics-[0-9]{21}-[0-9a-f]{32}\.zip\z", RegexOptions.CultureInvariant);
     private static readonly Regex TempArchive = new(@"\Adiagnostics-[0-9]{21}-[0-9a-f]{32}\.zip\.tmp\z", RegexOptions.CultureInvariant);
@@ -26,7 +35,7 @@ public sealed record LocalDataPaths(string? History, string? Diagnostics, string
             if (File.Exists(marker))
             {
                 bool review = new FileInfo(marker).Length != 8 || File.ReadAllText(marker) != "complete";
-                return new(history, diagnostics, preference, review, false);
+                return new(history, diagnostics, preference, review, false) { BetaUpdatePreferencePath = BetaPreferencePath(current) };
             }
             bool safe = true;
             if (Attributes(previous) is not null)
@@ -47,7 +56,7 @@ public sealed record LocalDataPaths(string? History, string? Diagnostics, string
             }
             catch (IOException) { safe = false; }
             catch (UnauthorizedAccessException) { safe = false; }
-            return new(history, diagnostics, preference, !safe, false);
+            return new(history, diagnostics, preference, !safe, false) { BetaUpdatePreferencePath = BetaPreferencePath(current) };
         }
         catch (Exception) { return Disabled(); }
     }

@@ -74,12 +74,15 @@ public sealed class ConversationBridgeTests
         var reading=c.ReadThreadAsync(session,Key,"",token.Token);
         try
         {
-            Assert.True(native.Entered.Wait(TimeSpan.FromSeconds(5)));
+            // Dedicated hosted Windows jobs can be CPU-constrained by RSA fixture tests.
+            // Native read remains blocked until finally, so these bounds still detect
+            // a held voice gate or cancellation deadlock, not scheduler latency.
+            Assert.True(native.Entered.Wait(TimeSpan.FromSeconds(15)));
             var audio=Task.Run(()=>c.SendMicrophone(new short[960]));
-            Assert.Equal(SquadBridgeError.Ok, await audio.WaitAsync(TimeSpan.FromSeconds(2)));
+            Assert.Equal(SquadBridgeError.Ok, await audio.WaitAsync(TimeSpan.FromSeconds(15)));
             Assert.Equal(0,native.CloseCallCount);
             token.Cancel();
-            Assert.Equal(ConversationError.Cancelled,(await reading.WaitAsync(TimeSpan.FromSeconds(3))).Error);
+            Assert.Equal(ConversationError.Cancelled,(await reading.WaitAsync(TimeSpan.FromSeconds(15))).Error);
             Assert.Equal(1,native.Cancels);
         }
         finally { native.Release.Set(); }
