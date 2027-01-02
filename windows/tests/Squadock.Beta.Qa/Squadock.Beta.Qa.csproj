@@ -10,6 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/SquadDock.Core/SquadDock.Core.csproj" />
+    <Compile Include="../../src/SquadDock.Windows/Desktop/WindowsBetaInstallerExecutor.cs" Link="WindowsBetaInstallerExecutor.cs" />
     <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaStage.cs" Link="ProtectedBetaStage.cs" />
     <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaStageAcl.cs" Link="ProtectedBetaStageAcl.cs" />
     <Compile Include="../../src/SquadDock.Windows/Desktop/ProtectedBetaJournalAnchor.cs" Link="ProtectedBetaJournalAnchor.cs" />

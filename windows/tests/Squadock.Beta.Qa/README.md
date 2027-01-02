@@ -23,3 +23,23 @@ Tests exercise:
 - Replayed anchor with newer journal frames fails closed; restored fixture state remains interrupted on reopen.
 
 The inert loader check is not a real Inno install, producer trust enrollment, UAC/de-elevation, process tree execution/containment, recovery, or installed closure/health qualification. Linux compile checks only C# linking and guard refusal. Only a green disposable native Windows run proves these checks; do not treat source presence as a successful run. Do not execute on Legion or any user machine.
+
+## Native execution job cases
+
+The normal case additionally links the actual suspended-process/job executor.
+The inert fixture accepts only its exact fixed invocation flags and creates one
+fixed self-child which exits later than the root. The harness independently
+observes/pins both exact image-path processes and requires the executor to report
+full job drain before releasing the package. No production friend assembly,
+arbitrary flags or caller-selected process path are added.
+
+Run the independent post-resume cancellation case **on a separate fresh GitHub-hosted
+VM**, using the same step plus `SQUADOCK_DISPOSABLE_BETA_QA_CASE: cancel`. It waits
+for both inert processes to be observed, cancels observation (not execution), and
+requires unknown completion + retained package/maintenance + denied deletion.
+Both captured inert handles must exit naturally; no forced terminate. The
+protected fixture journal and stage are deliberately retained when the QA process
+exits; only disposable VM teardown removes them. Do not run both cases on the same
+hosted job, and never run cancellation QA on a user/developer PC. The execution
+boundary/maintenance observations here remain synthetic; this does not prove
+actual Inno operation, real maintenance handoff or production enrollment.

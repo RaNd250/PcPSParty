@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Security.Principal;
 using System.Text.Json;
@@ -53,7 +54,14 @@ internal static class Program
 
     private static async Task<int> Main(string[] args)
     {
-        try { Guard(); Require(args.Length==0,"No caller path or arguments accepted."); }
+        bool cancellationCase;
+        try
+        {
+            Guard(); Require(args.Length==0,"No caller path or arguments accepted.");
+            string? mode=Environment.GetEnvironmentVariable("SQUADOCK_DISPOSABLE_BETA_QA_CASE");
+            Require(mode is null or "" or "normal" or "cancel","Unknown fixed QA case.");
+            cancellationCase=mode=="cancel";
+        }
         catch(Exception ex) { Console.Error.WriteLine(ex.Message);return 2; }
         string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolderOption.DoNotVerify);
         string directory=Path.Combine(programFiles,"Squadock-Beta-Journal");
@@ -169,6 +177,7 @@ internal static class Program
                     Require(process.ExitCode==0,"Inert loader fixture did not exit 0.");
                     await lease.VerifyFreshAsync();
                     Check("actual Windows loader under retained sealed read handle");
+                    await RunFixtureJobAsync(store,current,lease,cancellationCase);
                 }
                 Require(!File.Exists(stagePath),"Owned staged file cleanup did not complete.");
                 Check("exact owned staged file cleanup");
@@ -222,6 +231,168 @@ internal static class Program
             finally { anchor?.Dispose(); }
         }
         return outcome;
+    }
+
+    // QA-only adapter over the actual sealed stage. Authentication, durable
+    // pending journal and native file checks are real; installed app, helper
+    // enrollment and maintenance consent are synthetic and never externally
+    // accepted. No production trust or friend-assembly widening is introduced.
+    private sealed class QaPackage(ProtectedBetaStage.PreparedExecutionLease lease,BetaJournalReadResult head) : IWindowsBetaExecutionFileLease
+    {
+        public JournalArtifact Artifact=>lease.Artifact;
+        public string ProtectedInstallerPath=>lease.InstallerPath;
+        public Guid TransactionId=>head.State.Transaction!.Id;
+        public BetaProtectedExecutionPurpose Purpose=>BetaProtectedExecutionPurpose.Update;
+        internal bool Disposed { get; private set; }
+        public async Task<bool> VerifyFreshAsync(BetaJournalReadResult exactJournal,CancellationToken ct)
+        {
+            if(Disposed||exactJournal!=head) return false;
+            await lease.VerifyFreshAsync(ct);return true;
+        }
+        public ValueTask DisposeAsync() { Disposed=true;return ValueTask.CompletedTask; }
+    }
+
+    private sealed class QaMaintenance(Guid id) : IBetaExecutionMaintenanceLease
+    {
+        public Guid TransactionId=>id;
+        public bool AtomicInstallerHandoffVerified=>!Disposed;
+        internal bool Disposed { get; private set; }
+        public Task<bool> VerifyOwnedAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested();return Task.FromResult(!Disposed); }
+        public ValueTask DisposeAsync() { Disposed=true;return ValueTask.CompletedTask; }
+    }
+
+    // QA only; internal constructor of fixed typed invocation is invoked via
+    // reflection so production Core does not grant friend/execution access.
+    private static BetaInstallerInvocation CreateFixtureInvocation(Guid id,JournalArtifact exact,BetaProtectedExecutionPurpose purpose=BetaProtectedExecutionPurpose.Update)
+    {
+        var ctor=typeof(BetaInstallerInvocation).GetConstructor(BindingFlags.Instance|BindingFlags.NonPublic,null,
+            [typeof(Guid),typeof(BetaProtectedExecutionPurpose),typeof(JournalArtifact)],null)
+            ??throw new InvalidOperationException("Fixed internal invocation constructor missing.");
+        return (BetaInstallerInvocation)ctor.Invoke([id,purpose,exact]);
+    }
+
+    private static Dictionary<int,Process> ExactLiveFixtureProcesses(string path)
+    {
+        var found=new Dictionary<int,Process>();
+        foreach(var process in Process.GetProcessesByName(Path.GetFileNameWithoutExtension(path)))
+        {
+            try
+            {
+                if(!process.HasExited && string.Equals(process.MainModule?.FileName,path,StringComparison.OrdinalIgnoreCase))
+                {
+                    _=process.SafeHandle; // pin actual process, never later resolve arbitrary reused PID
+                    found.Add(process.Id,process);continue;
+                }
+            }
+            catch(InvalidOperationException) {}
+            catch(Win32Exception) {}
+            process.Dispose();
+        }
+        return found;
+    }
+
+    private static async Task RunFixtureJobAsync(ProtectedBetaJournalStore store,BetaJournalReadResult current,
+        ProtectedBetaStage.PreparedExecutionLease lease,bool cancelCase)
+    {
+        var package=new QaPackage(lease,current);
+        var maintenance=new QaMaintenance(package.TransactionId);
+        var invocation=CreateFixtureInvocation(package.TransactionId,lease.Artifact);
+        var executor=new WindowsBetaInstallerExecutor(store,(head,operation,ct)=>
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(head==current && operation.TransactionId==package.TransactionId &&
+                operation.Artifact==lease.Artifact && operation.Purpose==BetaProtectedExecutionPurpose.Update);
+        });
+        using var cancel=new CancellationTokenSource();
+        var timer=Stopwatch.StartNew();
+        var execution=executor.ExecuteAsync(invocation,package,maintenance,cancel.Token);
+        var observed=new Dictionary<int,Process>();
+        try
+        {
+            // Precise observed root+child identities, with bounded discovery.
+            // No cancellation until both exact inert process handles observed.
+            while(observed.Count<2 && !execution.IsCompleted && timer.Elapsed<TimeSpan.FromSeconds(60))
+            {
+                foreach(var (id,process) in ExactLiveFixtureProcesses(lease.InstallerPath))
+                    if(!observed.TryAdd(id,process)) process.Dispose();
+                if(observed.Count<2) await Task.Delay(50);
+            }
+            if(observed.Count!=2)
+            {
+                cancel.Cancel();
+                _=await execution.WaitAsync(TimeSpan.FromSeconds(30));
+                throw new InvalidOperationException("Did not observe exact fixture root and child.");
+            }
+            Check("observed exact native job fixture root and child");
+            if(cancelCase) cancel.Cancel();
+            BetaInstallerCompletion result=await execution.WaitAsync(TimeSpan.FromSeconds(60));
+            Require(result.TransactionId==package.TransactionId && result.Artifact==lease.Artifact && result.ExactLaunchedProcessVerified,
+                "Native job result did not identify exact fixture.");
+            if(cancelCase)
+            {
+                Require(!result.EntireSetupProcessTreeStopped && result.ExitCode is null && WindowsBetaInstallerExecutor.HasUnconfirmedExecution,
+                    "Post-resume cancellation must retain uncertain ownership.");
+                Require(!package.Disposed && !maintenance.Disposed && observed.Values.Any(p=>!p.HasExited),
+                    "Cancellation unexpectedly released retained fixture ownership.");
+                Refuse(()=>File.Delete(lease.InstallerPath),"cancelled execution still pins exact payload");
+                Require(await package.VerifyFreshAsync(current,CancellationToken.None),"Unconfirmed exact package lease lost.");
+                // Wait on known exact pinned handles only; no termination,
+                // forced cleanup or arbitrary process-name kill.
+                foreach(var process in observed.Values)
+                {
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    Require(process.ExitCode==0,"Inert fixture process did not exit naturally.");
+                }
+                Require(WindowsBetaInstallerExecutor.HasUnconfirmedExecution &&
+                    BetaJournalCommit.Read(store)==current && !package.Disposed && !maintenance.Disposed,
+                    "Cancellation lost durable pending state or retained ownership.");
+                Check("post-resume cancellation retained job/package/maintenance; both inert processes exited naturally");
+                Console.WriteLine("QA-only pending protected state intentionally retained until separate disposable VM teardown.");
+                // Intentional static uncertain state: do not run outer finally or
+                // dispose the stage/store. Fresh separate hosted VM is required.
+                Environment.Exit(0);
+            }
+            Require(result.EntireSetupProcessTreeStopped && result.ExitCode==0 &&
+                !WindowsBetaInstallerExecutor.HasUnconfirmedExecution && timer.Elapsed>=TimeSpan.FromSeconds(4),
+                "Native job did not confirm full root+descendant drain.");
+            Require(observed.Values.All(p=>p.HasExited&&p.ExitCode==0),"Observed inert process tree did not fully exit.");
+            Require(await package.VerifyFreshAsync(current,CancellationToken.None),"Sealed lease did not survive complete job.");
+            Check("native suspended create/assign/resume and complete job child drain");
+            await package.DisposeAsync();await maintenance.DisposeAsync();
+        }
+        catch(Exception ex)
+        {
+            // A timeout in the test observer is not evidence that the actual
+            // native executor stopped. Cancel only its observation and wait for
+            // disposition. If it cannot return, retain ownership to VM teardown.
+            if(!execution.IsCompleted)
+            {
+                cancel.Cancel();
+                try { _=await execution.WaitAsync(TimeSpan.FromSeconds(30)); }
+                catch(Exception failure)
+                {
+                    if(!execution.IsCompleted)
+                    {
+                        Console.Error.WriteLine(failure);
+                        Console.Error.WriteLine("QA executor state unconfirmed; leave protected state intact.");
+                        Environment.Exit(1);
+                    }
+                }
+            }
+            if(WindowsBetaInstallerExecutor.HasUnconfirmedExecution)
+            {
+                // Inert child has finite self-exit. Preserve uncertain ownership;
+                // no force termination or cleanup even when a QA assertion fails.
+                foreach(var process in observed.Values)
+                    try { await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20)); }
+                    catch(Exception) {}
+                Console.Error.WriteLine(ex);
+                Console.Error.WriteLine("QA uncertain state left intact; VM teardown only.");
+                Environment.Exit(1);
+            }
+            throw;
+        }
+        finally { foreach(var process in observed.Values) process.Dispose(); }
     }
 
     private static void TrackCommitted(ProtectedBetaJournalStore store,RegistryKey anchor,string directory,
