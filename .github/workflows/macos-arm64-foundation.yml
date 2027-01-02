@@ -133,6 +133,31 @@ jobs:
             exit 1
           fi
           dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$dylib"
+      - name: Verify relocatable native closure in a local development app
+        run: |
+          set -euo pipefail
+          bundle="$RUNNER_TEMP/Squadock-native-QA.app"
+          stage="$RUNNER_TEMP/native-closure"
+          mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources/Notices"
+          LLVM="$(brew --prefix llvm@21)"
+          python3 squaddock/macos/tools/relocate_native.py \
+            --bridge "$PWD/build/libsquaddock_party_bridge_shared.dylib" \
+            --dest "$stage" --notices "$bundle/Contents/Resources/Notices" \
+            --brew "$(brew --prefix)" --rpath "$LLVM/lib/c++" --rpath "$LLVM/lib/unwind"
+          cp squaddock/LICENSE squaddock/THIRD_PARTY_NOTICES.md "$bundle/Contents/Resources/Notices/"
+          cp -R squaddock/LICENSES "$bundle/Contents/Resources/Notices/project-licenses"
+          dotnet publish squaddock/macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true -o "$bundle/Contents/MacOS"
+          cp squaddock/macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
+          cp "$stage"/*.dylib "$bundle/Contents/MacOS/"
+          # Move the development bundle before loading so build paths cannot
+          # satisfy the rewritten sibling imports. No DYLD overrides.
+          moved="$RUNNER_TEMP/relocated/Squadock.app"
+          mkdir -p "$(dirname "$moved")"
+          mv "$bundle" "$moved"
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$moved/Contents/MacOS/Squadock.Mac" --self-test
+          env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$moved/Contents/MacOS/libsquaddock_party_bridge_shared.dylib"
+          echo "Development closure verified after relocation; no release upload or notarization."
+
 
   macos-desktop:
     runs-on: macos-15
