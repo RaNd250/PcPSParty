@@ -50,3 +50,31 @@ handling, all-session exclusion and headless-only health still require real
 Windows/UAC testing. This pure ceremony/codec does not create that executable,
 authorize by reading a claimed IPC flag, launch/elevate anything, or activate
 recovery. Never suggest the existing damaged app itself is sufficient.
+
+### Separate enrolled repair identity boundary (draft)
+
+The existing protected sibling helper bundle can also serve as the future normal
+manual repair executable, under a distinct unelevated interactive role (same
+fixed executable, protected files and canonical registry location). Normal
+app update IPC cannot accept a repair correlation; manual recovery has a
+separate fixed pipe namespace. Repair health token capture and held-process
+exit APIs are separate from update APIs. A future normal repair dispatch may
+read only its ACL-bound HKLM owner anchor and independently rehash the enrolled
+helper closure. A fixed default-No confirmation dialog, with no supplied
+installer path/version, binds the explicit user action to that unchanged pending
+anchor. The frame challenge hashes the random repair correlation and exact
+protected head; the elevated helper independently reads the whole journal and
+must derive the same challenge, so stale approval cannot transfer to another
+head. No protected transaction details are supplied by IPC.
+
+The elevated repair admission adapter holds actual expected normal peer and
+current helper, verifies exact role/image/owner/session/closure and full eligible
+pending journal. It is intentionally **reject-only**. Same-user elevation/TOKEN
+role does not by itself prove a fresh user-approved runas launch. A fixed
+interactive launcher with actual process-handle provenance and Windows UAC/
+normal repair QA is still needed before the positive final-receipt/exit
+ceremony can transfer the typed recovery consent and health capability. The
+helper Program remains disabled, and these APIs do not invoke UAC, execute an
+installer or claim repair availability. Registration damage or missing enrolled
+helper/anchor also blocks automated repair; the owner must use the trusted
+manual bootstrap/recovery package in those cases.

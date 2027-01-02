@@ -31,6 +31,28 @@ public sealed class BetaPipePeerPolicyTests
         Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.FromChallenge(101,new byte[32]));
         Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.FromChallenge(101,new byte[]{1}));
     }
+    [Fact]
+    public void ManualRepairHasDistinctNamespaceHeadBoundFrameAndNormalTokenRole()
+    {
+        var update=BetaPipeCorrelation.Create(101); var repair=BetaPipeCorrelation.CreateManualRepair(101);
+        Assert.True(repair.IsManualRepair); Assert.False(update.IsManualRepair);
+        Assert.Equal(repair.ChallengeCopy(),BetaPipeCorrelation.ParseManualRepair(repair.Name,101).ChallengeCopy());
+        Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.Parse(repair.Name,101));
+        Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(update.Name,101));
+        Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(repair.Name,102));
+        var one=BetaRecoveryIntentCodec.HeadBoundChallenge(repair,new string('a',64));
+        var two=BetaRecoveryIntentCodec.HeadBoundChallenge(repair,new string('b',64));
+        Assert.NotEqual(one,two);
+        byte[] frame=BetaRecoveryIntentCodec.Encode(one,BetaRecoveryFrame.ConfirmExactPrevious);
+        Assert.Throws<InvalidDataException>(()=>BetaRecoveryIntentCodec.Decode(frame,two));
+        Assert.Throws<InvalidDataException>(()=>BetaRecoveryIntentCodec.HeadBoundChallenge(update,new string('a',64)));
+        Assert.Throws<InvalidDataException>(()=>BetaRecoveryIntentCodec.HeadBoundChallenge(repair,new string('A',64)));
+        var role=Normal with { Role=BetaPipePeerRole.NormalManualRepair };
+        Assert.True(BetaPipePeerPolicy.Allows(role,Valid));
+        Assert.False(BetaPipePeerPolicy.Allows(role,Valid with { Elevated=true,AdministratorEnabled=true }));
+        Assert.False(BetaPipePeerPolicy.Allows(role,Valid with { UserSid=OtherSid }));
+        Assert.False(BetaPipePeerPolicy.Allows(role,Valid with { ProtectedInstalledImage=false }));
+    }
     [Theory]
     [InlineData("S-1-5-21-1-2-3-1000", true)]
     [InlineData("S-1-12-1-1-2-3-4", true)]

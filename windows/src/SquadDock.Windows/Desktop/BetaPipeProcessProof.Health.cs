@@ -11,9 +11,11 @@ internal sealed partial class BetaPipeProcessProof
 {
     // Only the independently verified live original normal peer. No arbitrary
     // PID, token, linked elevated token, impersonation, or privilege adjustment.
-    internal NormalHealthToken CaptureNormalHealthToken(Func<uint> kernelPeerPid)
+    internal NormalHealthToken CaptureNormalHealthToken(Func<uint> kernelPeerPid)=>CaptureHealthTokenCore(BetaPipePeerRole.NormalInteractiveUser,kernelPeerPid);
+    internal NormalHealthToken CaptureRepairHealthToken(Func<uint> kernelPeerPid)=>CaptureHealthTokenCore(BetaPipePeerRole.NormalManualRepair,kernelPeerPid);
+    private NormalHealthToken CaptureHealthTokenCore(BetaPipePeerRole role,Func<uint> kernelPeerPid)
     {
-        if (Expectation.Role != BetaPipePeerRole.NormalInteractiveUser || !Verify(kernelPeerPid))
+        if (Expectation.Role != role || !Verify(kernelPeerPid))
             throw new UnauthorizedAccessException("Original live normal peer not verified.");
         const uint query=8, duplicate=2, assignPrimary=1;
         if(!OpenProcessToken(_process,query|duplicate,out var source))
@@ -34,7 +36,7 @@ internal sealed partial class BetaPipeProcessProof
     }
 
     private static bool NormalTokenMatches(BetaPipePeerObservation token,BetaPipePeerExpectation expected)=>
-        expected.Role==BetaPipePeerRole.NormalInteractiveUser && expected.SessionId!=0 &&
+        (expected.Role is BetaPipePeerRole.NormalInteractiveUser or BetaPipePeerRole.NormalManualRepair) && expected.SessionId!=0 &&
         token.UserSid==expected.AuthorizedNormalSid && token.TokenSessionId==expected.SessionId &&
         token.PrimaryToken && token.TokenRoleKnown && token.InteractiveUser && token.NotServiceOrSystem &&
         token.NotAppContainer && !token.Elevated && !token.AdministratorEnabled;

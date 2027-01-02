@@ -50,7 +50,7 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
             var (imageDirectory,imageName) = expectation.Role switch
             {
                 BetaPipePeerRole.NormalInteractiveUser => (_expectedDirectory,"Squadock.Windows.exe"),
-                BetaPipePeerRole.ElevatedInteractiveAdministrator => (Path.Combine(root,"Squadock-Beta-Helper"),"Squadock.UpdateHelper.exe"),
+                BetaPipePeerRole.ElevatedInteractiveAdministrator or BetaPipePeerRole.NormalManualRepair => (Path.Combine(root,"Squadock-Beta-Helper"),"Squadock.UpdateHelper.exe"),
                 _ => throw new UnauthorizedAccessException("Unknown installed beta peer role.")
             };
             _expectedImage = Path.Combine(imageDirectory,imageName);
@@ -157,9 +157,11 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
     // Only the held expected normal process is observed. No process is closed,
     // killed or restarted. A normal exit code is necessary but not sufficient;
     // the lease state and trusted independent post-exit gates are also required.
-    internal async Task<bool> WaitForHeldNormalExitAsync(CancellationToken ct)
+    internal Task<bool> WaitForHeldNormalExitAsync(CancellationToken ct)=>WaitForHeldExitCoreAsync(BetaPipePeerRole.NormalInteractiveUser,ct);
+    internal Task<bool> WaitForHeldRepairExitAsync(CancellationToken ct)=>WaitForHeldExitCoreAsync(BetaPipePeerRole.NormalManualRepair,ct);
+    private async Task<bool> WaitForHeldExitCoreAsync(BetaPipePeerRole role,CancellationToken ct)
     {
-        if(_disposed || Expectation.Role!=BetaPipePeerRole.NormalInteractiveUser) return false;
+        if(_disposed || Expectation.Role!=role) return false;
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromSeconds(30));
         while(true)
         {
@@ -175,9 +177,11 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
     // Duplicate only the already-held authenticated normal process object.
     // The duplicate keeps the exit identity stable without pinning its image
     // file across installation. No numeric PID from IPC is accepted.
-    internal SafeProcessHandle DuplicateCompletedNormalExit()
+    internal SafeProcessHandle DuplicateCompletedNormalExit()=>DuplicateCompletedExitCore(BetaPipePeerRole.NormalInteractiveUser);
+    internal SafeProcessHandle DuplicateCompletedRepairExit()=>DuplicateCompletedExitCore(BetaPipePeerRole.NormalManualRepair);
+    private SafeProcessHandle DuplicateCompletedExitCore(BetaPipePeerRole role)
     {
-        if(_disposed || Expectation.Role!=BetaPipePeerRole.NormalInteractiveUser ||
+        if(_disposed || Expectation.Role!=role ||
             !CompletedNormalExit(_process,Expectation.ExpectedPid))
             throw new UnauthorizedAccessException("Authenticated normal process has not exited normally.");
         IntPtr current=GetCurrentProcess();

@@ -14,6 +14,16 @@ public enum BetaRecoveryFrame : byte
 public static class BetaRecoveryIntentCodec
 {
     public const int FrameBytes=4+BetaUpdateTransfer.ChallengeBytes+1;
+    // Both endpoints independently read the protected anchor/full journal.
+    // Bind that exact head into the frame challenge without transmitting it.
+    public static byte[] HeadBoundChallenge(BetaPipeCorrelation correlation,string protectedHeadSha256)
+    {
+        if(!correlation.IsManualRepair || protectedHeadSha256 is null || protectedHeadSha256.Length!=64 ||
+            protectedHeadSha256.Any(c=>c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            throw new InvalidDataException("Invalid manual repair head correlation.");
+        byte[] nonce=correlation.ChallengeCopy(),head=Convert.FromHexString(protectedHeadSha256);
+        return SHA256.HashData([.."Squadock.ManualRecovery.v2"u8,..nonce,..head]);
+    }
     public static byte[] Encode(ReadOnlySpan<byte> challenge,BetaRecoveryFrame kind)
     {
         if(challenge.Length!=BetaUpdateTransfer.ChallengeBytes || challenge.IndexOfAnyExcept((byte)0)<0 || !Enum.IsDefined(kind))

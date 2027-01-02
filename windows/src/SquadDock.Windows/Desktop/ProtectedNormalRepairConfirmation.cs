@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+using System.Runtime.InteropServices;
+using System.IO.Pipes;
+using Microsoft.Win32.SafeHandles;
+using System.Security.Cryptography;
+using Microsoft.Win32;
+using SquadDock.Core.Updates;
+
+namespace SquadDock.Windows.Desktop;
+
+/// <summary>Unwired normal repair UI boundary. Only exact enrolled helper
+/// executable, normal interactive owner and ACL-verified owner anchor. No
+/// damaged app image dependency; registration must still be protected and
+/// point to the fixed app location. No key enrollment/launch/modification.</summary>
+internal sealed class ProtectedNormalRepairConfirmation : IDisposable
+{
+    private readonly BetaPipeProcessProof _normal;
+    private readonly ProtectedHelperClosure _closure;
+    private readonly ProtectedBetaJournalAnchor _anchor;
+    private readonly long _confirmed;
+    private bool _disposed;
+    private int _listenerCreated;
+    internal BetaPipeCorrelation Correlation { get; }
+    private ProtectedNormalRepairConfirmation(BetaPipeProcessProof normal,ProtectedHelperClosure closure,ProtectedBetaJournalAnchor anchor)
+    {
+        _normal=normal; _closure=closure; _anchor=anchor; _confirmed=System.Diagnostics.Stopwatch.GetTimestamp();
+        Correlation=BetaPipeCorrelation.CreateManualRepair(normal.Expectation.ExpectedPid);
+    }
+
+    // Only future fixed normal repair dispatch with compiled trusted key may
+    // invoke this. In current builds no production key/ready helper exists.
+    // MessageBox is a real explicit user action, default No, not caller flags.
+    internal static ProtectedNormalRepairConfirmation? ConfirmPending(ReadOnlySpan<byte> compiledSpki,CancellationToken ct=default)
+    {
+        BetaPipeProcessProof? normal=null; ProtectedHelperClosure? closure=null;
+        try
+        {
+            if(BetaUpdateBootstrapPolicy.Evaluate(compiledSpki,false,false)!=BetaUpdateBootstrapState.ProtectedHelperUnavailable) return null;
+            normal=BetaPipeProcessProof.HoldCurrent(BetaPipePeerRole.NormalManualRepair);
+            var anchor=ReadAnchor(normal.Expectation.AuthorizedNormalSid);
+            if(!anchor.HasPendingTransaction ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(compiledSpki),Convert.FromHexString(anchor.PinnedKeySha256))) return null;
+            closure=ProtectedHelperClosure.Probe(anchor.HelperClosureSha256,anchor.HelperProtocol,ct);
+            if(!closure.Identity.ExecutionEnabledClaim) return null;
+            ct.ThrowIfCancellationRequested();
+            // The normal owner may read only anchor summary, not protected
+            // transaction contents. Explain exact scope, not unverified version.
+            int answer=MessageBoxW(IntPtr.Zero,
+                "Squadock has a protected pending update. Restore only the previously authenticated installed version for that pending transaction? Close any active Squadock sessions before continuing. Windows may request administrator approval. No other version or package will be selected.",
+                "Squadock manual recovery",0x00000124 /* MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2 */);
+            ct.ThrowIfCancellationRequested();
+            if(answer!=6 || !normal.Verify(()=>checked((uint)Environment.ProcessId)) || ReadAnchor(anchor.AuthorizedUserSid)!=anchor) return null;
+            var result=new ProtectedNormalRepairConfirmation(normal,closure,anchor);
+            normal=null; closure=null; return result;
+        }
+        catch(Exception) { return null; }
+        finally { closure?.Dispose(); normal?.Dispose(); }
+    }
+
+    internal byte[] VerifiedFrameChallenge()
+    {
+        if(_disposed || System.Diagnostics.Stopwatch.GetElapsedTime(_confirmed)>TimeSpan.FromMinutes(2) ||
+            !_normal.Verify(()=>checked((uint)Environment.ProcessId)) || ReadAnchor(_anchor.AuthorizedUserSid)!=_anchor)
+            throw new UnauthorizedAccessException("Manual owner confirmation expired or protected anchor changed.");
+        return BetaRecoveryIntentCodec.HeadBoundChallenge(Correlation,_anchor.HeadSha256);
+    }
+
+    // A listener can only be created from the actual dialog-confirmed
+    // normal repair object. No path, transaction or version is accepted.
+    // For the current disabled milestone it exercises rejection only.
+    internal RepairListener CreateRejectOnlyListener()
+    {
+        _=VerifiedFrameChallenge();
+        if(Interlocked.Exchange(ref _listenerCreated,1)!=0) throw new InvalidOperationException("Repair confirmation already used.");
+        return new RepairListener(this,BetaPipeNative.CreateServer(Correlation,_anchor.AuthorizedUserSid));
+    }
+
+    internal sealed class RepairListener : IDisposable
+    {
+        private readonly ProtectedNormalRepairConfirmation _owner;
+        private readonly NamedPipeServerStream _server;
+        private int _used;
+        internal RepairListener(ProtectedNormalRepairConfirmation owner,NamedPipeServerStream server)
+        { _owner=owner; _server=server; }
+        // Future fixed runas launcher must supply the actual returned process
+        // handle. This method does not launch and never accepts a positive reply;
+        // it cannot return recovery consent or a health token.
+        internal async Task ConfirmAndRequireRejectionAsync(SafeProcessHandle actualLaunchedHelper,CancellationToken ct=default)
+        {
+            if(Interlocked.Exchange(ref _used,1)!=0) throw new InvalidOperationException("Repair listener already used.");
+            var expectation=new BetaPipePeerExpectation(BetaPipeProcessProof.PidOf(actualLaunchedHelper),
+                _owner._normal.Expectation.SessionId,_owner._anchor.AuthorizedUserSid,BetaPipePeerRole.ElevatedInteractiveAdministrator);
+            using var helper=BetaPipeProcessProof.HoldExpected(actualLaunchedHelper,expectation);
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            try
+            {
+                await _server.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+                void Verify()
+                {
+                    _=_owner.VerifiedFrameChallenge();
+                    BetaPipeNative.VerifyHandle(_server.SafePipeHandle,_owner._anchor.AuthorizedUserSid);
+                    if(!helper.Verify(()=>BetaPipeNative.ClientPid(_server.SafePipeHandle))) throw new UnauthorizedAccessException("Repair helper identity changed.");
+                }
+                Verify(); byte[] challenge=_owner.VerifiedFrameChallenge();
+                await _server.WriteAsync(BetaRecoveryIntentCodec.Encode(challenge,BetaRecoveryFrame.ConfirmExactPrevious),timeout.Token).ConfigureAwait(false);
+                await _server.FlushAsync(timeout.Token).ConfigureAwait(false);
+                byte[] response=new byte[BetaRecoveryIntentCodec.FrameBytes];
+                await _server.ReadExactlyAsync(response,timeout.Token).ConfigureAwait(false);
+                // Reject-only helper closes immediately; no positive result can
+                // authorize installation or voluntary exit in this draft.
+                if(BetaRecoveryIntentCodec.Decode(response,challenge)!=BetaRecoveryFrame.Rejected ||
+                   await _server.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0)
+                    throw new InvalidDataException("Unexpected repair response, activation unavailable.");
+            }
+            finally{Dispose();}
+        }
+        public void Dispose()=>_server.Dispose();
+    }
+
+    internal static ProtectedBetaJournalAnchor ReadAnchor(string ownerSid)
+    {
+        using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+        using var software=machine.OpenSubKey("SOFTWARE",writable:false)??throw new UnauthorizedAccessException();
+        using var key=machine.OpenSubKey(ProtectedBetaJournalStore.RegistryPath,writable:false)??throw new UnauthorizedAccessException();
+        if(ProtectedBetaJournalStore.VerifyRegistry(software,key)!=ownerSid) throw new UnauthorizedAccessException("Recovery owner anchor unavailable.");
+        byte[] bytes=ProtectedBetaJournalStore.ReadAnchorBytes(key.Handle);
+        var anchor=ProtectedBetaJournalAnchor.Decode(bytes); anchor.MatchReader(ownerSid);
+        if(ProtectedBetaJournalStore.VerifyRegistry(software,key)!=ownerSid || !bytes.AsSpan().SequenceEqual(ProtectedBetaJournalStore.ReadAnchorBytes(key.Handle)))
+            throw new UnauthorizedAccessException("Recovery anchor changed.");
+        return anchor;
+    }
+    public void Dispose(){if(!_disposed){_disposed=true;_closure.Dispose();_normal.Dispose();}}
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)] private static extern int MessageBoxW(IntPtr owner,string text,string title,uint flags);
+}

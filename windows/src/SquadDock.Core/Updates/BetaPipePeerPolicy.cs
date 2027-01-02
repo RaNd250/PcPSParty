@@ -9,37 +9,41 @@ namespace SquadDock.Core.Updates;
 /// The nonce is public correlation, not an authentication credential.</summary>
 public sealed class BetaPipeCorrelation
 {
-    private const string Prefix = "Squadock.BetaUpdate.v2.";
+    private const string Prefix = "Squadock.BetaUpdate.v2.", RepairPrefix = "Squadock.BetaRepair.v2.";
     private readonly byte[] _challenge;
     public uint ServerPid { get; }
+    public bool IsManualRepair { get; }
     public string Name { get; }
     public string LocalPath => @"\\.\pipe\" + Name;
     public byte[] ChallengeCopy() => _challenge.ToArray();
 
-    private BetaPipeCorrelation(uint serverPid, ReadOnlySpan<byte> challenge)
+    private BetaPipeCorrelation(uint serverPid, ReadOnlySpan<byte> challenge,bool repair=false)
     {
         if (serverPid == 0 || challenge.Length != BetaUpdateTransfer.ChallengeBytes || challenge.IndexOfAnyExcept((byte)0) < 0)
             throw new InvalidDataException("Invalid beta pipe correlation.");
-        ServerPid = serverPid; _challenge = challenge.ToArray();
-        Name = Prefix + serverPid.ToString(CultureInfo.InvariantCulture) + "." + Convert.ToHexString(_challenge).ToLowerInvariant();
+        ServerPid = serverPid; _challenge = challenge.ToArray(); IsManualRepair=repair;
+        Name = (repair?RepairPrefix:Prefix) + serverPid.ToString(CultureInfo.InvariantCulture) + "." + Convert.ToHexString(_challenge).ToLowerInvariant();
     }
 
     public static BetaPipeCorrelation Create(uint serverPid) => new(serverPid, RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes));
     public static BetaPipeCorrelation FromChallenge(uint expectedServerPid, ReadOnlySpan<byte> challenge) => new(expectedServerPid, challenge);
-    public static BetaPipeCorrelation Parse(string name, uint expectedServerPid)
+    public static BetaPipeCorrelation CreateManualRepair(uint serverPid)=>new(serverPid,RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes),true);
+    public static BetaPipeCorrelation ParseManualRepair(string name,uint expectedServerPid)=>ParseCore(name,expectedServerPid,true);
+    public static BetaPipeCorrelation Parse(string name, uint expectedServerPid)=>ParseCore(name,expectedServerPid,false);
+    private static BetaPipeCorrelation ParseCore(string name,uint expectedServerPid,bool repair)
     {
-        string prefix = Prefix + expectedServerPid.ToString(CultureInfo.InvariantCulture) + ".";
+        string prefix = (repair?RepairPrefix:Prefix) + expectedServerPid.ToString(CultureInfo.InvariantCulture) + ".";
         if (name.Length != prefix.Length + BetaUpdateTransfer.ChallengeBytes * 2 || !name.StartsWith(prefix, StringComparison.Ordinal))
             throw new InvalidDataException("Invalid beta pipe name.");
         string hex = name[prefix.Length..];
         if (hex.Any(c => c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')))
             throw new InvalidDataException("Invalid beta pipe name.");
-        return new(expectedServerPid, Convert.FromHexString(hex));
+        return new(expectedServerPid, Convert.FromHexString(hex),repair);
     }
     public override string ToString() => "BetaPipeCorrelation { redacted }";
 }
 
-public enum BetaPipePeerRole { Unknown, NormalInteractiveUser, ElevatedInteractiveAdministrator }
+public enum BetaPipePeerRole { Unknown, NormalInteractiveUser, ElevatedInteractiveAdministrator, NormalManualRepair }
 public sealed record BetaPipePeerExpectation(uint ExpectedPid, uint SessionId, string AuthorizedNormalSid, BetaPipePeerRole Role)
 {
     public override string ToString() => "BetaPipePeerExpectation { redacted }";
@@ -98,7 +102,7 @@ public static class BetaPipePeerPolicy
             return false;
         return expected.Role switch
         {
-            BetaPipePeerRole.NormalInteractiveUser => !observed.Elevated && !observed.AdministratorEnabled,
+            BetaPipePeerRole.NormalInteractiveUser or BetaPipePeerRole.NormalManualRepair => !observed.Elevated && !observed.AdministratorEnabled,
             BetaPipePeerRole.ElevatedInteractiveAdministrator => observed.Elevated && observed.AdministratorEnabled,
             _ => false
         };
