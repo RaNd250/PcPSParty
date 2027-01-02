@@ -17,8 +17,6 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
 {
     private const string InstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1";
     private const string AdminSid = "S-1-5-32-544", SystemSid = "S-1-5-18";
-    private const string TrustedInstallerSid = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-    private const uint RegistryMutatingRights = 0x500d0026; // GenericWrite/All, DELETE, WRITE_DAC/OWNER, registry mutate
     private const uint QueryAndSynchronize = 0x00101000, WaitTimeout = 258;
     private readonly SafeProcessHandle _process;
     private readonly List<SafeFileHandle> _files = new();
@@ -229,26 +227,23 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
 
     private bool CheckRegisteredInstall()
     {
+        // Use the same narrow, reviewed registry-parent policy as actual
+        // installed closure and journal. Verify the opened native registry
+        // path at every component, not just its requested RegistryKey.Name.
+        string[] segments=InstallKey.Split('\\');
+        if(_registry.Count!=segments.Length+1)return false;
+        string path="";
+        for(int i=0;i<segments.Length;i++)
+        {
+            path+=(path.Length==0?"":"\\")+segments[i];
+            var held=_registry[i+1];
+            ProtectedBetaJournalStore.VerifyRegistryPath(held.Handle,@"\REGISTRY\MACHINE\"+path);
+            if(!ProtectedBetaStageAcl.IsProtectedRegistryParent(ProtectedBetaJournalStore.ReadRegistryAcl(held.Handle)))return false;
+        }
         var key=_registry[^1];
-        return _registry.Skip(1).All(k=>IsProtectedRegistry(ReadAcl(k.Handle,4))) &&
-            key.GetValueKind("InstallLocation")==RegistryValueKind.String &&
+        return key.GetValueKind("InstallLocation")==RegistryValueKind.String &&
             key.GetValue("InstallLocation",null,RegistryValueOptions.DoNotExpandEnvironmentNames) is string location &&
             string.Equals(Path.TrimEndingDirectorySeparator(location),_expectedDirectory,StringComparison.OrdinalIgnoreCase);
-    }
-
-    private static bool TrustedOwner(SecurityIdentifier? sid) => sid?.Value is AdminSid or SystemSid or TrustedInstallerSid;
-    private static bool IsProtectedRegistry(RawSecurityDescriptor descriptor)
-    {
-        if (!TrustedOwner(descriptor.Owner) || !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclPresent) || descriptor.DiscretionaryAcl is not { } acl) return false;
-        foreach (GenericAce ace in acl)
-        {
-            if (ace.AceFlags.HasFlag(AceFlags.InheritOnly)) continue;
-            if (ace is not CommonAce common || common.IsCallback) return false;
-            if (common.AceQualifier==AceQualifier.AccessDenied) continue;
-            if (common.AceQualifier!=AceQualifier.AccessAllowed ||
-                ((unchecked((uint)common.AccessMask)&RegistryMutatingRights)!=0 && !TrustedOwner(common.SecurityIdentifier))) return false;
-        }
-        return true;
     }
 
     private static bool Alive(SafeProcessHandle process) => WaitForSingleObject(process,0)==WaitTimeout;
