@@ -13,3 +13,6 @@ The .NET 8 core under `windows/src/SquadDock.Core` is reused. The pinned chiaki-
 The first native run exposed floating-point std::from_chars availability in Apple's system libc++. CI explicitly links the actual Homebrew LLVM 21 bundled libc++ and libunwind, validates numeric parsing before building, and verifies the dylib loads. This runner-specific dependency is not a distributable runtime; bundling and compatibility need separate review.
 
 Native CI uses free standard GitHub-hosted runners for this public repository. The native dylib is not published as a standalone release.
+
+## Desktop development frontend
+The arm64 Avalonia desktop project references the existing Core project, and builds an unsigned development .app on CI. It uses real shared offline view-model state for Account & Login, Party & Friends, Conversation and Settings. All network-dependent controls remain disabled until live transport, Keychain and CoreAudio are implemented. The CI `--self-test` verifies shared offline control gates; physical UI rendering, permissions and live interoperability remain unverified. No release artifact is published at this stage.

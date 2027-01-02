@@ -118,3 +118,29 @@ jobs:
           file "$dylib"
           otool -L "$dylib"
           dotnet run --project squaddock/macos/NativeSmoke/NativeSmoke.csproj -c Release -- "$dylib"
+
+  macos-desktop:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact commit
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Publish ARM64 development app and verify offline gates
+        run: |
+          test "$(uname -m)" = arm64
+          bundle="$RUNNER_TEMP/Squadock.app"
+          mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
+          dotnet publish macos/Squadock.Mac/Squadock.Mac.csproj -c Release -r osx-arm64 --self-contained true -o "$bundle/Contents/MacOS"
+          cp macos/Squadock.Mac/Info.plist "$bundle/Contents/Info.plist"
+          plutil -lint "$bundle/Contents/Info.plist"
+          test "$(lipo -archs "$bundle/Contents/MacOS/Squadock.Mac")" = arm64
+          "$bundle/Contents/MacOS/Squadock.Mac" --self-test
+          file "$bundle/Contents/MacOS/Squadock.Mac"
+          echo "Unsigned development bundle built; no live PSN session, microphone, or published artifact."
