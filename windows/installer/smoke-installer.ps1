@@ -330,7 +330,7 @@ try {
     if ($link.TargetPath -ine (Join-Path $root 'Squadock.Windows.exe') -or $link.WorkingDirectory -ine $root) { throw 'Common Start Menu target does not point to exact installed WinUI executable.' }
     if (!(Test-Path $uninstallKey)) { throw 'Machine-wide uninstall entry missing.' }
     if (Test-Path ('HKCU:' + $uninstallKey.Substring(5))) { throw 'Per-user uninstall entry unexpectedly created.' }
-    if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected startup registration.' }
+    if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Unexpected startup registration.' }
     if ((Get-ItemProperty -Path ('HKLM:'+$runKey.Substring(5)) -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'SquadDock') { throw 'Unexpected machine startup registration.' }
     if (Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue) { throw 'Silent installer unexpectedly launched application.' }
     $publish = (Resolve-Path -LiteralPath $PublishDirectory).Path.TrimEnd('\')
@@ -344,8 +344,16 @@ try {
     if ((Get-Item -LiteralPath $exe).VersionInfo.FileVersion -cne $Version) { throw 'Installed version mismatch.' }
     Invoke-Checked $exe @('--self-test')
     Invoke-Checked $exe @('--self-test-native')
+    # The disposable runner's fresh installed app has never opted in. A stale
+    # or manually invoked login-launch request must fail quietly before WinUI.
+    $loginProcess = Start-Process -FilePath $exe -ArgumentList '--windows-startup' -PassThru
+    if (!$loginProcess.WaitForExit(15000)) { Stop-Process -Id $loginProcess.Id -Force -ErrorAction SilentlyContinue; throw 'Unexpected login-launch window on unapproved startup' }
+    if ($loginProcess.ExitCode -ne 4) { throw "Unapproved login launch did not refuse: $($loginProcess.ExitCode)" }
+    if ((Get-ItemProperty -Path $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Unapproved login launch changed startup registry' }
+    Write-Host 'PASS: installed unapproved login launch quietly refused; no autorun entry'
+
     # Reuse actual installed WinUI startup/navigation smoke; never sign in.
-    Invoke-Checked 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + (Join-Path $PSScriptRoot '..\tests\smoke-desktop.ps1') + '"'),'-Executable',('"' + $exe + '"'),'-ExpectedVersion',$Version)
+    Invoke-Checked 'powershell.exe' @('-NoProfile','-ExecutionPolicy','Bypass','-File',('"' + (Join-Path $PSScriptRoot '..\tests\smoke-desktop.ps1') + '"'),'-Executable',('"' + $exe + '"'),'-ExpectedVersion',$Version,'-TestInstalledLoginLaunch')
     $uninstaller = @(Get-ChildItem -LiteralPath $root -File -Filter 'unins*.exe')
     if ($uninstaller.Count -ne 1) { throw 'Expected one uninstaller.' }
     $mutex = [System.Threading.Mutex]::new($false,'Local\SquadDock.Windows.Running')

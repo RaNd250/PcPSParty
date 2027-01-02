@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory, [switch]$SyntheticFixture)
+param([Parameter(Mandatory=$true)][string]$Executable, [string]$ExpectedVersion, [string]$ScreenshotDirectory, [switch]$SyntheticFixture, [switch]$TestInstalledLoginLaunch)
 $ErrorActionPreference = 'Stop'
 $summary = [ordered]@{ interactiveUi = 'not-run'; account = 'not-run'; navigation = 'not-run'; tray = 'not-run' }
 # Windows service session cannot exercise WinUI window controls. Do not claim a
@@ -240,6 +240,22 @@ try {
         Select-Nav $root 'Settings'
         $null = Wait-Until { By-Name $root 'Logs & History' } 'local history section'
         Save-Screenshot $hwnd '10-synthetic-history'
+        # Synthetic login-launch preference is deliberately memory-only; never
+        # set a real login entry during a fixture run. Compare only the named value.
+        $fixtureRunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+        $beforeStartup = (Get-ItemProperty -LiteralPath $fixtureRunKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock
+        $loginLaunch = Wait-Until { By-Name $root 'Launch Squadock with Windows' } 'login launch preference'
+        $loginToggle = @($loginLaunch)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        if ($loginToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Login launch must default OFF' }
+        $loginToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Launch with Windows enabled for this user.' } 'explicit fixture login launch opt-in'
+        $afterStartup = (Get-ItemProperty -LiteralPath $fixtureRunKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock
+        if ($beforeStartup -cne $afterStartup) { throw 'Fixture changed the real startup entry' }
+        $loginToggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Launch with Windows disabled for this user.' } 'explicit fixture login launch opt-out'
+        $afterStartup = (Get-ItemProperty -LiteralPath $fixtureRunKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock
+        if ($beforeStartup -cne $afterStartup) { throw 'Fixture changed the real startup entry' }
+        Write-Host 'PASS: explicit login-launch preference, no real registry changes in fixture'
         # No network in the fixture: exercise the exact user-facing read-only flow.
         $updateCheck = Wait-Until { By-Name $root 'Check for updates' } 'update check button'
         $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update preference'
@@ -300,6 +316,35 @@ try {
     Select-Nav $root 'Settings'
     $null = Wait-Until { Visible-Name $root 'Test microphone' } 'settings and local audio page'
     Save-Screenshot $hwnd '04-settings'
+    if ($TestInstalledLoginLaunch) {
+        $expectedExe = Join-Path $env:ProgramFiles 'Squadock\Squadock.Windows.exe'
+        if ($env:GITHUB_ACTIONS -ne 'true' -or $Executable -ine $expectedExe -or $SyntheticFixture) { throw 'Installed login launch test requires disposable GitHub runner and exact installed executable' }
+        $login = @(Wait-Until { By-Name $root 'Launch Squadock with Windows' } 'installed login launch control')[0]
+        if (-not $login.Current.IsEnabled) {
+            $null = Wait-Until { By-Name $root 'Available only in the registered Program Files install running as a normal user.' } 'safe refusal with elevated runner token'
+            Write-Host 'PASS: login launch unavailable in elevated/unverified installed context; positive registry smoke requires a normal-user runner'
+        } else {
+            $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+            $expectedCommand = '"' + $expectedExe + '" --windows-startup'
+            if ((Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Disposable smoke requires no existing Squadock startup entry' }
+            $toggle = $login.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+            if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Installed login launch must default OFF' }
+            try {
+                $toggle.Toggle()
+                $null = Wait-Until { By-Name $root 'Launch with Windows enabled for this user.' } 'installed explicit opt-in'
+                if ((Get-ItemProperty -LiteralPath $key -Name 'Squadock').Squadock -cne $expectedCommand) { throw 'Wrong installed startup command' }
+                $duplicate = Start-Process -FilePath $Executable -ArgumentList '--windows-startup' -PassThru
+                if (!$duplicate.WaitForExit(15000)) { Stop-Process -Id $duplicate.Id -Force -ErrorAction SilentlyContinue; throw 'Login launch started a duplicate client' }
+                if ($duplicate.ExitCode -ne 4) { throw "Duplicate login launch did not quietly refuse: $($duplicate.ExitCode)" }
+                $toggle.Toggle()
+                $null = Wait-Until { By-Name $root 'Launch with Windows disabled for this user.' } 'installed explicit opt-out'
+                if ((Get-ItemProperty -LiteralPath $key -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Owned startup entry not removed' }
+                Write-Host 'PASS: actual installed normal-user opt-in, exact entry, duplicate refusal and opt-out'
+            } finally {
+                if ((Get-ItemProperty -LiteralPath $key -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock -ceq $expectedCommand) { Remove-ItemProperty -LiteralPath $key -Name 'Squadock' }
+            }
+        }
+    }
     Select-Nav $root 'Account & Login'
     $null = Wait-Until { Visible-Name $root 'Sign in (code)' } 'return to Account & Login'
     $summary.navigation = 'three-pages-visible'

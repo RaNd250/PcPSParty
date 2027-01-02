@@ -5,6 +5,7 @@ using WinRT;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using SquadDock.Windows.Desktop;
 
 namespace SquadDock.Windows;
 
@@ -41,9 +42,15 @@ public static class Program
             return 3;
         }
 
+        // A stale login entry must not start a portable, elevated, unapproved or
+        // duplicate client. This path remains quiet and does not show sign-in UI.
+        bool loginLaunch = Array.IndexOf(args, LoginLaunchRegistration.StartupArgument) >= 0;
+        if (loginLaunch && !LoginLaunchRegistration.MayLaunchAtLogin()) return 4;
+
         // Maintain a process-lifetime marker rather than force-closing active clients.
         // Installer and uninstaller establish their maintenance marker first.
-        using var running = new Mutex(false, @"Local\SquadDock.Windows.Running");
+        using var running = new Mutex(false, @"Local\SquadDock.Windows.Running", out bool createdNew);
+        if (loginLaunch && !createdNew) return 4;
         if (MaintenanceActive(@"Global\SquadDock.Windows.MachineMaintenance") ||
             MaintenanceActive(@"Global\SquadDock.Windows.Maintenance") || // prior internal QA builds
             MaintenanceActive(@"Local\SquadDock.Windows.Maintenance"))
@@ -64,7 +71,7 @@ public static class Program
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint flags);
 
-    private static bool VerifiedUnelevatedToken()
+    internal static bool VerifiedUnelevatedToken()
     {
         try
         {
