@@ -13,7 +13,7 @@ internal static class ProtectedBetaStageAcl
     internal const string RegistrySddl = "O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
     private const string Administrators = "S-1-5-32-544", SystemAccount = "S-1-5-18";
     private const string TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-    private const int FileAllAccess = 0x001f01ff, RegistryAllAccess = 0x000f003f;
+    private const int FileAllAccess = 0x001f01ff, RegistryAllAccess = 0x000f003f, RegistryReadAccess = 0x00020019;
     private const uint MutatingRights = 0x500d0156; // GenericWrite/All, write/delete/ACL ownership rights
 
     private static bool TrustedOwner(SecurityIdentifier? sid) => sid?.Value is Administrators or SystemAccount or TrustedInstaller;
@@ -41,6 +41,30 @@ internal static class ProtectedBetaStageAcl
     internal static bool IsExactFile(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.None, FileAllAccess);
     internal static bool IsExactRegistry(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.None, RegistryAllAccess);
 
+    // Key enrollment v2 grants the exact normal-user SID read-only KEY_READ.
+    // Never interpret a broader ACE, inherited ACE, owner or group as consent.
+    internal static string? AnchorReaderSid(RawSecurityDescriptor descriptor)
+    {
+        if (!StageOwner(descriptor.Owner) || !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected) ||
+            !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclPresent) || descriptor.DiscretionaryAcl is not { Count: 3 } acl) return null;
+        var writers = new HashSet<string>(StringComparer.Ordinal); string? reader = null;
+        foreach (GenericAce ace in acl)
+        {
+            if (ace is not CommonAce { AceQualifier: AceQualifier.AccessAllowed, IsCallback: false } common || common.AceFlags != AceFlags.None) return null;
+            string sid = common.SecurityIdentifier.Value;
+            if (StageOwner(common.SecurityIdentifier))
+            {
+                if (common.AccessMask != RegistryAllAccess || !writers.Add(sid)) return null;
+            }
+            else
+            {
+                if (reader is not null || common.AccessMask != RegistryReadAccess || !ProtectedBetaJournalAnchor.EligibleReaderSid(sid)) return null;
+                reader = sid;
+            }
+        }
+        return writers.SetEquals([Administrators, SystemAccount]) ? reader : null;
+    }
+
     private static bool IsExact(RawSecurityDescriptor descriptor, AceFlags expectedFlags, int expectedAccess)
     {
         if (!StageOwner(descriptor.Owner) || !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected) ||
@@ -60,6 +84,11 @@ internal static class ProtectedBetaStageAcl
         IsExactStage(new RawSecurityDescriptor(StageSddl)) &&
         IsExactFile(new RawSecurityDescriptor(FileSddl)) &&
         IsExactRegistry(new RawSecurityDescriptor(RegistrySddl)) &&
+        AnchorReaderSid(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;S-1-5-21-1-2-3-1001)")) == "S-1-5-21-1-2-3-1001" &&
+        AnchorReaderSid(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KW;;;S-1-5-21-1-2-3-1001)")) is null &&
+        AnchorReaderSid(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;BU)")) is null &&
+        AnchorReaderSid(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;CI;KR;;;S-1-5-21-1-2-3-1001)")) is null &&
+        AnchorReaderSid(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;S-1-5-21-1-2-3-1001)(A;;KR;;;BU)")) is null &&
         !IsExactRegistry(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KR;;;BU)")) &&
         !IsProtectedRegistryParent(new RawSecurityDescriptor("O:SYG:SYD:(A;;KA;;;SY)(A;;KW;;;BU)")) &&
         !IsExactFile(new RawSecurityDescriptor("O:BUG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)")) &&

@@ -15,7 +15,7 @@ namespace SquadDock.Windows.Desktop;
 internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, IDisposable
 {
     private const string DirectoryName = "Squadock-Beta-Journal", LockName = "writer.v1.lock";
-    private const string RegistryPath = @"SOFTWARE\SquadockBetaUpdateJournal", AnchorValue = "AnchorV1";
+    internal const string RegistryPath = @"SOFTWARE\SquadockBetaUpdateJournal", AnchorValue = "AnchorV2";
     private readonly string _directory;
     private readonly List<SafeFileHandle> _directoryHandles;
     private readonly SafeFileHandle _lockHandle;
@@ -79,12 +79,12 @@ internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, ID
             ThrowIfDisposed();
             if (!ProtectedBetaStageAcl.IsExactStage(ProtectedBetaStage.ReadAcl(_directoryHandles[^1])))
                 throw new UnauthorizedAccessException("Protected journal directory ACL changed.");
-            VerifyRegistry(_software, _anchorKey);
-            byte[] anchorBytes = ReadAnchorBytes(); var anchor = ProtectedBetaJournalAnchor.Decode(anchorBytes);
+            string reader = VerifyRegistry(_software, _anchorKey);
+            byte[] anchorBytes = ReadAnchorBytes(); var anchor = ProtectedBetaJournalAnchor.Decode(anchorBytes); anchor.MatchReader(reader);
             var frames = ReadFrames();
             var head = BetaJournalCodec.ReadChain(frames, anchor.Revision, anchor.HeadSha256); anchor.Match(head);
             // Ensure concurrent trusted external maintenance did not replace the anchor.
-            if (!anchorBytes.AsSpan().SequenceEqual(ReadAnchorBytes())) throw new InvalidDataException("Protected anchor changed during read.");
+            if (VerifyRegistry(_software, _anchorKey) != reader || !anchorBytes.AsSpan().SequenceEqual(ReadAnchorBytes())) throw new InvalidDataException("Protected anchor changed during read.");
             return new(frames, anchor.Revision, anchor.HeadSha256);
         }
     }
@@ -120,11 +120,11 @@ internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, ID
             // Independently confirm the full on-disk successor before moving the
             // anchor. Neither a missing/torn frame nor a changed anchor is repaired.
             var beforeAnchor = ProtectedBetaJournalAnchor.Decode(ReadAnchorBytes());
-            if (beforeAnchor.Revision != expectedRevision || beforeAnchor.HeadSha256 != expectedHeadSha256)
-                throw new InvalidDataException("Protected anchor changed before append confirmation.");
+            beforeAnchor.MatchReader(VerifyRegistry(_software, _anchorKey));
+            beforeAnchor.Match(BetaJournalCodec.ReadChain(current.Frames, expectedRevision, expectedHeadSha256));
             var actual = BetaJournalCodec.ReadChain(ReadFrames(), newRevision, newHeadSha256);
             if (actual != proposed) throw new InvalidDataException("Protected journal successor did not persist exactly.");
-            VerifyRegistry(_software, _anchorKey);
+            ProtectedBetaJournalAnchor.Decode(anchor).MatchReader(VerifyRegistry(_software, _anchorKey));
             // One bounded REG_BINARY replacement includes revision, digest,
             // serial floor and installation/key binding. Flush and read it back.
             _anchorKey.SetValue(AnchorValue, anchor, RegistryValueKind.Binary);
@@ -171,27 +171,30 @@ internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, ID
         return frames;
     }
 
-    private byte[] ReadAnchorBytes()
+    private byte[] ReadAnchorBytes() => ReadAnchorBytes(_anchorKey.Handle);
+
+    internal static byte[] ReadAnchorBytes(SafeRegistryHandle key)
     {
         // Query size/type before allocating; never load an unbounded corrupt
         // registry value. A concurrent type/size change fails closed.
         uint size = 0;
-        int result = RegQueryValueExW(_anchorKey.Handle, AnchorValue, IntPtr.Zero, out uint type, null, ref size);
+        int result = RegQueryValueExW(key, AnchorValue, IntPtr.Zero, out uint type, null, ref size);
         if (result != 0 || type != 3 /* REG_BINARY */ || size is < 1 or > 2048)
             throw new InvalidDataException("Protected HKLM anchor missing or invalid.");
         byte[] bytes = new byte[size]; uint actualSize = size;
-        result = RegQueryValueExW(_anchorKey.Handle, AnchorValue, IntPtr.Zero, out type, bytes, ref actualSize);
+        result = RegQueryValueExW(key, AnchorValue, IntPtr.Zero, out type, bytes, ref actualSize);
         if (result != 0 || type != 3 || actualSize != size) throw new InvalidDataException("Protected HKLM anchor changed during read.");
         return bytes;
     }
 
-    private static void VerifyRegistry(RegistryKey software, RegistryKey anchor)
+    internal static string VerifyRegistry(RegistryKey software, RegistryKey anchor)
     {
         VerifyRegistryPath(software.Handle, @"\REGISTRY\MACHINE\SOFTWARE");
         VerifyRegistryPath(anchor.Handle, @"\REGISTRY\MACHINE\" + RegistryPath);
-        if (!ProtectedBetaStageAcl.IsProtectedRegistryParent(ReadRegistryAcl(software.Handle)) ||
-            !ProtectedBetaStageAcl.IsExactRegistry(ReadRegistryAcl(anchor.Handle)))
+        string? reader = ProtectedBetaStageAcl.AnchorReaderSid(ReadRegistryAcl(anchor.Handle));
+        if (!ProtectedBetaStageAcl.IsProtectedRegistryParent(ReadRegistryAcl(software.Handle)) || reader is null)
             throw new UnauthorizedAccessException("Protected HKLM anchor parent/key ACL is not exact or trusted.");
+        return reader;
     }
 
     internal static void VerifyRegistryPath(SafeRegistryHandle handle, string expected)

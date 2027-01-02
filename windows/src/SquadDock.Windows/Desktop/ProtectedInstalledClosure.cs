@@ -184,7 +184,7 @@ internal sealed class ProtectedInstalledClosure : IDisposable
         catch (BadImageFormatException) { return false; }
         finally { file.Position = 0; }
     }
-    private static void OpenProtectedRegistration(List<RegistryKey> keys)
+    internal static void OpenProtectedRegistration(List<RegistryKey> keys)
     {
         using var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64);
         string path = "";
@@ -207,7 +207,7 @@ internal sealed class ProtectedInstalledClosure : IDisposable
                 throw new UnauthorizedAccessException("Installation registration has untrusted write authority.");
         }
     }
-    private static string VerifyRegistration(List<RegistryKey> keys, string install, string expectedVersion)
+    internal static string VerifyRegistration(List<RegistryKey> keys, string install, string expectedVersion)
     {
         VerifyRegistryHandles(keys);
         var key = keys[^1];

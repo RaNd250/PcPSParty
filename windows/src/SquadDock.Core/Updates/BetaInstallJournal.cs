@@ -75,7 +75,7 @@ public static class BetaInstallJournal
 
     internal static void Validate(BetaJournalState state)
     {
-        if (state.Revision < 0 || state.InstallId == Guid.Empty || !ValidSid(state.AuthorizedUserSid) || !JournalArtifact.IsDigest(state.PinnedKeySha256) ||
+        if (state.Revision < 0 || state.InstallId == Guid.Empty || !IsCanonicalNormalUserSid(state.AuthorizedUserSid) || !JournalArtifact.IsDigest(state.PinnedKeySha256) ||
             state.Current is null || state.SerialFloor < state.Current.Serial) throw new InvalidDataException("Invalid protected installation journal.");
         state.Current.Validate();
         if (state.HistoricalPrevious is { } history)
@@ -93,7 +93,8 @@ public static class BetaInstallJournal
         }
     }
 
-    private static bool ValidSid(string? value)
+    // Canonical shape only; the OS token and same-user gate independently establish identity.
+    public static bool IsCanonicalNormalUserSid(string? value)
     {
         if (value is null || value.Length > 184 || !Regex.IsMatch(value, @"\AS-1-(?:0|[1-9][0-9]{0,14})(?:-(?:0|[1-9][0-9]{0,9})){1,15}\z", RegexOptions.CultureInvariant)) return false;
         var parts = value.Split('-');
