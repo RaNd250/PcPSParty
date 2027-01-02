@@ -107,6 +107,32 @@ public sealed class SignedBetaReleaseClient : IDisposable
         }
     }
 
+    /// <summary>Manual first-enrollment only: independently verify the exact
+    /// existing public immutable release and its asset digests/tag. No newer-
+    /// version discovery, no installer download, no local file determines trust.
+    /// The caller still verifies pinned signature, exact installed closure and
+    /// retained installer under explicit manual owner authorization.</summary>
+    public async Task<bool> VerifyBootstrapReleaseMetadataAsync(BetaReleaseIdentity expected,ReadOnlyMemory<byte> exactManifest,
+        ReadOnlyMemory<byte> exactSignature,string expectedSignedInstallerSha256,CancellationToken ct=default)
+    {
+        if(_verifier is null||expected.ReleaseId<=0||exactManifest.Length is <1 or >SignedBetaUpdate.MaxManifestBytes||
+            exactSignature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes||!JournalArtifact.IsDigest(expectedSignedInstallerSha256))return false;
+        byte[] manifest=exactManifest.ToArray(),signature=exactSignature.ToArray();
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct);lifetime.CancelAfter(TimeSpan.FromMinutes(1));var token=lifetime.Token;
+        using var release=await GetApiAsync(ApiRoot+"/releases/"+expected.ReleaseId.ToString(CultureInfo.InvariantCulture),MaxListingBytes,token).ConfigureAwait(false);
+        CheckObject(release.RootElement);
+        // Reuse exactly the normal immutable asset parser, but constrain the
+        // input to the single independently fetched release ID, not a list or
+        // candidate selected by caller metadata. A zero baseline is not an
+        // ordinary update serial floor and cannot authorize an installation.
+        using var single=JsonDocument.Parse("["+release.RootElement.GetRawText()+"]");
+        var selected=SelectLatest(single.RootElement,new Version(0,0,0,0));
+        if(selected is null||selected.ReleaseId!=expected.ReleaseId||selected.Tag!=expected.Tag||selected.Installer.Asset!=expected.Installer||
+            selected.Installer.Digest!=expectedSignedInstallerSha256||selected.Manifest.Digest!=JournalArtifact.Digest(manifest)||selected.Signature.Digest!=JournalArtifact.Digest(signature))return false;
+        string source=await ResolveCommitAsync(selected.Tag,token).ConfigureAwait(false);
+        return source==expected.SourceCommit&&(selected.AdvisoryCommit is null||selected.AdvisoryCommit==source);
+    }
+
     private static void RequireUnchangedState(ProtectedBetaInstallState expected, Func<ProtectedBetaInstallState> readProtectedState)
     {
         if (readProtectedState() != expected) throw new InvalidOperationException("Protected beta state changed; check again.");
