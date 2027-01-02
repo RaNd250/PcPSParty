@@ -66,6 +66,10 @@ The native bridge can contact PSN. Offline tests need no account.
   session, account identifier or credentials are sent. The app can show a
   dismissible release notice; opening the release page requires a separate
   click. It does not automatically download or install any update.
+- **About & support** offers an optional link to the public Buy Me a Coffee
+  page. Only an explicit click opens the system browser; the app sends no
+  PSN or session data, embeds no payment form and does not require donations
+  to use any feature. The destination applies its own privacy and payment terms.
 - **Debug diagnostics** is optional and off on each launch. Enabling it writes
   local timestamped operation results, coarse account/bridge/party state and
   sanitized error categories under %LOCALAPPDATA%\Squadock\Diagnostics.

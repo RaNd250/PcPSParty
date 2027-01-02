@@ -268,6 +268,15 @@ try {
         @($clearDebug)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $null = Wait-Until { By-Name $root 'Debug logs cleared. Logging is off.' } 'clear diagnostics confirmation'
         Write-Host 'PASS: local debug opt-in/off and clear'
+        $pane = Wait-Until { Visible-Name $root 'Settings content' } 'settings scroll container'
+        $scroll = $pane.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        if ($scroll.Current.VerticallyScrollable) { $scroll.SetScrollPercent(-1,100); Start-Sleep -Milliseconds 400 }
+        $null = Wait-Until { Visible-Name $root 'About & support' } 'optional settings support section'
+        if (By-Name $root 'Support page selected: https://buymeacoffee.com/squadock (fixture; not opened).') { throw 'Support link activated without explicit click' }
+        $null = Wait-Until { Visible-Name $root 'Support Squadock' } 'explicit optional support button'
+        Invoke-Name $root 'Support Squadock'
+        $null = Wait-Until { By-Name $root 'Support page selected: https://buymeacoffee.com/squadock (fixture; not opened).' } 'fixed support URL selected only by explicit click'
+        Write-Host 'PASS: optional support link selection, no browser or network in the fixture'
 
 
         Write-Host 'PASS: synthetic-only legacy status, named party, friends, two explicit selections and confirmed fake invite'
