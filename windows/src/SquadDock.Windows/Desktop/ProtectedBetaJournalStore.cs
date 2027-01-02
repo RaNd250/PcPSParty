@@ -194,7 +194,7 @@ internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, ID
             throw new UnauthorizedAccessException("Protected HKLM anchor parent/key ACL is not exact or trusted.");
     }
 
-    private static void VerifyRegistryPath(SafeRegistryHandle handle, string expected)
+    internal static void VerifyRegistryPath(SafeRegistryHandle handle, string expected)
     {
         // Query actual opened key name, not RegistryKey.Name which can reflect
         // the requested path. Refuse registry symbolic-link redirection.
@@ -211,7 +211,7 @@ internal sealed class ProtectedBetaJournalStore : IProtectedBetaJournalStore, ID
         finally { Marshal.FreeHGlobal(buffer); }
     }
 
-    private static RawSecurityDescriptor ReadRegistryAcl(SafeRegistryHandle key)
+    internal static RawSecurityDescriptor ReadRegistryAcl(SafeRegistryHandle key)
     {
         uint result = GetSecurityInfo(key, 4 /* SE_REGISTRY_KEY */, 5, out _, out _, out _, out _, out IntPtr descriptor);
         try

@@ -197,6 +197,29 @@ internal sealed class ProtectedBetaStage : IDisposable
             throw new IOException("Protected file resolved to an unexpected path.");
     }
 
+    // Installed managed files use their normal trusted Program Files ACL, not
+    // the staging-only ACL. Exclude write/delete sharing while retaining reads
+    // for the version resource probe; no inherited handles or caller paths.
+    internal static SafeFileHandle OpenInstalledReadFile(string path)
+    {
+        var handle = CreateFileW(path, 0x80020000, 1, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        if (handle.IsInvalid) { int error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error, "Could not open protected installed file."); }
+        try { VerifyInstalledReadFile(handle, path); return handle; }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static void VerifyInstalledReadFile(SafeFileHandle handle, string path)
+    {
+        if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if (GetFileType(handle) != 1 || (info.Attributes & 0x450) != 0 || info.Links != 1 || !ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(handle)))
+            throw new UnauthorizedAccessException("Installed file is not ordinary, single-link and protected.");
+        var final = new StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
+        if (length == 0 || length >= final.Capacity || !final.ToString().StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            !string.Equals(final.ToString()[4..], Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Installed file resolved to an unexpected path.");
+    }
+
     internal static RawSecurityDescriptor ReadAcl(SafeFileHandle directory)
     {
         uint result = GetSecurityInfo(directory, 1, 5, out _, out _, out _, out _, out IntPtr descriptor);
@@ -253,6 +276,8 @@ internal sealed class ProtectedBetaStage : IDisposable
     private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint creation, uint flags, IntPtr template);
     [DllImport("kernel32.dll", EntryPoint = "CreateFileW", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     private static extern SafeFileHandle CreateFileSecure(string path, uint access, uint share, ref SecurityAttributes security, uint creation, uint flags, IntPtr template);
+    [DllImport("kernel32.dll")]
+    private static extern uint GetFileType(SafeFileHandle file);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
