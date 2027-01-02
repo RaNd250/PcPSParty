@@ -107,7 +107,10 @@ EXPORT void squadock_audio_close(AudioState *s) {
         if (AudioQueueDispose(s->queue, true) != noErr) return;
     }
     pthread_mutex_destroy(&s->lock);
-    explicit_bzero(s, sizeof(*s));
+    // Volatile writes prevent dead-store elimination on Apple SDKs,
+    // where explicit_bzero is not declared.
+    volatile unsigned char *wipe = (volatile unsigned char *)s;
+    for (size_t i = 0; i < sizeof(*s); ++i) wipe[i] = 0;
     free(s);
 }
 
