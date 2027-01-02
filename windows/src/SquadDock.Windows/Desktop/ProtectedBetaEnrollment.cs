@@ -55,7 +55,10 @@ internal static class ProtectedBetaEnrollment
         {
             maintenance.RequireIdle(); paths.Verify();
             RequireAbsent(paths,software,allowExactHelper:false);
-            var auth=observeBootstrap();
+            // Positive native absence is owned by this adapter, not an
+            // assertion the separately reviewed bootstrap host must supply.
+            // That host still must prove its reviewed actual installer identity.
+            var auth=observeBootstrap() with { ProtectedJournalAbsent=true };
             RequireBootstrapAuthority(auth,fingerprint,inputs.HelperIdentity);
             return auth;
         }
@@ -108,16 +111,25 @@ internal static class ProtectedBetaEnrollment
             {
                 maintenance.RequireIdle();paths.Verify();ProtectedBetaEnrollment.RequireAbsent(paths,software,allowExactHelper:true);
             }
-            BetaBootstrapEnrollmentAuthorization RequireBootstrap()
-            {
-                RequireAbsent();var auth=observeBootstrap();RequireBootstrapAuthority(auth,fingerprint,inputs.HelperIdentity);return auth;
-            }
-            _=RequireBootstrap();
+            RequireAbsent();
             string helperRoot=Path.Combine(paths.ProgramFiles,HelperPayloadProbePolicy.DirectoryName);
             using var helperTree=HelperTree.OpenExisting(paths,helperRoot,inputs.OwnerSid,inputs.HelperIdentity.ClosureSha256,ct);
             using var helperClosure=ProtectedHelperClosure.Probe(inputs.HelperIdentity.ClosureSha256,inputs.HelperIdentity.Protocol,ct);
             if(!helperClosure.Identity.ExecutionEnabledClaim||!inventory.AsSpan().SequenceEqual(helperTree.Observation.ExactInventoryBytes.Span))
                 throw new UnauthorizedAccessException("Exact reviewed installed helper capability/closure unavailable.");
+            BetaBootstrapEnrollmentAuthorization RequireBootstrap()
+            {
+                // RequireAbsent includes renewed actual fixed elevated helper
+                // process proof under the owned marker. Held exact closure
+                // denies write/delete and rechecks names, ids and ACLs.
+                RequireAbsent();helperTree.Verify();
+                if(helperClosure.ClosureSha256!=inputs.HelperIdentity.ClosureSha256||
+                    !helperClosure.Identity.ExecutionEnabledClaim)
+                    throw new UnauthorizedAccessException("Exact held helper closure changed.");
+                var auth=observeBootstrap() with { ProtectedJournalAbsent=true, VerifiedProtectedBootstrapIdentity=true };
+                RequireBootstrapAuthority(auth,fingerprint,inputs.HelperIdentity);return auth;
+            }
+            _=RequireBootstrap();
             var verified=await verifier.VerifyBootstrapAsync(manifest,signature,inputs.CurrentRelease,inputs.CompiledVersion,
                 inputs.CompiledSourceCommit,RequireBootstrap,inputs.ExactInstaller,ct).ConfigureAwait(false);
             var baseline=JournalArtifact.FromVerifiedManifest(verified,manifest,signature);

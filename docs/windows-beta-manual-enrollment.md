@@ -34,3 +34,12 @@ peer proof cannot authenticate a nonexistent installed helper, and a generic
 elevated shell, environment variable, numeric PID or caller-created token is not
 a substitute. This bridge remains a separate interactive host qualification
 gate; the adapter does not invent or bypass it.
+
+Both phases derive protected journal absence from the actual fixed native parent
+enumeration under the held marker. Phase two derives the verified bootstrap
+identity from the actual held fixed elevated helper process plus exact verified
+installed helper closure, not host-provided trust flags. The host still supplies
+explicit enrollment consent, independently verified immutable release metadata
+and reviewed compiled pin/helper fingerprint. Phase one must additionally
+authenticate its separate reviewed bootstrap installer identity before copying
+anything; no phase-two proof exception is available there.
