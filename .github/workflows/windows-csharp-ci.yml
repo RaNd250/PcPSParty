@@ -52,6 +52,23 @@ jobs:
         shell: pwsh
         run: dotnet test windows/tests/SquadDock.Core.Tests/SquadDock.Core.Tests.csproj -c Release --no-build --verbosity normal
 
+      - name: Disposable native beta journal, ACL, and sealed loader QA (fixture only)
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_BETA_QA: '1'
+        run: ./windows/tests/Squadock.Beta.Qa/Run-DisposableWindowsQa.ps1
+
+      - name: Disposable protected cross-session maintenance marker QA (fixture only)
+        if: runner.environment == 'github-hosted'
+        shell: pwsh
+        env:
+          SQUADOCK_DISPOSABLE_MAINTENANCE_QA: '1'
+        run: |
+          if ($env:GITHUB_ACTIONS -cne 'true' -or $env:RUNNER_ENVIRONMENT -cne 'github-hosted') { throw 'Disposable GitHub-hosted runner required.' }
+          dotnet run --project windows/tests/Squadock.Maintenance.Qa/Squadock.Maintenance.Qa.csproj -c Release -- --disposable-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Publish unsigned portable QA build of SquadDock.Windows (never a release)
         id: publish
         shell: pwsh
