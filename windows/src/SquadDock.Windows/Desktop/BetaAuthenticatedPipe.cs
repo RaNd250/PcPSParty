@@ -99,7 +99,7 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
 
     internal static BetaAuthenticatedPipe ConnectElevated(BetaPipeCorrelation correlation,SafeProcessHandle expectedNormalProcess)
     {
-        if(correlation.IsManualRepair||correlation.IsConsent) throw new UnauthorizedAccessException("Manual repair cannot enter update protocol.");
+        if(correlation.IsManualRepair||correlation.IsConsent||correlation.IsEnrollment) throw new UnauthorizedAccessException("Manual repair cannot enter update protocol.");
         var local=BetaPipeProcessProof.HoldCurrent(BetaPipePeerRole.ElevatedInteractiveAdministrator);
         BetaPipeProcessProof? peer=null; NamedPipeClientStream? pipe=null;
         try
