@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-or-later
+"""Offline signing-tool test with ephemeral keys only; no external service."""
+import datetime as dt
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+spec = importlib.util.spec_from_file_location("sign_beta", Path(__file__).with_name("sign-beta-manifest.py"))
+signer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(signer)
+
+
+class SigningTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.root = tempfile.TemporaryDirectory(prefix="squadock-fixture-key-")
+        cls.base = Path(cls.root.name)
+        cls.key = cls.base / "fixture.pem"
+        # Ephemeral test key only, removed with the temporary directory.
+        subprocess.run([signer.OPENSSL, "genpkey", "-algorithm", "RSA", "-pkeyopt", "rsa_keygen_bits:3072", "-out", str(cls.key)],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        cls.key.chmod(0o600)
+        cls.spki = subprocess.check_output([signer.OPENSSL, "pkey", "-in", str(cls.key), "-pubout", "-outform", "DER"])
+        cls.fingerprint = hashlib.sha256(cls.spki).hexdigest()
+        cls.version = "2027.1.12.0"
+        cls.asset = f"Squadock-{cls.version}-Windows-x64-UNSIGNED-BETA-Setup.exe"
+        cls.tag = "v2027.1.12.0-beta.6"
+        cls.installer = cls.base / cls.asset
+        cls.installer.write_bytes(b"not a real installer; fixture contents only")
+        cls.descriptor = {"repository": signer.REPOSITORY, "channel": "beta", "platform": "windows", "architecture": "x64",
+                          "version": cls.version, "tag": cls.tag, "release_id": 123,
+                          "source_commit": "0123456789abcdef0123456789abcdef01234567", "asset": cls.asset,
+                          "url": f"https://github.com/{signer.REPOSITORY}/releases/download/{cls.tag}/{cls.asset}",
+                          "size": cls.installer.stat().st_size, "sha256": hashlib.sha256(cls.installer.read_bytes()).hexdigest()}
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.root.cleanup()
+
+    def sign(self, output, **kwargs):
+        options = dict(descriptor=self.descriptor.copy(), installer=self.installer, private_key=self.key,
+                       expected_fingerprint=self.fingerprint, previous_version="2027.1.11.0", previous_serial=23, serial=24,
+                       issued="2027-01-02T13:00:00Z", expires="2027-01-03T13:00:00Z", output=output,
+                       now=dt.datetime(2027, 1, 2, 14, tzinfo=signer.UTC))
+        options.update(kwargs)
+        return signer.sign_release(**options)
+
+    def test_exact_bytes_and_signature_verify_and_tamper_fails(self):
+        out = self.base / "signed"
+        self.assertEqual(self.fingerprint, self.sign(out))
+        prefix = self.asset.removesuffix("-Setup.exe")
+        manifest = out / (prefix + ".update.json")
+        signature = out / (prefix + ".update.sig")
+        spki = out / "beta-release-key.spki.der"
+        self.assertEqual(self.spki, spki.read_bytes())
+        self.assertEqual(self.fingerprint + "\n", (out / "beta-release-key.spki.sha256").read_text())
+        self.assertEqual(384, signature.stat().st_size)
+        payload = json.loads(manifest.read_bytes())
+        self.assertEqual(2, payload["schema"])
+        self.assertEqual(24, payload["serial"])
+        self.assertEqual(self.descriptor["sha256"], payload["sha256"])
+        command = [signer.OPENSSL, "dgst", "-sha256", "-verify", str(spki), "-keyform", "DER", "-signature", str(signature),
+                   "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32", str(manifest)]
+        self.assertEqual(0, subprocess.run(command, capture_output=True).returncode)
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        self.assertNotEqual(0, subprocess.run(command, capture_output=True).returncode)
+        with self.assertRaises(ValueError):
+            self.sign(out)
+
+    def test_wrong_ledger_key_or_installer_never_creates_output(self):
+        for name, changes in {
+            "fingerprint": {"expected_fingerprint": "a" * 64},
+            "floor": {"previous_serial": 24},
+            "version": {"previous_version": self.version},
+            "hash": {"descriptor": dict(self.descriptor, sha256="f" * 64)},
+            "size": {"descriptor": dict(self.descriptor, size=1)},
+            "url": {"descriptor": dict(self.descriptor, url="https://evil.example/asset")},
+            "identity": {"descriptor": dict(self.descriptor, tag="v2027.1.12.0-beta.06")},
+            "future": {"issued": "2027-01-02T15:00:00Z"},
+            "expired": {"expires": "2027-01-02T14:00:00Z"},
+            "validity": {"expires": "2027-01-12T13:00:00Z"},
+        }.items():
+            with self.subTest(name=name):
+                out = self.base / name
+                with self.assertRaises(ValueError):
+                    self.sign(out, **changes)
+                self.assertFalse(out.exists())
+
+    def test_keys_and_installers_with_symlinks_or_loose_permissions_refused(self):
+        alias = self.base / "symlink.pem"
+        alias.symlink_to(self.key)
+        with self.assertRaises(OSError):
+            self.sign(self.base / "key-symlink-output", private_key=alias)
+        self.key.chmod(0o644)
+        try:
+            with self.assertRaises(ValueError):
+                self.sign(self.base / "world-readable-output")
+        finally:
+            self.key.chmod(0o600)
+        symlink_dir = self.base / "installer-alias"
+        symlink_dir.mkdir()
+        installer = symlink_dir / self.asset
+        installer.symlink_to(self.installer)
+        with self.assertRaises(OSError):
+            self.sign(self.base / "installer-symlink-output", installer=installer)
+
+    def test_duplicate_unexpected_descriptor_refused(self):
+        path = self.base / "descriptor.json"
+        path.write_text(json.dumps(self.descriptor))
+        self.assertEqual(self.descriptor, signer.read_descriptor(path))
+        path.write_text(json.dumps(self.descriptor)[:-1] + ',"size":4}')
+        with self.assertRaises(ValueError):
+            signer.read_descriptor(path)
+        path.write_text(json.dumps(dict(self.descriptor, extra="bad")))
+        with self.assertRaises(ValueError):
+            signer.read_descriptor(path)
+
+
+if __name__ == "__main__":
+    unittest.main()
