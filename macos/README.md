@@ -1,0 +1,13 @@
+# Squadock macOS port
+Status: technical foundation, **not an installable or live PSN client**. Windows Beta 4 is untouched.
+
+The .NET 8 core under `windows/src/SquadDock.Core` is reused. The pinned chiaki-ng-core has a Darwin backend; CI checks ARM64 compilation, the native test suite, shared library loading and required C ABI exports. The first job excludes HTTP/WebSocket and WebRTC transport, uses no credentials, and never opens a PSN session or microphone.
+
+## Next milestones
+1. Package pinned bridge with supported transport providers (curl WebSocket, OpenSSL, libdatachannel and compatible dependencies). Test dylib dependencies, ABI, security and license notices on Mac.
+2. Build the macOS UI (Avalonia, pinned OSS release), matching the responsive Windows design. Reuse shared account, friends, party, invitations and conversation models. Keep any unsupported action disabled, not simulated.
+3. Replace Windows-specific adapters with CoreAudio input/output (microphone permission and mute safety), Keychain-scoped storage, menu bar, overlay and controller APIs.
+4. Test an authorized account from a physical Mac: login, profile and avatars, existing text conversations and explicit send/receive, party join/invite and two-way audio. Keep privacy permissions explicit and credentials out of logs.
+5. Produce versioned private QA .app/DMG, then Developer ID signing, hardened runtime, notarization, dependency notices and updater gates before publication. Add Intel x64 only after ARM64 passes.
+
+Native CI uses free standard GitHub-hosted runners for this public repository. The native dylib is not published as a standalone release.
