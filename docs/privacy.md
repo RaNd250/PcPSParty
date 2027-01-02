@@ -58,12 +58,14 @@ The native bridge can contact PSN. Offline tests need no account.
   profile name and avatar from the signed-in session. An avatar request uses the
   existing HTTPS image-loading path; this profile display is not written to debug
   logs.
-- **Updates** in Settings checks public stable release metadata for this project's
-  GitHub repository only when requested, or at startup if explicitly enabled
-  (off by default). The setting is stored locally. GitHub receives ordinary
-  HTTP connection metadata such as your IP address and app user-agent; no PSN
-  session, account identifier or credentials are sent. The current QA client
-  does not automatically download or install any update.
+- **Updates** in Settings checks public Windows release metadata (including
+  betas) for this project's GitHub repository when requested and, from Windows
+  2027.1.11.0, at startup by default. You can turn off startup checks in
+  Settings; your opt-out is stored locally. GitHub receives ordinary HTTP
+  connection metadata such as your IP address and app user-agent; no PSN
+  session, account identifier or credentials are sent. The app can show a
+  dismissible release notice; opening the release page requires a separate
+  click. It does not automatically download or install any update.
 - **Debug diagnostics** is optional and off on each launch. Enabling it writes
   local timestamped operation results, coarse account/bridge/party state and
   sanitized error categories under %LOCALAPPDATA%\Squadock\Diagnostics.
