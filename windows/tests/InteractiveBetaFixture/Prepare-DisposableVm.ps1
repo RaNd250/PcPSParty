@@ -3,7 +3,7 @@
 # Stage exact baseline evidence only; helper installation and enrollment are
 # separate reviewed ceremonies. No install, recovery, consent, or key rotation here.
 param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedFingerprint,
-      [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedSumsSha256)
+      [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedSumsSha256, [switch]$VerifyOnly)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or ![Environment]::Is64BitProcess -or ![Environment]::UserInteractive){throw 'Use native interactive PowerShell 7 x64 on disposable VM.'}
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent()
@@ -16,11 +16,13 @@ if((Read-Host 'Type DISPOSABLE SNAPSHOT ONLY to confirm the expendable offline V
 $sumFile=Join-Path $root 'FIXTURE-SHA256SUMS.txt'
 if((Get-FileHash -LiteralPath $sumFile).Hash.ToLowerInvariant() -cne $ExpectedSumsSha256){throw 'Out-of-band fixture checksum-list fingerprint differs.'}
 $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$expectedHashes=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
 foreach($line in (Get-Content -LiteralPath $sumFile)){
     if($line -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._+/-]+)$'){throw 'Invalid checksum entry.'}
     $digest=$Matches[1];$rel=$Matches[2]
     $parts=$rel.Split('/')
     if($parts.Where({$_ -in @('','.','..')}).Count -or !$seen.Add($rel)){throw 'Unsafe or duplicate fixture path.'}
+    $expectedHashes.Add($rel,$digest)
     $path=$root
     foreach($part in $parts){
         $path=Join-Path $path $part
@@ -49,9 +51,10 @@ public static class QaBaseline {
     [DllImport("kernel32.dll")]static extern IntPtr LocalFree(IntPtr p);
     static SA Exact(string s){if(!ConvertStringSecurityDescriptorToSecurityDescriptor(s,1,out var sd,out _))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());return new SA{n=Marshal.SizeOf<SA>(),sd=sd};}
     public static bool Verify(byte[] spki,byte[] bytes,byte[] sig){using var key=RSA.Create();key.ImportSubjectPublicKeyInfo(spki,out int used);return used==spki.Length&&key.KeySize==3072&&key.VerifyData(bytes,sig,HashAlgorithmName.SHA256,RSASignaturePadding.Pss);}
-    public static void NewDirectory(string path){var a=Exact("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");try{if(!CreateDirectory(path,ref a))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());}finally{LocalFree(a.sd);}}
-    public static void CopyNewFile(string source,string path){
-        var a=Exact("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)");
+    static string HelperAcl(string sid,bool directory){if(!System.Text.RegularExpressions.Regex.IsMatch(sid,@"\AS-1-(?:5-21|12-1)(?:-[0-9]+){4}\z"))throw new InvalidDataException("Invalid owner SID");string flags=directory?"OICI":"";return "O:BAG:BAD:P(A;"+flags+";FA;;;SY)(A;"+flags+";FA;;;BA)(A;"+flags+";FRFX;;;"+sid+")";}
+    public static void NewDirectory(string path,string sid=null){var a=Exact(sid==null?"O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)":HelperAcl(sid,true));try{if(!CreateDirectory(path,ref a))throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());}finally{LocalFree(a.sd);}}
+    public static void CopyNewFile(string source,string path,string sid=null){
+        var a=Exact(sid==null?"O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)":HelperAcl(sid,false));
         try{using var handle=CreateFile(path,0x40000000,0,ref a,1,0x00200000,IntPtr.Zero);if(handle.IsInvalid)throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());using var output=new FileStream(handle,FileAccess.Write);using var input=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read);input.CopyTo(output);output.Flush(true);}
         finally{LocalFree(a.sd);}
     }
@@ -75,6 +78,7 @@ foreach($slot in @('A','B')){
        (Get-FileHash -LiteralPath (Join-Path $folder $asset)).Hash.ToLowerInvariant() -cne $m.sha256 -or
        (Get-FileHash -LiteralPath (Join-Path $folder 'PACKAGE-FILES.SHA256')).Hash.ToLowerInvariant() -cne $m.payload_closure_sha256){throw 'Fixture signed identity differs.'}
 }
+if($VerifyOnly){Write-Host 'All reviewed fixture hashes and signed identities verified; no machine writes.';return}
 $pf=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
 $app=Join-Path $pf 'Squadock/Squadock.Windows.exe'
 if(!(Test-Path -LiteralPath $app -PathType Leaf) -or (Get-Item -LiteralPath $app).VersionInfo.FileVersion -cne '2099.1.1.0' -or
@@ -90,7 +94,42 @@ foreach($key in @('HKLM:\SOFTWARE\SquadockInteractiveQa','HKLM:\SOFTWARE\Squadoc
 foreach($file in @('identity.json','manifest.json','manifest.sig','Squadock-2099.1.1.0-Windows-x64-UNSIGNED-BETA-Setup.exe')){
     $source=Join-Path $root "A/$file";$target=Join-Path $baseline $file
     [QaBaseline]::CopyNewFile($source,$target)
-    if((Get-FileHash -LiteralPath $source).Hash -cne (Get-FileHash -LiteralPath $target).Hash){throw 'Protected baseline readback differs; restore clean VM snapshot.'}
+    if((Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() -cne $expectedHashes['A/'+$file]){throw 'Protected baseline readback differs; restore clean VM snapshot.'}
+}
+# QA-only separately reviewed manual stage1: exact signed helper inventory
+# under protected fixed sibling, with ONLY exact owner read/execute.
+# No production adapter claim; actual stage2 re-verifies entire helper.
+$helperSource=Join-Path $root 'helper'
+$helperTarget=Join-Path $pf 'Squadock-Beta-Helper'
+$helperIndex=Join-Path $helperSource 'HELPER-FILES.SHA256'
+$ownerSid=$owner.User.Value
+$helperMembers=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+$helperMembers.Add('HELPER-FILES.SHA256',$ledger.helper_inventory_sha256)
+$prev=''
+foreach($line in (Get-Content -LiteralPath $helperIndex)){
+    if($line -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._+/-]+)$'){throw 'Invalid signed helper inventory.'}
+    $digest=$Matches[1];$rel=$Matches[2]
+    if($rel.Split('/').Where({$_ -in @('','.','..')}).Count -or [StringComparer]::Ordinal.Compare($rel,$prev) -le 0){throw 'Noncanonical helper inventory.'}
+    $prev=$rel
+    if(!$expectedHashes.ContainsKey('helper/'+$rel) -or $expectedHashes['helper/'+$rel] -cne $digest){throw 'Helper fixture differs from signed inventory.'}
+    $helperMembers.Add($rel,$digest)
+}
+if($helperMembers.Count -lt 3 -or $helperMembers.Count -gt 4097 -or !$helperMembers.ContainsKey('Squadock.UpdateHelper.exe') -or !$helperMembers.ContainsKey('HELPER-BUILD-INFO.txt')){throw 'Helper inventory closure invalid.'}
+$helperFiles=@(Get-ChildItem -LiteralPath $helperSource -File -Recurse -Force)
+if($helperFiles.Count -ne $helperMembers.Count){throw 'Helper bundle exact inventory differs.'}
+[QaBaseline]::NewDirectory($helperTarget,$ownerSid)
+$created=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$null=$created.Add($helperTarget)
+foreach($member in $helperMembers.GetEnumerator()){
+    $parts=$member.Key.Split('/')
+    $dir=$helperTarget
+    for($i=0;$i -lt $parts.Length-1;$i++){
+        $dir=Join-Path $dir $parts[$i]
+        if($created.Add($dir)){[QaBaseline]::NewDirectory($dir,$ownerSid)}
+    }
+    $target=Join-Path $dir $parts[-1]
+    [QaBaseline]::CopyNewFile((Join-Path $helperSource $member.Key),$target,$ownerSid)
+    if((Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() -cne $member.Value){throw 'Protected helper readback differs. Restore clean snapshot; no execution.'}
 }
 $key='HKLM:\SOFTWARE\SquadockInteractiveQa'
 New-Item -Path $key|Out-Null
@@ -98,4 +137,4 @@ $acl=[Security.AccessControl.RegistrySecurity]::new()
 $acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;$($owner.User.Value))")
 Set-Acl -LiteralPath $key -AclObject $acl
 New-ItemProperty -LiteralPath $key -Name FixtureFingerprint -PropertyType String -Value $ExpectedFingerprint|Out-Null
-Write-Host 'Exact baseline staged and per-build QA marker installed. No enrollment, helper copy, update or recovery performed. Continue reviewed manual helper bootstrap ceremony only.'
+Write-Host 'Exact baseline and fixture-only fixed helper staged; per-build QA marker installed. No journal/opt-in/enrollment, update or recovery performed. Continue reviewed stage2 enrollment ceremony only.'
