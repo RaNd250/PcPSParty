@@ -18,7 +18,7 @@ public sealed class BetaUpdateCoordinatorTests
     private static readonly UpdateAsset Asset = new("Squadock-2027.1.13.0-Windows-x64-UNSIGNED-BETA-Setup.exe",
         new Uri("https://github.com/RaNd250/squadock/releases/download/" + Tag + "/Squadock-2027.1.13.0-Windows-x64-UNSIGNED-BETA-Setup.exe"), 4);
     private static readonly StagedBetaRelease Candidate = new(new(Tag, 123, Commit, Asset),
-        new(new Version(2027,1,13,0), 7, Tag, 123, 9, Commit, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), Asset, new string('a',64)),
+        new(new Version(2027,1,13,0), 7, Tag, 123, 9, Commit, DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1), Asset, new string('a',64), new string('d',64)),
         new byte[] {1}, new byte[] {2}); // fake coordinator input only; real cryptography separately tested
     private sealed class Stage : IBetaUpdateCandidate
     {

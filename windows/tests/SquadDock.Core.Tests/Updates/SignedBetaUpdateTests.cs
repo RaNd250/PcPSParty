@@ -37,7 +37,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
         ["architecture"] = "x64", ["version"] = Next, ["tag"] = Tag, ["release_id"] = 123L, ["serial"] = 24L,
         ["source_commit"] = Commit, ["issued_utc"] = "2027-01-02T13:00:00Z", ["expires_utc"] = "2027-01-03T13:00:00Z",
         ["asset"] = Asset, ["url"] = Url, ["size"] = Installer.Length,
-        ["sha256"] = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant()
+        ["sha256"] = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), ["payload_closure_sha256"] = new string('d', 64)
     };
     private static byte[] Manifest(string? field = null, object? value = null)
     {
@@ -61,6 +61,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
         Assert.Equal(24, verified.Serial);
         Assert.Equal(Commit, verified.SourceCommit);
         Assert.Equal(Expected.Installer, verified.Installer);
+        Assert.Equal(new string('d', 64), verified.PayloadClosureSha256);
         using var stable = new GitHubUpdate();
         Assert.False(stable.CanStage);
     }
@@ -106,6 +107,8 @@ public sealed class SignedBetaUpdateTests : IDisposable
     [InlineData("size", 0)]
     [InlineData("size", GitHubUpdate.MaxInstallerBytes + 1)]
     [InlineData("sha256", "not-a-hash")]
+    [InlineData("payload_closure_sha256", "not-a-hash")]
+    [InlineData("payload_closure_sha256", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")]
     [InlineData("extra", "unexpected")]
     public void RejectsEvenCorrectlySignedInvalidManifest(string field, object value)
     {
@@ -204,6 +207,70 @@ public sealed class SignedBetaUpdateTests : IDisposable
         destination.WriteByte(9);
         await Assert.ThrowsAsync<InvalidOperationException>(() => verifier.VerifyAndStageAsync(bytes, sig, Expected, Installed, 23, destination, true));
         Assert.Equal(new byte[] { 9 }, destination.ToArray());
+    }
+
+    private BetaBootstrapEnrollmentAuthorization BootstrapGate() => new(true, true, true, true,
+        Convert.ToHexString(SHA256.HashData(_key.ExportSubjectPublicKeyInfo())).ToLowerInvariant());
+
+    [Fact]
+    public async Task SameVersionBootstrapAcceptedOnlyForExactManualRetainedIdentity()
+    {
+        using var verifier = Verifier();
+        var manifest = Manifest(); var sig = Sign(manifest); var gate = BootstrapGate();
+        using var installer = new MemoryStream(Installer);
+        var verified = await verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => gate, installer);
+        Assert.Equal(Next, verified.Version.ToString());
+        Assert.Equal(24, verified.Serial);
+        Assert.Equal(new string('d',64), verified.PayloadClosureSha256);
+        Assert.Equal(0, installer.Position);
+        // Signed current package is never an ordinary update; burning or lowering a
+        // caller-controlled floor cannot turn the normal verifier into bootstrap.
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, sig, Expected, Next, 0));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, sig, Expected, Installed, 24));
+        var current = JournalArtifact.FromVerified(verified, manifest, sig, verified.PayloadClosureSha256);
+        var journal = BetaInstallJournal.Initialize(Guid.NewGuid(), "S-1-5-21-1-2-3-1001", gate.IndependentlyVerifiedPinSha256, current);
+        Assert.False(journal.OptedIn); Assert.Equal(24, journal.SerialFloor);
+    }
+
+    [Fact]
+    public async Task BootstrapRejectsAnyMissingAuthorizationOrExistingJournal()
+    {
+        using var verifier = Verifier();
+        byte[] manifest = Manifest(), sig = Sign(manifest);
+        var valid = BootstrapGate();
+        var gates = new[] { valid with { ExplicitManualEnrollmentApproved = false }, valid with { ProtectedJournalAbsent = false },
+            valid with { VerifiedProtectedBootstrapIdentity = false }, valid with { ImmutableGitHubReleaseVerified = false },
+            valid with { IndependentlyVerifiedPinSha256 = new string('f',64) } };
+        foreach (var gate in gates)
+        {
+            using var installer = new MemoryStream(Installer);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => gate, installer));
+            Assert.Equal(0, installer.Position);
+        }
+        using var retained = new MemoryStream(Installer);
+        int reads = 0;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit,
+            () => ++reads == 1 ? valid : valid with { ProtectedJournalAbsent = false }, retained));
+        Assert.Equal(2, reads);
+    }
+
+    [Fact]
+    public async Task BootstrapRejectsMismatchedCompiledIdentityExpiredZeroSerialWrongKeyAndInstallerBytes()
+    {
+        using var verifier = Verifier(); var valid = BootstrapGate();
+        byte[] manifest = Manifest(), sig = Sign(manifest);
+        using var installer = new MemoryStream(Installer);
+        await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Installed, Commit, () => valid, installer));
+        await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, new string('a',40), () => valid, installer));
+        foreach (var invalid in new[] { Manifest("serial", 0), Manifest("expires_utc", "2027-01-02T14:00:00Z"), Manifest("source_commit", new string('a',40)) })
+            await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyBootstrapAsync(invalid, Sign(invalid), Expected, Next, Commit, () => valid, installer));
+        using var wrong = RSA.Create(3072);
+        var badSignature = wrong.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        await Assert.ThrowsAsync<CryptographicException>(() => verifier.VerifyBootstrapAsync(manifest, badSignature, Expected, Next, Commit, () => valid, installer));
+        using var wrongBytes = new MemoryStream(new byte[] {1,2,3,9});
+        await Assert.ThrowsAsync<CryptographicException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => valid, wrongBytes));
+        using var shortBytes = new MemoryStream(new byte[] {1,2,3});
+        await Assert.ThrowsAsync<InvalidDataException>(() => verifier.VerifyBootstrapAsync(manifest, sig, Expected, Next, Commit, () => valid, shortBytes));
     }
 
     public void Dispose() => _key.Dispose();

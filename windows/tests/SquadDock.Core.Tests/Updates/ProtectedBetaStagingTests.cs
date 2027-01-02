@@ -31,7 +31,7 @@ public sealed class ProtectedBetaStagingTests : IDisposable
         schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64",
         version = Target, tag = Tag, release_id = 123L, serial = 24L, source_commit = Commit,
         issued_utc = "2027-01-02T13:00:00Z", expires_utc = "2027-01-03T13:00:00Z", asset = Asset, url = Url,
-        size = Installer.Length, sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant()
+        size = Installer.Length, sha256 = Convert.ToHexString(SHA256.HashData(Installer)).ToLowerInvariant(), payload_closure_sha256 = new string('d', 64)
     });
     private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     private SignedBetaUpdate Verifier(Clock? clock = null) => new(_key.ExportSubjectPublicKeyInfo(), new NoNetwork(), clock ?? new Clock());

@@ -20,9 +20,12 @@ REPOSITORY = "RaNd250/squadock"
 OPENSSL = "/usr/bin/openssl"
 MAX_INSTALLER_BYTES = 512 * 1024 * 1024
 MAX_DESCRIPTOR_BYTES = 8192
+MAX_INVENTORY_BYTES = 1024 * 1024
+MAX_INVENTORY_FILES = 4096
+MAX_BUILD_INFO_BYTES = 16384
 UTC = dt.timezone.utc
 DESCRIPTOR_FIELDS = {"repository", "channel", "platform", "architecture", "version", "tag",
-                     "release_id", "source_commit", "asset", "url", "size", "sha256"}
+                     "release_id", "source_commit", "asset", "url", "size", "sha256", "payload_closure_sha256"}
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 VERSION = re.compile(r"([0-9]{4})\.([1-9]|1[0-2])\.(0|[1-9][0-9]{0,2})\.0\Z")
@@ -87,6 +90,9 @@ def verify_descriptor(descriptor, previous_version, previous_serial, serial, iss
     asset = f"Squadock-{version}-Windows-x64-UNSIGNED-BETA-Setup.exe"
     url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{asset}"
     digest = descriptor["sha256"]
+    closure = descriptor["payload_closure_sha256"]
+    if (not isinstance(closure, str) or not HEX64.fullmatch(closure)):
+        raise ValueError("Invalid managed payload closure digest in descriptor.")
     if (descriptor["asset"] != asset or descriptor["url"] != url or not positive_integer(descriptor["size"])
             or descriptor["size"] > MAX_INSTALLER_BYTES or not isinstance(digest, str) or not HEX64.fullmatch(digest)):
         raise ValueError("Invalid installer metadata in descriptor.")
@@ -107,6 +113,62 @@ def open_regular(path):
     except BaseException:
         os.close(fd)
         raise
+
+
+def read_bounded_regular(path, cap):
+    fd, before = open_regular(path)
+    with os.fdopen(fd, "rb") as handle:
+        if before.st_size < 1 or before.st_size > cap:
+            raise ValueError("Invalid local provenance file bounds.")
+        data = handle.read(cap + 1)
+        after = os.fstat(handle.fileno())
+    if (len(data) != before.st_size or len(data) > cap or before.st_size != after.st_size
+            or before.st_mtime_ns != after.st_mtime_ns or before.st_ctime_ns != after.st_ctime_ns):
+        raise ValueError("Local provenance file changed while reading.")
+    return data
+
+
+def verify_payload_inventory(inventory_path, build_info_path, descriptor):
+    """Authenticate the actual independently verified CI inventory and build info.
+    Cannot prove that these came from the exact signed installer offline; the
+    owner must verify the CI artifact/installer relationship separately."""
+    if inventory_path.name != "PACKAGE-FILES.SHA256" or build_info_path.name != "BUILD-INFO.txt":
+        raise ValueError("Use exact canonical CI inventory and build info filenames.")
+    raw = read_bounded_regular(inventory_path, MAX_INVENTORY_BYTES)
+    if not hmac.compare_digest(hashlib.sha256(raw).hexdigest(), descriptor["payload_closure_sha256"]):
+        raise ValueError("CI payload inventory differs from descriptor closure digest.")
+    text = raw.decode("ascii", errors="strict")
+    if not text.endswith("\n") or "\r" in text:
+        raise ValueError("CI inventory requires canonical ASCII LF lines.")
+    lines = text[:-1].split("\n")
+    if not 1 <= len(lines) <= MAX_INVENTORY_FILES:
+        raise ValueError("Invalid CI inventory entry count.")
+    entries = {}
+    insensitive_names = set()
+    previous = None
+    reserved = re.compile(r"(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)")
+    for line in lines:
+        match = re.fullmatch(r"([0-9a-f]{64})  ([ -~]+)", line)
+        if not match:
+            raise ValueError("Invalid CI inventory entry.")
+        digest, name = match.groups()
+        components = name.split("/")
+        if (len(name) > 240 or any(not re.fullmatch(r"[A-Za-z0-9._+\-]+", part) or part in (".", "..") or part.endswith(".")
+                or reserved.match(part) for part in components)
+                or name.upper() == "PACKAGE-FILES.SHA256" or re.fullmatch(r"(?i)unins[0-9]{3}\.(?:exe|dat|msg)", name)
+                or name.upper() in insensitive_names or (previous is not None and name <= previous)):
+            raise ValueError("Invalid, duplicate, excluded or non-ordinal CI inventory path.")
+        previous = name
+        insensitive_names.add(name.upper())
+        entries[name] = digest
+    build_info = read_bounded_regular(build_info_path, MAX_BUILD_INFO_BYTES)
+    if "BUILD-INFO.txt" not in entries or not hmac.compare_digest(hashlib.sha256(build_info).hexdigest(), entries["BUILD-INFO.txt"]):
+        raise ValueError("Build info is absent from or differs from CI inventory.")
+    fields = build_info.decode("utf-8-sig", errors="strict").splitlines()
+    for name, value in (("Version", descriptor["version"]), ("Commit", descriptor["source_commit"])):
+        matching = [line for line in fields if re.match(r"^\s*" + name + r"\s*:", line, re.IGNORECASE)]
+        if matching != [name + ": " + value]:
+            raise ValueError("CI build info differs from exact version/source commit.")
 
 
 def verify_installer(path, descriptor):
@@ -143,7 +205,7 @@ def run_openssl(arguments, *, key_fd=None, passphrase=None):
     return result.stdout
 
 
-def sign_release(*, descriptor, installer, private_key, expected_fingerprint, previous_version,
+def sign_release(*, descriptor, installer, payload_inventory, build_info, private_key, expected_fingerprint, previous_version,
                  previous_serial, serial, issued, expires, output, passphrase=None, now=None):
     """Owner-operated offline workflow. Expected fingerprint and ledger are trusted inputs."""
     if not sys.platform.startswith("linux") or not hasattr(os, "O_NOFOLLOW"):
@@ -152,6 +214,7 @@ def sign_release(*, descriptor, installer, private_key, expected_fingerprint, pr
         raise ValueError("Expected pinned SPKI fingerprint must be 64 lowercase hex characters.")
     manifest = verify_descriptor(descriptor, previous_version, previous_serial, serial,
                                  issued, expires, now or dt.datetime.now(UTC))
+    verify_payload_inventory(payload_inventory, build_info, descriptor)
     verify_installer(installer, descriptor)
     if output.exists() or output.is_symlink():
         raise ValueError("Output directory must not already exist.")
@@ -205,7 +268,7 @@ def sign_release(*, descriptor, installer, private_key, expected_fingerprint, pr
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("descriptor", "installer", "private-key", "output"):
+    for name in ("descriptor", "installer", "payload-inventory", "build-info", "private-key", "output"):
         parser.add_argument("--" + name, type=Path, required=True)
     for name in ("expected-key-fingerprint", "previous-version", "issued-utc", "expires-utc"):
         parser.add_argument("--" + name, required=True)
@@ -220,6 +283,7 @@ def main(argv=None):
                 raise ValueError("Encrypted key prompt requires a local interactive terminal.")
             passphrase = (getpass.getpass("Offline private key passphrase: ") + "\n").encode("utf-8")
         fingerprint = sign_release(descriptor=read_descriptor(args.descriptor), installer=args.installer,
+                                   payload_inventory=args.payload_inventory, build_info=args.build_info,
                                    private_key=args.private_key, expected_fingerprint=args.expected_key_fingerprint,
                                    previous_version=args.previous_version, previous_serial=args.previous_serial,
                                    serial=args.serial, issued=args.issued_utc, expires=args.expires_utc,

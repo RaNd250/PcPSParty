@@ -32,18 +32,23 @@ class SigningTest(unittest.TestCase):
         cls.tag = "v2027.1.12.0-beta.6"
         cls.installer = cls.base / cls.asset
         cls.installer.write_bytes(b"not a real installer; fixture contents only")
+        cls.build_info = cls.base / "BUILD-INFO.txt"
+        cls.build_info.write_text("Squadock.Windows — UNSIGNED PUBLIC BETA\nVersion: " + cls.version + "\nCommit: 0123456789abcdef0123456789abcdef01234567\n", encoding="utf-8")
+        cls.inventory = cls.base / "PACKAGE-FILES.SHA256"
+        cls.inventory.write_bytes((hashlib.sha256(cls.build_info.read_bytes()).hexdigest() + "  BUILD-INFO.txt\n" + "a" * 64 + "  Squadock.Windows.exe\n").encode("ascii"))
         cls.descriptor = {"repository": signer.REPOSITORY, "channel": "beta", "platform": "windows", "architecture": "x64",
                           "version": cls.version, "tag": cls.tag, "release_id": 123,
                           "source_commit": "0123456789abcdef0123456789abcdef01234567", "asset": cls.asset,
                           "url": f"https://github.com/{signer.REPOSITORY}/releases/download/{cls.tag}/{cls.asset}",
-                          "size": cls.installer.stat().st_size, "sha256": hashlib.sha256(cls.installer.read_bytes()).hexdigest()}
+                          "size": cls.installer.stat().st_size, "sha256": hashlib.sha256(cls.installer.read_bytes()).hexdigest(),
+                          "payload_closure_sha256": hashlib.sha256(cls.inventory.read_bytes()).hexdigest()}
 
     @classmethod
     def tearDownClass(cls):
         cls.root.cleanup()
 
     def sign(self, output, **kwargs):
-        options = dict(descriptor=self.descriptor.copy(), installer=self.installer, private_key=self.key,
+        options = dict(descriptor=self.descriptor.copy(), installer=self.installer, payload_inventory=self.inventory, build_info=self.build_info, private_key=self.key,
                        expected_fingerprint=self.fingerprint, previous_version="2027.1.11.0", previous_serial=23, serial=24,
                        issued="2027-01-02T13:00:00Z", expires="2027-01-03T13:00:00Z", output=output,
                        now=dt.datetime(2027, 1, 2, 14, tzinfo=signer.UTC))
@@ -64,6 +69,7 @@ class SigningTest(unittest.TestCase):
         self.assertEqual(2, payload["schema"])
         self.assertEqual(24, payload["serial"])
         self.assertEqual(self.descriptor["sha256"], payload["sha256"])
+        self.assertEqual(self.descriptor["payload_closure_sha256"], payload["payload_closure_sha256"])
         command = [signer.OPENSSL, "dgst", "-sha256", "-verify", str(spki), "-keyform", "DER", "-signature", str(signature),
                    "-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32", str(manifest)]
         self.assertEqual(0, subprocess.run(command, capture_output=True).returncode)
@@ -83,6 +89,7 @@ class SigningTest(unittest.TestCase):
             "floor": {"previous_serial": 24},
             "version": {"previous_version": self.version},
             "hash": {"descriptor": dict(self.descriptor, sha256="f" * 64)},
+            "closure": {"descriptor": dict(self.descriptor, payload_closure_sha256="f" * 64)},
             "size": {"descriptor": dict(self.descriptor, size=1)},
             "url": {"descriptor": dict(self.descriptor, url="https://evil.example/asset")},
             "identity": {"descriptor": dict(self.descriptor, tag="v2027.1.12.0-beta.06")},
@@ -113,6 +120,31 @@ class SigningTest(unittest.TestCase):
         installer.symlink_to(self.installer)
         with self.assertRaises(OSError):
             self.sign(self.base / "installer-symlink-output", installer=installer)
+
+    def test_inventory_path_order_digest_and_build_provenance_must_match(self):
+        root = self.base / "bad-inventory"; root.mkdir()
+        inventory = root / "PACKAGE-FILES.SHA256"
+        build_info = root / "BUILD-INFO.txt"
+        build_info.write_bytes(self.build_info.read_bytes())
+        base = self.inventory.read_bytes()
+        for name, raw in {
+            "duplicate": base + ("b" * 64 + "  squadock.windows.exe\n").encode("ascii"),
+            "traversal": base + ("b" * 64 + "  x/../bad.dll\n").encode("ascii"),
+            "inventory-self": ("b" * 64 + "  PACKAGE-FILES.SHA256\n").encode("ascii") + base,
+            "crlf": base.replace(b"\n", b"\r\n"),
+            "unsorted": b"\n".join(reversed(base[:-1].split(b"\n"))) + b"\n",
+        }.items():
+            with self.subTest(name=name):
+                inventory.write_bytes(raw)
+                descriptor = dict(self.descriptor, payload_closure_sha256=hashlib.sha256(raw).hexdigest())
+                with self.assertRaises(ValueError):
+                    self.sign(root / name, descriptor=descriptor, payload_inventory=inventory, build_info=build_info)
+        build_info.write_text("Version: 2027.1.13.0\nCommit: 0123456789abcdef0123456789abcdef01234567\n")
+        raw = (hashlib.sha256(build_info.read_bytes()).hexdigest() + "  BUILD-INFO.txt\n" + "a" * 64 + "  Squadock.Windows.exe\n").encode("ascii")
+        inventory.write_bytes(raw)
+        with self.assertRaises(ValueError):
+            self.sign(root / "wrong-version", descriptor=dict(self.descriptor, payload_closure_sha256=hashlib.sha256(raw).hexdigest()),
+                      payload_inventory=inventory, build_info=build_info)
 
     def test_duplicate_unexpected_descriptor_refused(self):
         path = self.base / "descriptor.json"

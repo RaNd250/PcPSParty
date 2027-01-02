@@ -228,7 +228,7 @@ public sealed class BetaInstallJournalTests
         string tag = $"v{version}-beta.{serial}", asset = $"Squadock-{version}-Windows-x64-UNSIGNED-BETA-Setup.exe";
         return JsonSerializer.SerializeToUtf8Bytes(new { schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64", version,
             tag, release_id = serial, serial, source_commit = Hex('a', 40), issued_utc = issued.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"), expires_utc = expires.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'"),
-            asset, url = $"https://github.com/{GitHubUpdate.Repository}/releases/download/{tag}/{asset}", size = installer.Length, sha256 = JournalArtifact.Digest(installer) });
+            asset, url = $"https://github.com/{GitHubUpdate.Repository}/releases/download/{tag}/{asset}", size = installer.Length, sha256 = JournalArtifact.Digest(installer), payload_closure_sha256 = Hex('d') });
     }
     private static BetaReleaseIdentity Expected(string version, long serial, byte[] installer)
     {
@@ -247,6 +247,8 @@ public sealed class BetaInstallJournalTests
         using var verifier = new SignedBetaUpdate(spki);
         var verified = verifier.Verify(manifest, signature, release, Prior.Version, Prior.Serial);
         var target = JournalArtifact.FromVerified(verified, manifest, signature, Hex('d'));
+        Assert.Equal(target, JournalArtifact.FromVerifiedManifest(verified, manifest, signature));
+        Assert.Throws<CryptographicException>(() => JournalArtifact.FromVerified(verified, manifest, signature, Hex('f')));
         var state = Staged(Enrolled(Initial(JournalArtifact.Digest(spki))), target);
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, signature, release, Prior.Version, state.SerialFloor));
         Assert.Equal(target, BetaJournalPackageVerification.ReverifyPendingTarget(state, spki, manifest, signature, release, Hex('d')));

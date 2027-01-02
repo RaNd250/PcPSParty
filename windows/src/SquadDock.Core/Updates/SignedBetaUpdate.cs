@@ -14,7 +14,15 @@ public sealed record BetaReleaseIdentity(string Tag, long ReleaseId, string Sour
 /// not evidence of trust; an installer helper must reverify the actual signed bytes.</summary>
 public sealed record SignedBetaManifest(Version Version, int BetaNumber, string Tag, long ReleaseId,
     long Serial, string SourceCommit, DateTimeOffset IssuedUtc, DateTimeOffset ExpiresUtc,
-    UpdateAsset Installer, string Sha256);
+    UpdateAsset Installer, string Sha256, string PayloadClosureSha256);
+
+/// <summary>In-process results from a future trusted manual enrollment helper.
+/// Never deserialize these decisions from caller IPC, a feed, or user-writable
+/// preferences. Verify journal absence and protected bootstrap identity under the
+/// same machine maintenance/initialization lock, not from an untrusted marker.</summary>
+public sealed record BetaBootstrapEnrollmentAuthorization(bool ExplicitManualEnrollmentApproved,
+    bool ProtectedJournalAbsent, bool VerifiedProtectedBootstrapIdentity, bool ImmutableGitHubReleaseVerified,
+    string IndependentlyVerifiedPinSha256);
 
 /// <summary>
 /// Separate beta-channel verification and bounded staging foundation. No installer
@@ -29,8 +37,10 @@ public sealed class SignedBetaUpdate : IDisposable
     public const int MaxSignatureBytes = 1024;
     public static readonly TimeSpan MaxManifestLifetime = TimeSpan.FromDays(180);
     private static readonly string[] Fields = ["schema", "repository", "channel", "platform", "architecture",
-        "version", "tag", "release_id", "serial", "source_commit", "issued_utc", "expires_utc", "asset", "url", "size", "sha256"];
+        "version", "tag", "release_id", "serial", "source_commit", "issued_utc", "expires_utc", "asset", "url", "size", "sha256", "payload_closure_sha256"];
     private readonly RSA _key;
+    private readonly string _compiledPinFingerprint;
+    private readonly bool _canonicalCompiledPin;
     private readonly HttpClient _http;
     private readonly TimeProvider _clock;
 
@@ -46,6 +56,8 @@ public sealed class SignedBetaUpdate : IDisposable
             _key.ImportSubjectPublicKeyInfo(pinnedSubjectPublicKeyInfo, out int consumed);
             if (consumed != pinnedSubjectPublicKeyInfo.Length || _key.KeySize is < 3072 or > 8192)
                 throw new CryptographicException("Invalid pinned beta release key.");
+            _compiledPinFingerprint = Convert.ToHexString(SHA256.HashData(pinnedSubjectPublicKeyInfo)).ToLowerInvariant();
+            _canonicalCompiledPin = CryptographicOperations.FixedTimeEquals(pinnedSubjectPublicKeyInfo, _key.ExportSubjectPublicKeyInfo());
         }
         catch { _key.Dispose(); handler.Dispose(); throw; }
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
@@ -55,6 +67,10 @@ public sealed class SignedBetaUpdate : IDisposable
 
     public SignedBetaManifest Verify(ReadOnlySpan<byte> manifestBytes, ReadOnlySpan<byte> signatureBytes,
         BetaReleaseIdentity expected, string installedVersion, long installedSerialFloor)
+        => VerifyCore(manifestBytes, signatureBytes, expected, installedVersion, installedSerialFloor, sameVersionBootstrap: false);
+
+    private SignedBetaManifest VerifyCore(ReadOnlySpan<byte> manifestBytes, ReadOnlySpan<byte> signatureBytes,
+        BetaReleaseIdentity expected, string installedVersion, long installedSerialFloor, bool sameVersionBootstrap)
     {
         if (manifestBytes.Length is < 1 or > MaxManifestBytes || signatureBytes.Length > MaxSignatureBytes ||
             signatureBytes.Length != _key.KeySize / 8)
@@ -80,7 +96,9 @@ public sealed class SignedBetaUpdate : IDisposable
                 Text("channel") != "beta" || Text("platform") != "windows" || Text("architecture") != "x64")
                 throw new InvalidDataException("Invalid beta release scope.");
             var version = GitHubUpdate.ParseVersion(Text("version"));
-            if (version <= GitHubUpdate.ParseVersion(installedVersion)) throw new InvalidDataException("Beta update is not newer.");
+            var compiledOrInstalled = GitHubUpdate.ParseVersion(installedVersion);
+            if (sameVersionBootstrap ? version != compiledOrInstalled : version <= compiledOrInstalled)
+                throw new InvalidDataException(sameVersionBootstrap ? "Bootstrap manifest must match the exact compiled version." : "Beta update is not newer.");
             string tag = Text("tag");
             var match = Regex.Match(tag, @"\Av" + Regex.Escape(version.ToString()) + @"-beta\.([1-9][0-9]{0,5})\z", RegexOptions.CultureInvariant);
             if (!match.Success || tag != expected.Tag) throw new InvalidDataException("Invalid beta release tag.");
@@ -101,14 +119,78 @@ public sealed class SignedBetaUpdate : IDisposable
             string url = $"https://github.com/{GitHubUpdate.Repository}/releases/download/{tag}/{asset}";
             long size = m.GetProperty("size").GetInt64();
             string sha256 = Text("sha256");
+            string closure = Text("payload_closure_sha256");
             if (Text("asset") != asset || Text("url") != url || size <= 0 || size > GitHubUpdate.MaxInstallerBytes ||
                 expected.Installer.Name != asset || expected.Installer.Url.OriginalString != url || expected.Installer.Size != size ||
-                !Regex.IsMatch(sha256, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant))
+                !Regex.IsMatch(sha256, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant) ||
+                !Regex.IsMatch(closure, @"\A[0-9a-f]{64}\z", RegexOptions.CultureInvariant))
                 throw new InvalidDataException("Beta installer metadata does not match signed manifest.");
-            return new(version, beta, tag, releaseId, serial, commit, issued, expires, new(asset, new Uri(url), size), sha256);
+            return new(version, beta, tag, releaseId, serial, commit, issued, expires, new(asset, new Uri(url), size), sha256, closure);
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
         { throw new InvalidDataException("Invalid beta manifest.", ex); }
+    }
+
+    /// <summary>One-time manually installed bootstrap verification. This path is
+    /// deliberately separate from newer-only update discovery and staging. It
+    /// requires the exact compiled version and source commit from protected code,
+    /// the independently verified immutable release identity and an exact retained
+    /// installer stream. Authorization must be derived by the trusted bootstrap
+    /// under its enrollment lock and reread after verification. A successful result
+    /// is still not enrollment, a journal write, or an installation/launch permit.
+    /// The caller must independently verify the installed payload closure before
+    /// initializing protected journal state; do not invoke this for recovery of an
+    /// existing/missing-corrupt journal or from the ordinary update path.</summary>
+    public async Task<SignedBetaManifest> VerifyBootstrapAsync(ReadOnlyMemory<byte> manifestBytes,
+        ReadOnlyMemory<byte> signatureBytes, BetaReleaseIdentity expected, string compiledVersion,
+        string compiledSourceCommit, Func<BetaBootstrapEnrollmentAuthorization> readAuthorization,
+        Stream exactRetainedInstaller, CancellationToken ct = default)
+    {
+        BetaBootstrapEnrollmentAuthorization RequireAuthorization()
+        {
+            var authorization = readAuthorization();
+            if (!_canonicalCompiledPin || !authorization.ExplicitManualEnrollmentApproved || !authorization.ProtectedJournalAbsent ||
+                !authorization.VerifiedProtectedBootstrapIdentity || !authorization.ImmutableGitHubReleaseVerified ||
+                authorization.IndependentlyVerifiedPinSha256 != _compiledPinFingerprint)
+                throw new InvalidOperationException("Manual beta bootstrap enrollment is not authorized.");
+            return authorization;
+        }
+        var initial = RequireAuthorization();
+        if (compiledSourceCommit != expected.SourceCommit || !Regex.IsMatch(compiledSourceCommit, @"\A[0-9a-f]{40}\z", RegexOptions.CultureInvariant) ||
+            compiledSourceCommit.All(c => c == '0'))
+            throw new InvalidDataException("Bootstrap source does not match the exact compiled source commit.");
+        if (!exactRetainedInstaller.CanRead || !exactRetainedInstaller.CanSeek || exactRetainedInstaller.Position != 0 ||
+            manifestBytes.Length is < 1 or > MaxManifestBytes || signatureBytes.Length is < 1 or > MaxSignatureBytes)
+            throw new InvalidDataException("Bootstrap requires a bounded signed identity and retained installer from the start.");
+        byte[] manifest = manifestBytes.ToArray(), signature = signatureBytes.ToArray();
+        // A zero floor is valid ONLY for explicitly authorized first enrollment.
+        // Positive serial and exact compiled version are required by the core.
+        var verified = VerifyCore(manifest, signature, expected, compiledVersion, 0, sameVersionBootstrap: true);
+        if (verified.Installer.Size != exactRetainedInstaller.Length)
+            throw new InvalidDataException("Bootstrap retained installer length differs from signed identity.");
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        lifetime.CancelAfter(TimeSpan.FromMinutes(10));
+        var token = lifetime.Token;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        byte[] buffer = new byte[65536];
+        long remaining = verified.Installer.Size;
+        while (remaining > 0)
+        {
+            int read = await exactRetainedInstaller.ReadAsync(buffer.AsMemory(0, (int)Math.Min(remaining, buffer.Length)), token).ConfigureAwait(false);
+            if (read <= 0) throw new InvalidDataException("Incomplete bootstrap retained installer.");
+            hash.AppendData(buffer.AsSpan(0, read)); remaining -= read;
+        }
+        if (await exactRetainedInstaller.ReadAsync(buffer.AsMemory(0, 1), token).ConfigureAwait(false) != 0)
+            throw new InvalidDataException("Bootstrap retained installer exceeds signed size.");
+        if (!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(verified.Sha256), hash.GetHashAndReset()))
+            throw new CryptographicException("Bootstrap retained installer differs from signed identity.");
+        if (RequireAuthorization() != initial) throw new InvalidOperationException("Manual beta bootstrap authorization changed.");
+        // Reconfirm signature, validity and exact compiled identity after hashing.
+        var final = VerifyCore(manifest, signature, expected, compiledVersion, 0, sameVersionBootstrap: true);
+        if (final != verified) throw new CryptographicException("Bootstrap manifest changed during verification.");
+        token.ThrowIfCancellationRequested();
+        exactRetainedInstaller.Position = 0;
+        return final;
     }
 
     private static DateTimeOffset ParseUtc(string value)

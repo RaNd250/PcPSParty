@@ -46,7 +46,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
     {
         schema = 2, repository = GitHubUpdate.Repository, channel = "beta", platform = "windows", architecture = "x64", version = Next,
         tag = Tag, release_id = 123, serial, source_commit = commit, issued_utc = "2027-01-02T13:00:00Z", expires_utc = expires,
-        asset = Asset, url = Url, size = Installer.Length, sha256 = installerHash ?? Digest(Installer)
+        asset = Asset, url = Url, size = Installer.Length, sha256 = installerHash ?? Digest(Installer), payload_closure_sha256 = new string('d', 64)
     });
     private byte[] Sign(byte[] bytes) => _key.SignData(bytes, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
     private static HttpResponseMessage Content(byte[] bytes) => new(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) };
@@ -131,6 +131,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         Assert.NotNull(result);
         Assert.Equal(Commit, result!.Identity.SourceCommit);
         Assert.Equal(24, result.Verified.Serial);
+        Assert.Equal(new string('d', 64), result.Verified.PayloadClosureSha256);
         Assert.Equal(manifest, result.ManifestBytes.ToArray());
         Assert.Equal(signature, result.SignatureBytes.ToArray());
         Assert.Equal(Installer, output.ToArray());

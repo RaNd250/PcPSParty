@@ -10,9 +10,17 @@ namespace SquadDock.Core.Updates;
 public sealed record JournalArtifact(string Version, string Tag, long ReleaseId, long Serial, string SourceCommit,
     long InstallerSize, string InstallerSha256, string ManifestSha256, string SignatureSha256, string PayloadClosureSha256)
 {
+    /// <summary>Expected target identity from the authenticated manifest, not an observed installed closure.</summary>
+    public static JournalArtifact FromVerifiedManifest(SignedBetaManifest manifest, ReadOnlySpan<byte> originalManifest,
+        ReadOnlySpan<byte> originalSignature)
+        => FromVerified(manifest, originalManifest, originalSignature, manifest.PayloadClosureSha256);
+
+    /// <summary>Bind the independently measured closure (or exact expected target digest) to the signed value.</summary>
     public static JournalArtifact FromVerified(SignedBetaManifest manifest, ReadOnlySpan<byte> originalManifest,
         ReadOnlySpan<byte> originalSignature, string independentlyVerifiedClosureSha256)
     {
+        if (manifest.PayloadClosureSha256 != independentlyVerifiedClosureSha256)
+            throw new CryptographicException("Payload closure differs from the signed manifest identity.");
         if (originalManifest.Length is < 1 or > SignedBetaUpdate.MaxManifestBytes || originalSignature.Length is < 1 or > SignedBetaUpdate.MaxSignatureBytes)
             throw new InvalidDataException("Invalid signed identity bytes.");
         var artifact = new JournalArtifact(manifest.Version.ToString(), manifest.Tag, manifest.ReleaseId, manifest.Serial,
