@@ -14,6 +14,8 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--self-test-keychain")
+            return Storage.KeychainSelfTest.Run();
         if (args.Length == 1 && args[0] == "--self-test")
         {
             using var state = new DesktopState();

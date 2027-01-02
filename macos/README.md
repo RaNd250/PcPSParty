@@ -16,3 +16,6 @@ Native CI uses free standard GitHub-hosted runners for this public repository. T
 
 ## Desktop development frontend
 The arm64 Avalonia desktop project references the existing Core project, and builds an unsigned development .app on CI. It uses real shared offline view-model state for Account & Login, Party & Friends, Conversation and Settings. All network-dependent controls remain disabled until live transport, Keychain and CoreAudio are implemented. The CI `--self-test` verifies shared offline control gates; physical UI rendering, permissions and live interoperability remain unverified. No release artifact is published at this stage.
+
+## Keychain platform adapter
+The isolated macOS adapter implements the shared ITokenStore using Apple's Security framework SecItem APIs, scoped to the app's non-synchronizing generic-password item. No token plaintext file, command-line token, log or fallback is created. CI exercises only synthetic data in a disposable Keychain: absent, save, reload, update, and clear. The live composition root remains disabled until authentication and actual signed-Mac permissions are validated. See Apple's [Keychain items](https://developer.apple.com/documentation/security/keychain-items).

@@ -142,5 +142,20 @@ jobs:
           plutil -lint "$bundle/Contents/Info.plist"
           test "$(lipo -archs "$bundle/Contents/MacOS/Squadock.Mac")" = arm64
           "$bundle/Contents/MacOS/Squadock.Mac" --self-test
+          # Build the platform-only adapter with Apple's Security framework.
+          xcrun clang -dynamiclib -arch arm64 -mmacosx-version-min=15.0 \
+            -Wall -Wextra -Werror -fvisibility=hidden -framework Security -framework CoreFoundation \
+            macos/PlatformNative/keychain.c -o "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib"
+          test "$(lipo -archs "$bundle/Contents/MacOS/libsquadock_macos_storage.dylib")" = arm64
+          # Runner is disposable: a new isolated Keychain, synthetic data only.
+          keychain="$RUNNER_TEMP/squadock-ci.keychain-db"
+          pass="$(openssl rand -hex 32)"
+          security create-keychain -p "$pass" "$keychain"
+          trap 'security delete-keychain "$keychain" >/dev/null 2>&1 || true' EXIT
+          security unlock-keychain -p "$pass" "$keychain"
+          security default-keychain -s "$keychain"
+          security list-keychains -d user -s "$keychain"
+          unset pass
+          SQUADOCK_DISPOSABLE_CI=1 "$bundle/Contents/MacOS/Squadock.Mac" --self-test-keychain
           file "$bundle/Contents/MacOS/Squadock.Mac"
           echo "Unsigned development bundle built; no live PSN session, microphone, or published artifact."
