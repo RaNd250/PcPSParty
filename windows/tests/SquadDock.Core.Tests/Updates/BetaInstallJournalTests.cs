@@ -301,4 +301,19 @@ public sealed class BetaInstallJournalTests
         byte[] resigned = key.SignData(manifest, HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         await Assert.ThrowsAsync<CryptographicException>(() => BetaJournalPackageVerification.VerifyRecordedRecoveryAsync(state, spki, manifest, resigned, different));
     }
+    [Fact]
+    public void SeparateOwnerConsentChangesOnlyProtectedPreferenceWithoutInstallAuthority()
+    {
+        var state=Initial();
+        var consent=new JournalConsentAuthorization(state.Revision,state.InstallId,state.AuthorizedUserSid,state.PinnedKeySha256,new(state.HelperProtocol,state.HelperClosureSha256),true,true,true,true,true);
+        var enabled=BetaInstallJournal.SetOptInFromConfirmedOwner(state,consent,true);
+        Assert.True(enabled.OptedIn);Assert.Equal(state.Revision+1,enabled.Revision);Assert.Equal(state.SerialFloor,enabled.SerialFloor);Assert.Equal(state.Current,enabled.Current);Assert.Null(enabled.Transaction);
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.SetOptInFromConfirmedOwner(state,consent with {ExplicitUacAndLocalConfirmation=false},true));
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.SetOptInFromConfirmedOwner(state,consent with {ConfirmedOptIn=false},true));
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.SetOptInFromConfirmedOwner(state,consent with {UserSid=state.AuthorizedUserSid+"1"},true));
+        Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.SetOptInFromConfirmedOwner(state,consent with {NoMaintenance=false},true));
+        var staged=Staged(enabled);Assert.Throws<InvalidOperationException>(()=>BetaInstallJournal.SetOptInFromConfirmedOwner(staged,consent with {ExpectedRevision=staged.Revision,ConfirmedOptIn=false},false));
+        var disabled=BetaInstallJournal.SetOptInFromConfirmedOwner(enabled,consent with {ExpectedRevision=enabled.Revision,ConfirmedOptIn=false},false);
+        Assert.False(disabled.OptedIn);Assert.Equal(state.Current,disabled.Current);Assert.Equal(state.SerialFloor,disabled.SerialFloor);Assert.Null(disabled.Transaction);
+    }
 }

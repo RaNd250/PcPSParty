@@ -26,6 +26,9 @@
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaStage.cs" Link="Desktop\ProtectedBetaStage.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaInstallerExecutor.cs" Link="Desktop\WindowsBetaInstallerExecutor.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaHelperHost.Repair.cs" Link="Desktop\WindowsBetaHelperHost.Repair.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaHelperHost.Consent.cs" Link="Desktop\WindowsBetaHelperHost.Consent.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaConsentActivation.cs" Link="Desktop\WindowsBetaConsentActivation.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\BetaConsentPipeFrames.cs" Link="Desktop\BetaConsentPipeFrames.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaHelperHost.cs" Link="Desktop\WindowsBetaHelperHost.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaUpdateRuntime.cs" Link="Desktop\WindowsBetaUpdateRuntime.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaWindowsRecoveryMaintenanceLease.cs" Link="Desktop\BetaWindowsRecoveryMaintenanceLease.cs" />
