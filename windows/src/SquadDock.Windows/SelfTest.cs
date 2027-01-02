@@ -36,11 +36,18 @@ internal static class SelfTest
             CheckPsnAuthorizeUrl(),
             CheckXamlResourcesPresent(),
             CheckVoiceRecording(),
+            CheckProtectedBetaAcl(),
         };
 
         bool ok = checks.All(c => c.Passed);
         Console.WriteLine(BuildSummaryJson(ok, checks));
         return ok ? 0 : 1;
+    }
+
+    private static (string, bool, string) CheckProtectedBetaAcl()
+    {
+        try { return ("protectedBetaAclPolicy", Desktop.ProtectedBetaStageAcl.SelfTest(), "synthetic ACL decisions only; no protected staging or elevation"); }
+        catch (Exception) { return ("protectedBetaAclPolicy", false, "synthetic ACL decision failed"); }
     }
 
     private static (string, bool, string) CheckVoiceRecording()
