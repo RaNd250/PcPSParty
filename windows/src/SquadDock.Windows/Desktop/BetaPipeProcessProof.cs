@@ -125,6 +125,24 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
         }
         catch{if(result is not null)result.Dispose();else handle.Dispose();throw;}
     }
+    // Elevated repair dispatch opens only the kernel-reported connected
+    // repair server PID after strict correlation match, never a commandline
+    // PID by itself. Retain the actual process object and recheck endpoint.
+    internal static BetaPipeProcessProof HoldKernelRepairPeer(BetaPipePeerExpectation expected,Func<uint> kernelServerPid)
+    {
+        if(expected.Role!=BetaPipePeerRole.NormalManualRepair || expected.ExpectedPid==0 || kernelServerPid()!=expected.ExpectedPid)
+            throw new UnauthorizedAccessException("Repair kernel peer mismatch.");
+        var handle=OpenProcess(QueryAndSynchronize,false,expected.ExpectedPid);
+        if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}
+        BetaPipeProcessProof? proof=null;
+        try
+        {
+            proof=new(handle,expected);
+            if(!proof.Verify(kernelServerPid)) throw new UnauthorizedAccessException("Repair kernel peer identity changed.");
+            return proof;
+        }
+        catch{if(proof is not null)proof.Dispose();else handle.Dispose();throw;}
+    }
     internal static uint PidOf(SafeProcessHandle expectedProcess) => GetProcessId(expectedProcess);
 
     internal bool Verify(Func<uint> kernelPeerPid)

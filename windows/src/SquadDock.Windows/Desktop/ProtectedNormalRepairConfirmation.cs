@@ -35,7 +35,7 @@ internal sealed class ProtectedNormalRepairConfirmation : IDisposable
         BetaPipeProcessProof? normal=null; ProtectedHelperClosure? closure=null;
         try
         {
-            if(BetaUpdateBootstrapPolicy.Evaluate(compiledSpki,false,false)!=BetaUpdateBootstrapState.ProtectedHelperUnavailable) return null;
+            if(!BetaManualRepairActivation.Enabled || BetaUpdateBootstrapPolicy.Evaluate(compiledSpki,false,false)!=BetaUpdateBootstrapState.ProtectedHelperUnavailable) return null;
             normal=BetaPipeProcessProof.HoldCurrent(BetaPipePeerRole.NormalManualRepair);
             var anchor=ReadAnchor(normal.Expectation.AuthorizedNormalSid);
             if(!anchor.HasPendingTransaction ||
@@ -65,10 +65,38 @@ internal sealed class ProtectedNormalRepairConfirmation : IDisposable
         return BetaRecoveryIntentCodec.HeadBoundChallenge(Correlation,_anchor.HeadSha256);
     }
 
+    // Actual fixed launch route, hard-gated until independent interactive
+    // Windows repair/UAC QA and enrolled trust bootstrap. No caller executable,
+    // shell arguments, version, path or credentials are accepted.
+    internal async Task<bool> LaunchConfirmedRepairAsync(CancellationToken ct=default)
+    {
+        if(!BetaManualRepairActivation.Enabled) return false;
+        using var listener=CreateRejectOnlyListener();
+        string root=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolderOption.DoNotVerify);
+        string directory=Path.Combine(root,"Squadock-Beta-Helper");
+        string path=Path.Combine(directory,"Squadock.UpdateHelper.exe");
+        if(!Path.IsPathFullyQualified(path)) return false;
+        _=VerifiedFrameChallenge(); ct.ThrowIfCancellationRequested();
+        // Name has a validated fixed alphabet, no whitespace or shell syntax.
+        // ShellExecute runas returns the actual launched helper process handle.
+        var start=new System.Diagnostics.ProcessStartInfo(path)
+        {
+            UseShellExecute=true,Verb="runas",WorkingDirectory=directory,
+            Arguments="--manual-repair-elevated "+Correlation.Name
+        };
+        try
+        {
+            using var helper=System.Diagnostics.Process.Start(start)??throw new InvalidOperationException("Repair elevation did not return a process.");
+            _=VerifiedFrameChallenge();
+            return await listener.ConfirmAndRequestExitAsync(helper.SafeHandle,ct).ConfigureAwait(false);
+        }
+        catch(Exception) { return false; }
+    }
+
     // A listener can only be created from the actual dialog-confirmed
     // normal repair object. No path, transaction or version is accepted.
-    // For the current disabled milestone it exercises rejection only.
-    internal RepairListener CreateRejectOnlyListener()
+    // The launcher/positive route remains disabled in this milestone.
+    private RepairListener CreateRejectOnlyListener()
     {
         _=VerifiedFrameChallenge();
         if(Interlocked.Exchange(ref _listenerCreated,1)!=0) throw new InvalidOperationException("Repair confirmation already used.");
@@ -82,16 +110,16 @@ internal sealed class ProtectedNormalRepairConfirmation : IDisposable
         private int _used;
         internal RepairListener(ProtectedNormalRepairConfirmation owner,NamedPipeServerStream server)
         { _owner=owner; _server=server; }
-        // Future fixed runas launcher must supply the actual returned process
-        // handle. This method does not launch and never accepts a positive reply;
-        // it cannot return recovery consent or a health token.
-        internal async Task ConfirmAndRequireRejectionAsync(SafeProcessHandle actualLaunchedHelper,CancellationToken ct=default)
+        // Fixed runas launcher supplies the actual returned process handle.
+        // A true result is only exit permission for this normal repair UI,
+        // never recovery consent or a health token.
+        internal async Task<bool> ConfirmAndRequestExitAsync(SafeProcessHandle actualLaunchedHelper,CancellationToken ct=default)
         {
             if(Interlocked.Exchange(ref _used,1)!=0) throw new InvalidOperationException("Repair listener already used.");
             var expectation=new BetaPipePeerExpectation(BetaPipeProcessProof.PidOf(actualLaunchedHelper),
                 _owner._normal.Expectation.SessionId,_owner._anchor.AuthorizedUserSid,BetaPipePeerRole.ElevatedInteractiveAdministrator);
             using var helper=BetaPipeProcessProof.HoldExpected(actualLaunchedHelper,expectation);
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(30));
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(2));
             try
             {
                 await _server.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
@@ -106,11 +134,22 @@ internal sealed class ProtectedNormalRepairConfirmation : IDisposable
                 await _server.FlushAsync(timeout.Token).ConfigureAwait(false);
                 byte[] response=new byte[BetaRecoveryIntentCodec.FrameBytes];
                 await _server.ReadExactlyAsync(response,timeout.Token).ConfigureAwait(false);
-                // Reject-only helper closes immediately; no positive result can
-                // authorize installation or voluntary exit in this draft.
-                if(BetaRecoveryIntentCodec.Decode(response,challenge)!=BetaRecoveryFrame.Rejected ||
-                   await _server.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0)
+                var reply=BetaRecoveryIntentCodec.Decode(response,challenge);
+                if(reply==BetaRecoveryFrame.Rejected)
+                {
+                    if(await _server.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0)
+                        throw new InvalidDataException("Unexpected bytes after repair rejection.");
+                    return false;
+                }
+                if(reply!=BetaRecoveryFrame.Accepted || !BetaManualRepairActivation.Enabled)
                     throw new InvalidDataException("Unexpected repair response, activation unavailable.");
+                Verify();
+                // Final receipt means the actual normal repair process read
+                // the elevated acceptance. Its fixed dispatch must exit
+                // normally after closing this pipe. No forced process close.
+                await _server.WriteAsync(BetaRecoveryIntentCodec.Encode(challenge,BetaRecoveryFrame.FinalReceipt),timeout.Token).ConfigureAwait(false);
+                await _server.FlushAsync(timeout.Token).ConfigureAwait(false);
+                return true;
             }
             finally{Dispose();}
         }

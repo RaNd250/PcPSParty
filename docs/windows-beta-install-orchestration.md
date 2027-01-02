@@ -78,3 +78,32 @@ helper Program remains disabled, and these APIs do not invoke UAC, execute an
 installer or claim repair availability. Registration damage or missing enrolled
 helper/anchor also blocks automated repair; the owner must use the trusted
 manual bootstrap/recovery package in those cases.
+
+### Fixed runas and two explicit owner confirmations (still disabled)
+
+The positive ceremony now has a fixed normal repair launcher that calls
+Windows ShellExecute runas only for the already pinned helper executable and
+canonical repair correlation. Its normal endpoint validates the actual process
+handle returned by that launch against the kernel pipe client PID, same SID/
+session and exact elevated helper identity. Elevated repair dispatch may connect
+to the separate pipe, first verify its kernel server PID against strict parsed
+correlation, then hold limited query/synchronize rights to that kernel-reported
+process and independently verify the exact normal enrolled repair identity and
+endpoint continuity. It never opens a numeric commandline PID alone.
+
+After the protected pending head and both exact roles are verified, a second
+fixed default-No elevated local dialog identifies the previous authenticated
+version from the protected journal and requests explicit manual recovery
+authorization. Both actual dialogs, fixed runas route and same-owner proof are
+necessary. This does not claim Windows showed a UAC consent prompt: policy can
+suppress it. On acceptance, capture only the existing fixed normal-user health
+capability, exchange correlated acceptance/receipt, require clean EOF and the
+actual held normal repair process exit code zero, recheck full protected head
+and all-session client exclusion. Only then return a typed single-use recovery
+consent and held exited peer/health capability. Abort/timeout/denial produces no
+capability. No force close, retry or automatic downgrade.
+
+BetaManualRepairActivation.Enabled is hard false, helper Program does not
+dispatch either role, and no production key/bootstrap has been enrolled. These
+are compile-only paths until real interactive same-user runas/repair/health and
+multi-session tests demonstrate their positive and fail-closed behavior.

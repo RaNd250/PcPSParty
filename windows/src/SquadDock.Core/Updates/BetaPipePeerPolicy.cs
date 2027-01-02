@@ -29,6 +29,16 @@ public sealed class BetaPipeCorrelation
     public static BetaPipeCorrelation FromChallenge(uint expectedServerPid, ReadOnlySpan<byte> challenge) => new(expectedServerPid, challenge);
     public static BetaPipeCorrelation CreateManualRepair(uint serverPid)=>new(serverPid,RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes),true);
     public static BetaPipeCorrelation ParseManualRepair(string name,uint expectedServerPid)=>ParseCore(name,expectedServerPid,true);
+    // Strict commandline correlation parser, never process-opening authority.
+    // Kernel server PID and held peer role must independently match afterward.
+    public static BetaPipeCorrelation ParseManualRepair(string name)
+    {
+        if(name is null || !name.StartsWith(RepairPrefix,StringComparison.Ordinal)) throw new InvalidDataException("Invalid repair namespace.");
+        int period=name.IndexOf('.',RepairPrefix.Length);
+        if(period<0 || !uint.TryParse(name.AsSpan(RepairPrefix.Length,period-RepairPrefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out uint pid) || pid==0)
+            throw new InvalidDataException("Invalid repair server PID.");
+        return ParseCore(name,pid,true);
+    }
     public static BetaPipeCorrelation Parse(string name, uint expectedServerPid)=>ParseCore(name,expectedServerPid,false);
     private static BetaPipeCorrelation ParseCore(string name,uint expectedServerPid,bool repair)
     {

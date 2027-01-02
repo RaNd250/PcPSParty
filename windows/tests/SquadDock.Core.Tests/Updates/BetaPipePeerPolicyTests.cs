@@ -37,6 +37,9 @@ public sealed class BetaPipePeerPolicyTests
         var update=BetaPipeCorrelation.Create(101); var repair=BetaPipeCorrelation.CreateManualRepair(101);
         Assert.True(repair.IsManualRepair); Assert.False(update.IsManualRepair);
         Assert.Equal(repair.ChallengeCopy(),BetaPipeCorrelation.ParseManualRepair(repair.Name,101).ChallengeCopy());
+        Assert.Equal(repair.ChallengeCopy(),BetaPipeCorrelation.ParseManualRepair(repair.Name).ChallengeCopy());
+        Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(repair.Name.Replace(".101.",".0101.")));
+        Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(update.Name));
         Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.Parse(repair.Name,101));
         Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(update.Name,101));
         Assert.Throws<InvalidDataException>(()=>BetaPipeCorrelation.ParseManualRepair(repair.Name,102));
