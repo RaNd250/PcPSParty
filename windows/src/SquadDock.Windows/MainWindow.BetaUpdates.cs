@@ -70,7 +70,7 @@ public sealed partial class MainWindow
     }
     private void PublishBetaGuiSnapshot()
     {
-        if(!_betaUiInitialized||_accountViewModel is null||_partyViewModel is null)return;
+        if(!_betaUiInitialized||_windowClosed||_accountViewModel is null||_partyViewModel is null)return;
         var session=CaptureBetaSession();
         bool accountKnown=_accountViewModel.IsBridgeAvailable&&_accountViewModel.StatusKnown&&
             (!session.SignedIn||(!string.IsNullOrWhiteSpace(session.Identity)&&
@@ -103,6 +103,11 @@ public sealed partial class MainWindow
     private async Task BetaGuiTickAsync()
     {
         if(!_betaUiInitialized||_windowClosed||_betaFinalizing)return;
+        if(_betaExitReceiptTimestamp!=0&&Stopwatch.GetElapsedTime(_betaExitReceiptTimestamp)>=TimeSpan.FromSeconds(35))
+        {
+            _betaExitReceiptTimestamp=0;
+            AutomaticBetaUpdatesStatus.Text="Update cancelled. You can close Squadock normally.";
+        }
         PublishBetaGuiSnapshot();
         if(_betaStarted||_betaWorkRunning||_betaCancelled||_betaConsentBusy||
             !BetaGuiActivityPolicy.LocallyIdle(ReadBetaGuiSnapshot()))return;
@@ -141,8 +146,11 @@ public sealed partial class MainWindow
         var old=Volatile.Read(ref _betaObservation);
         if(old is not null)Volatile.Write(ref _betaObservation,old with{Activity=old.Activity with{ClosingOrCancelled=true}});
         try{_betaAttemptCancellation?.Cancel();}catch(ObjectDisposedException){}
-        InstallVerifiedBetaButton.IsEnabled=false;InstallVerifiedBetaButton.Visibility=Visibility.Collapsed;
-        if(!_windowClosed)AutomaticBetaUpdatesStatus.Text="Verified beta update cancelled or deferred. No forced exit or automatic retry.";
+        if(!_windowClosed)
+        {
+            InstallVerifiedBetaButton.IsEnabled=false;InstallVerifiedBetaButton.Visibility=Visibility.Collapsed;
+            AutomaticBetaUpdatesStatus.Text="Verified beta update cancelled or deferred. No forced exit or automatic retry.";
+        }
         // Active coordinator receives immediate cancellation. Discard candidate
         // or abort lease asynchronously; don't hash protected files on UI thread.
         if(!_betaWorkRunning&&!_betaFinalizing) _=DisposeBetaRuntimeAsync();
@@ -231,6 +239,10 @@ public sealed partial class MainWindow
             if(!_betaExitAuthorized)
             {
                 CancelBetaGuiAttempt();await DisposeBetaRuntimeAsync();
+                // The final operation could have sent a receipt at its last
+                // await even if its caller observed cancellation or exception.
+                // Measure the conservative hold from after cleanup, not its start.
+                if(_betaExitReceiptTimestamp!=0)_betaExitReceiptTimestamp=Stopwatch.GetTimestamp();
                 _betaFinalizing=false;
                 if(!_windowClosed)
                 {
