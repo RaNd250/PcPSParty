@@ -5,6 +5,7 @@ on:
       - feat/windows-verified-beta-update-foundation-20270102
     paths:
       - 'windows/tests/InteractiveBetaFixture/**'
+      - 'windows/tests/Squadock.Lifecycle.Qa/**'
       - 'windows/src/**'
       - 'windows/installer/**'
       - 'windows/packaging/**'
@@ -26,6 +27,14 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Parse fixture PowerShell scripts before any key generation
+        shell: pwsh
+        run: |
+          foreach ($script in @('windows/tests/InteractiveBetaFixture/Build-InteractiveFixture.ps1','windows/tests/InteractiveBetaFixture/Prepare-DisposableVm.ps1')) {
+            $tokens=$null; $errors=$null
+            $null=[System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script).Path,[ref]$tokens,[ref]$errors)
+            if ($errors.Count) { $errors | ForEach-Object { Write-Error $_.Message }; throw "PowerShell parse failed: $script" }
+          }
       - name: Build exact isolated local fixtures — do not distribute
         id: fixture
         shell: pwsh

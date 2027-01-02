@@ -44,38 +44,10 @@ try {
     & python.exe $prepare --source $src --spki $pinPath --commit $commit
     if($LASTEXITCODE){throw 'QA-only source preparation failed.'}
     $templateRoot=Join-Path $src 'windows/tests/InteractiveBetaFixture'
-    $sourceProof=[ordered]@{source_commit=$commit;builder_sha256=(Get-FileHash (Join-Path $templateRoot 'Build-InteractiveFixture.ps1')).Hash.ToLowerInvariant();vm_preparation_sha256=(Get-FileHash (Join-Path $templateRoot 'Prepare-DisposableVm.ps1')).Hash.ToLowerInvariant();transform_sha256=(Get-FileHash $prepare).Hash.ToLowerInvariant();gate_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixture.cs.txt')).Hash.ToLowerInvariant();app_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixtureApp.cs.txt')).Hash.ToLowerInvariant();key_fingerprint=$fingerprint}
+    $sourceProof=[ordered]@{source_commit=$commit;lifecycle_transform_sha256=(Get-FileHash (Join-Path $templateRoot 'prepare-lifecycle.py')).Hash.ToLowerInvariant();builder_sha256=(Get-FileHash (Join-Path $templateRoot 'Build-InteractiveFixture.ps1')).Hash.ToLowerInvariant();vm_preparation_sha256=(Get-FileHash (Join-Path $templateRoot 'Prepare-DisposableVm.ps1')).Hash.ToLowerInvariant();transform_sha256=(Get-FileHash $prepare).Hash.ToLowerInvariant();gate_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixture.cs.txt')).Hash.ToLowerInvariant();app_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixtureApp.cs.txt')).Hash.ToLowerInvariant();key_fingerprint=$fingerprint}
     $sourceProof|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'QA-SOURCE-PROOF.json') -Encoding utf8NoBOM
     Push-Location $src
     try {
-        $helper=Join-Path $out 'helper'
-        dotnet publish windows/src/Squadock.UpdateHelper/Squadock.UpdateHelper.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -p:SquadockHelperVersion=2.0.0.0 -o $helper
-        if($LASTEXITCODE){throw 'QA helper build failed.'}
-        $helperExe=Join-Path $helper 'Squadock.UpdateHelper.exe'
-        $info=(Get-Item -LiteralPath $helperExe).VersionInfo
-        if($info.ProductName -cne 'Squadock Update Helper' -or $info.FileVersion -cne '2.0.0.0' -or
-            $info.FileDescription -cnotmatch 'NOT FOR DISTRIBUTION'){throw 'QA helper metadata mismatch.'}
-        $self=& $helperExe --self-test | ConvertFrom-Json
-        if($LASTEXITCODE -ne 0 -or !$self.acl -or !$self.journal -or !$self.pipe){throw 'Helper self-test failed.'}
-        # Genuine VM owner gate is absent on builder. All actual dispatch
-        # modes must refuse even if a command-line correlation looks canonical.
-        & $helperExe --apply-verified-beta 1 ('Squadock.BetaUpdate.v2.1.'+('a'*64))
-        if($LASTEXITCODE -ne 5){throw 'QA helper dispatch enabled on builder.'}
-        & $helperExe --manual-enrollment
-        if($LASTEXITCODE -ne 5){throw 'QA enrollment dispatch enabled on builder.'}
-        & $helperExe --manual-repair-elevated ('Squadock.BetaRepair.v2.1.'+('a'*64))
-        if($LASTEXITCODE -ne 5){throw 'QA repair dispatch enabled on builder.'}
-        @"
-Squadock.UpdateHelper — INTERACTIVE QA NOT FOR DISTRIBUTION
-Protocol: 2
-Version: 2.0.0.0
-Commit: $commit
-ExecutionEnabled: true
-Fixture fingerprint: $fingerprint
-Only a separately provisioned disposable VM can execute test dispatch.
-"@ | Set-Content -LiteralPath (Join-Path $helper 'HELPER-BUILD-INFO.txt') -Encoding utf8NoBOM
-        Copy-Item -LiteralPath LICENSE -Destination (Join-Path $helper 'LICENSE')
-        Copy-Item -LiteralPath LICENSES/MIT.txt -Destination (Join-Path $helper 'SquadDock-historical-MIT.txt')
         function CopyRuntimeNotices([string]$project,[string]$destination){
             $assets=Get-Content -LiteralPath "$project/obj/project.assets.json" -Raw|ConvertFrom-Json
             foreach($item in $assets.libraries.PSObject.Properties){
@@ -109,6 +81,67 @@ Only a separately provisioned disposable VM can execute test dispatch.
             New-Item -ItemType Directory -Force -Path $noticeDir|Out-Null
             Copy-Item -LiteralPath (Join-Path $pack 'LICENSE.TXT'),(Join-Path $pack 'THIRD-PARTY-NOTICES.TXT') -Destination $noticeDir -Force
         }
+        # Separate external cleanup host is built BEFORE helper, so the QA
+        # normal helper can compile its reviewed manifest hash without cycles.
+        $prepareLifecycle=Join-Path $templateRoot 'prepare-lifecycle.py'
+        & python.exe $prepareLifecycle --source $src --spki $pinPath --commit $commit --phase host
+        if($LASTEXITCODE){throw 'QA lifecycle host trust preparation failed.'}
+        $lifecycle=Join-Path $out 'lifecycle'
+        $lifecycleProject='windows/tests/Squadock.Lifecycle.Qa'
+        dotnet publish "$lifecycleProject/Squadock.Lifecycle.Qa.csproj" -c Release -p:Platform=x64 -r win-x64 --self-contained true -o $lifecycle
+        if($LASTEXITCODE){throw 'Separate QA lifecycle host publish failed.'}
+        $lifecycleExe=Join-Path $lifecycle 'Squadock.QaLifecycleHost.exe'
+        if(!(Test-Path -LiteralPath $lifecycleExe -PathType Leaf)){throw 'Missing exact QA lifecycle host.'}
+        & $lifecycleExe --qa-remove-owned-helper-elevated ('Squadock.BetaEnrollment.v2.1.'+('a'*64))
+        if($LASTEXITCODE -ne 5){throw 'QA external host must be disabled on builder.'}
+        Copy-Item -LiteralPath LICENSE -Destination (Join-Path $lifecycle 'LICENSE')
+        Copy-Item -LiteralPath LICENSES/MIT.txt -Destination (Join-Path $lifecycle 'SquadDock-historical-MIT.txt')
+        CopyRuntimeNotices $lifecycleProject $lifecycle
+        CopyExactRuntimeNotice $lifecycleProject $lifecycle 'Squadock.QaLifecycleHost.deps.json'
+        & python.exe scripts/build-payload-inventory.py $lifecycle --kind helper
+        if($LASTEXITCODE){throw 'External QA host inventory failed.'}
+        $lifecycleInventory=(Get-FileHash -LiteralPath (Join-Path $lifecycle 'HELPER-FILES.SHA256')).Hash.ToLowerInvariant()
+        $startLife=[DateTime]::UtcNow.AddMinutes(-1)
+        $lifeManifest=[ordered]@{schema=1;scope='squadock-disposable-lifecycle-qa';source_commit=$commit;inventory_sha256=$lifecycleInventory;issued_utc=$startLife.ToString("yyyy-MM-ddTHH:mm:ss'Z'");expires_utc=$startLife.AddDays(6).ToString("yyyy-MM-ddTHH:mm:ss'Z'")}
+        $lifeBytes=[Text.Encoding]::ASCII.GetBytes(($lifeManifest|ConvertTo-Json -Compress))
+        $lifeSig=$rsa.SignData($lifeBytes,[Security.Cryptography.HashAlgorithmName]::SHA256,[Security.Cryptography.RSASignaturePadding]::Pss)
+        if(![QaFixtureSignature]::Verify($pin,$lifeBytes,$lifeSig)){throw 'External host fixture signature verification failed.'}
+        [IO.File]::WriteAllBytes((Join-Path $lifecycle 'QA-LIFECYCLE-MANIFEST.json'),$lifeBytes)
+        [IO.File]::WriteAllBytes((Join-Path $lifecycle 'QA-LIFECYCLE-MANIFEST.sig'),$lifeSig)
+        $lifecycleHash=(Get-FileHash -LiteralPath (Join-Path $lifecycle 'QA-LIFECYCLE-MANIFEST.json')).Hash.ToLowerInvariant()
+        Write-Host "External QA lifecycle manifest SHA256: $lifecycleHash"
+        & python.exe $prepareLifecycle --source $src --spki $pinPath --commit $commit --phase helper --manifest-sha256 $lifecycleHash
+        if($LASTEXITCODE){throw 'QA normal helper must embed exact external manifest digest.'}
+        $helper=Join-Path $out 'helper'
+        dotnet publish windows/src/Squadock.UpdateHelper/Squadock.UpdateHelper.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -p:SquadockHelperVersion=2.0.0.0 -o $helper
+        if($LASTEXITCODE){throw 'QA helper build failed.'}
+        $helperExe=Join-Path $helper 'Squadock.UpdateHelper.exe'
+        $info=(Get-Item -LiteralPath $helperExe).VersionInfo
+        if($info.ProductName -cne 'Squadock Update Helper' -or $info.FileVersion -cne '2.0.0.0' -or
+            $info.FileDescription -cnotmatch 'NOT FOR DISTRIBUTION'){throw 'QA helper metadata mismatch.'}
+        $self=& $helperExe --self-test | ConvertFrom-Json
+        if($LASTEXITCODE -ne 0 -or !$self.acl -or !$self.journal -or !$self.pipe){throw 'Helper self-test failed.'}
+        # Genuine VM owner gate is absent on builder. All actual dispatch
+        # modes must refuse even if a command-line correlation looks canonical.
+        & $helperExe --apply-verified-beta 1 ('Squadock.BetaUpdate.v2.1.'+('a'*64))
+        if($LASTEXITCODE -ne 5){throw 'QA helper dispatch enabled on builder.'}
+        & $helperExe --qa-remove-owned-helper
+        if($LASTEXITCODE -ne 5){throw 'QA lifecycle dispatcher enabled on builder.'}
+        & $helperExe --manual-enrollment
+        if($LASTEXITCODE -ne 5){throw 'QA enrollment dispatch enabled on builder.'}
+        & $helperExe --manual-repair-elevated ('Squadock.BetaRepair.v2.1.'+('a'*64))
+        if($LASTEXITCODE -ne 5){throw 'QA repair dispatch enabled on builder.'}
+        @"
+Squadock.UpdateHelper — INTERACTIVE QA NOT FOR DISTRIBUTION
+Protocol: 2
+Version: 2.0.0.0
+Commit: $commit
+ExecutionEnabled: true
+Fixture fingerprint: $fingerprint
+Only a separately provisioned disposable VM can execute test dispatch.
+"@ | Set-Content -LiteralPath (Join-Path $helper 'HELPER-BUILD-INFO.txt') -Encoding utf8NoBOM
+        Copy-Item -LiteralPath LICENSE -Destination (Join-Path $helper 'LICENSE')
+        Copy-Item -LiteralPath LICENSES/MIT.txt -Destination (Join-Path $helper 'SquadDock-historical-MIT.txt')
         CopyRuntimeNotices 'windows/src/Squadock.UpdateHelper' $helper
         CopyExactRuntimeNotice 'windows/src/Squadock.UpdateHelper' $helper 'Squadock.UpdateHelper.deps.json'
         & python.exe scripts/build-payload-inventory.py $helper --kind helper
@@ -184,10 +217,11 @@ Synthetic local fixture; no real release/tag. Explicit offline VM test UI only.
             [IO.File]::WriteAllBytes((Join-Path $dest 'manifest.sig'),$sig)
             if(![QaFixtureSignature]::Verify($pin,$bytes,$sig)){throw 'Independent public-only fixture verification failed.'}
             [ordered]@{tag=$tag;releaseId=$row.release;sourceCommit=$commit;installer=[ordered]@{name=$asset;url=$url;size=$size}}|ConvertTo-Json -Depth 4|Set-Content -LiteralPath (Join-Path $dest 'identity.json') -Encoding utf8NoBOM
-            Write-Host "Fixture $slot: setup SHA256=$hash, payload inventory SHA256=$closure, helper inventory SHA256=$helperHash"
+            Write-Host "Fixture ${slot}: setup SHA256=$hash, payload inventory SHA256=$closure, helper inventory SHA256=$helperHash"
         }
         Copy-Item -LiteralPath (Join-Path $templateRoot 'README.md'),(Join-Path $templateRoot 'Prepare-DisposableVm.ps1') -Destination $out
-        $ledger=[ordered]@{notice='NOT FOR DISTRIBUTION; synthetic local test identities only';source_commit=$commit;spki_sha256=$fingerprint;helper_inventory_sha256=$helperHash}
+        Copy-Item -LiteralPath 'windows/tests/Squadock.Lifecycle.Qa/README.md' -Destination (Join-Path $out 'LIFECYCLE-QA-README.md')
+        $ledger=[ordered]@{notice='NOT FOR DISTRIBUTION; synthetic local test identities only';source_commit=$commit;spki_sha256=$fingerprint;helper_inventory_sha256=$helperHash;lifecycle_manifest_sha256=$lifecycleHash;lifecycle_inventory_sha256=$lifecycleInventory}
         $ledger|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'fixture-ledger.json') -Encoding utf8NoBOM
         $sumLines=Get-ChildItem -LiteralPath $out -File -Recurse|ForEach-Object {
             $rel=[IO.Path]::GetRelativePath($out,$_.FullName).Replace('\','/')

@@ -82,13 +82,31 @@ foreach($slot in @('A','B')){
        (Get-FileHash -LiteralPath (Join-Path $folder $asset)).Hash.ToLowerInvariant() -cne $m.sha256 -or
        (Get-FileHash -LiteralPath (Join-Path $folder 'PACKAGE-FILES.SHA256')).Hash.ToLowerInvariant() -cne $m.payload_closure_sha256){throw 'Fixture signed identity differs.'}
 }
+# Independently verify external QA cleanup host's exact signed inventory,
+# using the same out-of-band public fingerprint. Its manifest is separately
+# pinned by the QA normal helper and never trusted from an arbitrary path.
+$lifeRoot=Join-Path $root 'lifecycle'
+$lifeManifest=Join-Path $lifeRoot 'QA-LIFECYCLE-MANIFEST.json'
+$lifeSignature=Join-Path $lifeRoot 'QA-LIFECYCLE-MANIFEST.sig'
+$lifeIndex=Join-Path $lifeRoot 'HELPER-FILES.SHA256'
+if((Get-Item -LiteralPath $lifeManifest).Length -gt 8192 -or (Get-Item -LiteralPath $lifeSignature).Length -gt 1024 -or
+   (Get-FileHash -LiteralPath $lifeManifest).Hash.ToLowerInvariant() -cne $ledger.lifecycle_manifest_sha256 -or
+   (Get-FileHash -LiteralPath $lifeIndex).Hash.ToLowerInvariant() -cne $ledger.lifecycle_inventory_sha256){throw 'External QA lifecycle manifest or inventory mismatch.'}
+$lifeBytes=[IO.File]::ReadAllBytes($lifeManifest);$lifeSig=[IO.File]::ReadAllBytes($lifeSignature)
+if(![QaBaseline]::Verify($pin,$lifeBytes,$lifeSig)){throw 'External QA signed manifest rejected.'}
+$life=[Text.Encoding]::ASCII.GetString($lifeBytes)|ConvertFrom-Json
+$lifeIssued=[DateTimeOffset]::Parse($life.issued_utc);$lifeExpiry=[DateTimeOffset]::Parse($life.expires_utc)
+if($life.schema -ne 1 -or $life.scope -cne 'squadock-disposable-lifecycle-qa' -or
+    $life.source_commit -cne $ledger.source_commit -or $life.inventory_sha256 -cne $ledger.lifecycle_inventory_sha256 -or
+    $lifeExpiry -le [DateTimeOffset]::UtcNow -or $lifeIssued -gt [DateTimeOffset]::UtcNow -or
+    ($lifeExpiry-$lifeIssued) -gt [TimeSpan]::FromDays(7)){throw 'External QA lifecycle signed identity expired or differs.'}
 if($VerifyOnly){Write-Host 'All reviewed fixture hashes and signed identities verified; no machine writes.';return}
 $pf=[Environment]::GetFolderPath([Environment+SpecialFolder]::ProgramFiles)
 $app=Join-Path $pf 'Squadock/Squadock.Windows.exe'
 if(!(Test-Path -LiteralPath $app -PathType Leaf) -or (Get-Item -LiteralPath $app).VersionInfo.FileVersion -cne '2099.1.1.0' -or
     (Get-Item -LiteralPath $app).VersionInfo.FileDescription -cnotmatch 'NOT FOR DISTRIBUTION'){throw 'Install and verify exact fixture A manually first; refuse production app.'}
 $baseline=Join-Path $pf 'Squadock-Beta-Bootstrap'
-foreach($name in @('Squadock-Beta-Bootstrap','Squadock-Beta-Helper','Squadock-Beta-Journal','Squadock-Beta-Retained')){
+foreach($name in @('Squadock-Beta-Bootstrap','Squadock-Beta-Helper','Squadock-Beta-Journal','Squadock-Beta-Retained','Squadock-QA-LifecycleHost')){
     if(Test-Path -LiteralPath (Join-Path $pf $name)){throw 'Existing protected state or residue; restore clean VM snapshot, never overwrite.'}
 }
 foreach($key in @('HKLM:\SOFTWARE\SquadockInteractiveQa','HKLM:\SOFTWARE\SquadockBetaUpdateJournal')){
@@ -135,6 +153,39 @@ foreach($member in $helperMembers.GetEnumerator()){
     [QaBaseline]::CopyNewFile((Join-Path $helperSource $member.Key),$target,$ownerSid)
     if((Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() -cne $member.Value){throw 'Protected helper readback differs. Restore clean snapshot; no execution.'}
 }
+# QA-only external cleanup capability is staged under a separate sibling,
+# never inside the app or helper. Exact reviewed root/owner RX; no overwrite.
+$lifeTarget=Join-Path $pf 'Squadock-QA-LifecycleHost'
+$lifeMembers=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
+$lifeMembers.Add('HELPER-FILES.SHA256',$ledger.lifecycle_inventory_sha256)
+$lifeMembers.Add('QA-LIFECYCLE-MANIFEST.json',$ledger.lifecycle_manifest_sha256)
+$lifeMembers.Add('QA-LIFECYCLE-MANIFEST.sig',$expectedHashes['lifecycle/QA-LIFECYCLE-MANIFEST.sig'])
+$prev=''
+foreach($line in (Get-Content -LiteralPath $lifeIndex)){
+    if($line -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._+/-]+)$'){throw 'Invalid signed lifecycle inventory.'}
+    $digest=$Matches[1];$rel=$Matches[2]
+    if($rel.Split('/').Where({$_ -in @('','.','..')}).Count -or [StringComparer]::Ordinal.Compare($rel,$prev) -le 0){throw 'Noncanonical lifecycle inventory.'}
+    $prev=$rel
+    if(!$expectedHashes.ContainsKey('lifecycle/'+$rel) -or $expectedHashes['lifecycle/'+$rel] -cne $digest){throw 'Lifecycle fixture differs from signed inventory.'}
+    $lifeMembers.Add($rel,$digest)
+}
+if($lifeMembers.Count -lt 4 -or $lifeMembers.Count -gt 4099 -or !$lifeMembers.ContainsKey('Squadock.QaLifecycleHost.exe')){throw 'External lifecycle inventory closure invalid.'}
+$lifeFiles=@(Get-ChildItem -LiteralPath $lifeRoot -File -Recurse -Force)
+if($lifeFiles.Count -ne $lifeMembers.Count){throw 'External lifecycle bundle exact inventory differs.'}
+[QaBaseline]::NewDirectory($lifeTarget,$ownerSid)
+$created=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+$null=$created.Add($lifeTarget)
+foreach($member in $lifeMembers.GetEnumerator()){
+    $parts=$member.Key.Split('/')
+    $dir=$lifeTarget
+    for($i=0;$i -lt $parts.Length-1;$i++){
+        $dir=Join-Path $dir $parts[$i]
+        if($created.Add($dir)){[QaBaseline]::NewDirectory($dir,$ownerSid)}
+    }
+    $target=Join-Path $dir $parts[-1]
+    [QaBaseline]::CopyNewFile((Join-Path $lifeRoot $member.Key),$target,$ownerSid)
+    if((Get-FileHash -LiteralPath $target).Hash.ToLowerInvariant() -cne $member.Value){throw 'Protected external host readback differs; restore clean snapshot.'}
+}
 $key='HKLM:\SOFTWARE\SquadockInteractiveQa'
 New-Item -Path $key|Out-Null
 $acl=[Security.AccessControl.RegistrySecurity]::new()
@@ -145,5 +196,6 @@ Set-Acl -LiteralPath $key -AclObject $acl
 New-ItemProperty -LiteralPath $key -Name SourceCommit -PropertyType String -Value $ledger.source_commit|Out-Null
 New-ItemProperty -LiteralPath $key -Name BaselineInstallerSha256 -PropertyType String -Value $expectedHashes['A/Squadock-2099.1.1.0-Windows-x64-UNSIGNED-BETA-Setup.exe']|Out-Null
 New-ItemProperty -LiteralPath $key -Name HelperBundleSha256 -PropertyType String -Value $ledger.helper_inventory_sha256|Out-Null
+New-ItemProperty -LiteralPath $key -Name LifecycleManifestSha256 -PropertyType String -Value $ledger.lifecycle_manifest_sha256|Out-Null
 New-ItemProperty -LiteralPath $key -Name FixtureFingerprint -PropertyType String -Value $ExpectedFingerprint|Out-Null
-Write-Host 'Exact baseline and fixture-only fixed helper staged; per-build QA marker installed. No journal/opt-in/enrollment, update or recovery performed. Continue reviewed stage2 enrollment ceremony only.'
+Write-Host 'Exact baseline, fixture-only fixed helper and separate lifecycle host staged; per-build QA marker installed. No journal/opt-in/enrollment, update or recovery performed. Continue reviewed stage2 enrollment ceremony only.'
