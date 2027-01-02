@@ -12,6 +12,28 @@ internal static class QaInteractiveFixture
     internal const string VersionA="2099.1.1.0",VersionB="2099.1.2.0";
     internal const long ReleaseA=900000000000001,ReleaseB=900000000000002;
     internal static string Root=>Path.Combine(Path.GetPathRoot(Environment.SystemDirectory)!,"Squadock-Interactive-QA");
+    // Signed exact local baseline identities, independently reviewed hash
+    // ledger from the explicitly provisioned protected marker. Neither
+    // installer nor helper digest is embedded into its own binary.
+    internal static bool IsReviewedLocalFixture(BetaReleaseIdentity identity,string installerSha256,string helperSha256)
+    {
+        if(!Enabled)return false;
+        try
+        {
+            string tag="v"+VersionA+"-beta.1",asset="Squadock-"+VersionA+"-Windows-x64-UNSIGNED-BETA-Setup.exe";
+            if(identity.Tag!=tag||identity.ReleaseId!=ReleaseA||identity.SourceCommit!=SourceCommit||
+                identity.Installer.Name!=asset||identity.Installer.Url.AbsoluteUri!="https://github.com/"+GitHubUpdate.Repository+"/releases/download/"+tag+"/"+asset||
+                identity.Installer.Size is <1 or >536870912)return false;
+            using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
+            using var marker=machine.OpenSubKey(@"SOFTWARE\SquadockInteractiveQa",false);
+            if(marker is null||!ProtectedBetaStageAcl.IsProtectedRegistryParent(ProtectedBetaJournalStore.ReadRegistryAcl(marker.Handle)))return false;
+            bool Same(string key,string expected)=>marker.GetValueKind(key)==RegistryValueKind.String&&
+                marker.GetValue(key) is string actual&&actual==expected;
+            return Same("FixtureFingerprint",Fingerprint)&&Same("SourceCommit",SourceCommit)&&
+                Same("BaselineInstallerSha256",installerSha256)&&Same("HelperBundleSha256",helperSha256);
+        }
+        catch(Exception){return false;}
+    }
     // This source is never part of production projects. The per-build marker
     // must be deliberately provisioned by the VM owner in protected HKLM.
     internal static bool Enabled

@@ -11,7 +11,7 @@ if($owner.IsSystem -or !([Security.Principal.WindowsPrincipal]::new($owner).IsIn
 $model=(Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).Model
 if($model -cnotin @('Virtual Machine','VMware Virtual Platform','VirtualBox') -and !$model.StartsWith('Standard PC (',[StringComparison]::Ordinal)){throw 'Unrecognized disposable VM model; refuse.'}
 $root=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) 'Squadock-Interactive-QA'
-if((Resolve-Path -LiteralPath $PSScriptRoot).Path -cne $root){throw "Extract reviewed fixture at exact local $root."}
+if((Resolve-Path -LiteralPath $PSScriptRoot).Path -cne $root -or ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Extract reviewed fixture at exact ordinary local $root."}
 if((Read-Host 'Type DISPOSABLE SNAPSHOT ONLY to confirm the expendable offline VM') -cne 'DISPOSABLE SNAPSHOT ONLY'){throw 'Cancelled.'}
 $sumFile=Join-Path $root 'FIXTURE-SHA256SUMS.txt'
 if((Get-FileHash -LiteralPath $sumFile).Hash.ToLowerInvariant() -cne $ExpectedSumsSha256){throw 'Out-of-band fixture checksum-list fingerprint differs.'}
@@ -136,5 +136,10 @@ New-Item -Path $key|Out-Null
 $acl=[Security.AccessControl.RegistrySecurity]::new()
 $acl.SetSecurityDescriptorSddlForm("O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)(A;;KR;;;$($owner.User.Value))")
 Set-Acl -LiteralPath $key -AclObject $acl
+# Commit the per-build marker LAST. All digest values come from the exact
+# out-of-band checksum list and signed baseline already verified/read back.
+New-ItemProperty -LiteralPath $key -Name SourceCommit -PropertyType String -Value $ledger.source_commit|Out-Null
+New-ItemProperty -LiteralPath $key -Name BaselineInstallerSha256 -PropertyType String -Value $expectedHashes['A/Squadock-2099.1.1.0-Windows-x64-UNSIGNED-BETA-Setup.exe']|Out-Null
+New-ItemProperty -LiteralPath $key -Name HelperBundleSha256 -PropertyType String -Value $ledger.helper_inventory_sha256|Out-Null
 New-ItemProperty -LiteralPath $key -Name FixtureFingerprint -PropertyType String -Value $ExpectedFingerprint|Out-Null
 Write-Host 'Exact baseline and fixture-only fixed helper staged; per-build QA marker installed. No journal/opt-in/enrollment, update or recovery performed. Continue reviewed stage2 enrollment ceremony only.'
