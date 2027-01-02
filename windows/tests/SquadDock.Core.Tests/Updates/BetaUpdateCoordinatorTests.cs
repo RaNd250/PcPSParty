@@ -30,10 +30,15 @@ public sealed class BetaUpdateCoordinatorTests
     {
         public BetaHelperOutcome Outcome { get; set; } = BetaHelperOutcome.ProtectedReady;
         public bool Confirmed { get; private set; }
+        public bool Committed { get; private set; }
+        public int CommitCount { get; private set; }
         public bool Aborted { get; private set; }
         public bool Disposed { get; private set; }
         public bool ConfirmResult { get; set; } = true;
+        public bool CommitResult { get; set; } = true;
+        public Action? DuringCommit { get; set; }
         public Task<bool> ConfirmWaitForVoluntaryExitAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested(); Confirmed = ConfirmResult; return Task.FromResult(Confirmed); }
+        public Task<bool> CommitExitIntentAsync(CancellationToken ct) { ct.ThrowIfCancellationRequested(); CommitCount++; DuringCommit?.Invoke(); Committed = CommitResult; return Task.FromResult(Committed); }
         public Task AbortAsync(CancellationToken ct) { Aborted = true; return Task.CompletedTask; }
         public ValueTask DisposeAsync() { Disposed = true; return ValueTask.CompletedTask; }
     }
@@ -80,9 +85,16 @@ public sealed class BetaUpdateCoordinatorTests
         var h=new Harness(); await using var coordinator=h.Create();
         Assert.Equal(BetaCoordinatorResult.VerifiedCandidate,await coordinator.CheckAndStageWhenIdleAsync());
         Assert.Equal(BetaCoordinatorResult.AwaitingUserConsent,await coordinator.HandoffWhenIdleAsync(false)); Assert.Equal(0,h.HandoffCount);
-        Assert.Equal(BetaCoordinatorResult.VoluntaryExitAllowed,await coordinator.HandoffWhenIdleAsync(true));
+        Assert.Equal(BetaCoordinatorResult.AwaitingExitIntent,await coordinator.HandoffWhenIdleAsync(true));
         Assert.True(h.Helper.Confirmed); Assert.False(h.Helper.Aborted); Assert.True(h.LastStage!.Disposed);
         Assert.Equal(BetaCoordinatorState.ProtectedReady,coordinator.State);
+        Assert.False(h.Helper.Committed);
+        Assert.Equal(BetaCoordinatorResult.AwaitingExitIntent,await coordinator.CompleteVoluntaryExitAsync(false));
+        Assert.Equal(0,h.Helper.CommitCount);
+        Assert.Equal(BetaCoordinatorResult.VoluntaryExitAllowed,await coordinator.CompleteVoluntaryExitAsync(true));
+        Assert.True(h.Helper.Committed); Assert.Equal(1,h.Helper.CommitCount);
+        Assert.Equal(BetaCoordinatorState.ExitIntentAccepted,coordinator.State);
+        Assert.Equal(BetaCoordinatorResult.Failed,await coordinator.CompleteVoluntaryExitAsync(true));
         Assert.Equal(BetaCoordinatorResult.Failed,await coordinator.HandoffWhenIdleAsync(true)); Assert.Equal(1,h.HandoffCount);
     }
     [Fact]
@@ -134,8 +146,55 @@ public sealed class BetaUpdateCoordinatorTests
     public async Task RevocationAfterConfirmationBeforeActualExitAbortsLease()
     {
         var h=new Harness(); await using var coordinator=h.Create(); await coordinator.CheckAndStageWhenIdleAsync();
-        Assert.Equal(BetaCoordinatorResult.VoluntaryExitAllowed,await coordinator.HandoffWhenIdleAsync(true));
+        Assert.Equal(BetaCoordinatorResult.AwaitingExitIntent,await coordinator.HandoffWhenIdleAsync(true));
         h.Snapshot=Ready with { AppOperation=BetaUpdateActivity.Busy }; await coordinator.RevokeIfNoLongerIdleAsync();
         Assert.True(h.Helper.Aborted); Assert.Equal(BetaCoordinatorState.Cancelled,coordinator.State);
     }
+    [Fact]
+    public async Task DisposalBeforeExplicitFinalIntentAbortsInsteadOfCommitting()
+    {
+        var h=new Harness(); var coordinator=h.Create();
+        await coordinator.CheckAndStageWhenIdleAsync(); await coordinator.HandoffWhenIdleAsync(true);
+        await coordinator.DisposeAsync();
+        Assert.True(h.Helper.Aborted); Assert.True(h.Helper.Disposed);
+        Assert.Equal(0,h.Helper.CommitCount);
+    }
+    [Fact]
+    public async Task FinalIntentDenialOrActivityRaceAbortsWithoutExitPermission()
+    {
+        foreach(bool race in new[]{false,true})
+        {
+            var h=new Harness(); await using var coordinator=h.Create();
+            await coordinator.CheckAndStageWhenIdleAsync(); await coordinator.HandoffWhenIdleAsync(true);
+            h.Helper.CommitResult=race;
+            if(race) h.Helper.DuringCommit=()=>h.Snapshot=Ready with { VoiceParty=BetaUpdateActivity.Busy };
+            Assert.Equal(BetaCoordinatorResult.Cancelled,await coordinator.CompleteVoluntaryExitAsync(true));
+            Assert.True(h.Helper.Aborted); Assert.Equal(1,h.Helper.CommitCount);
+            Assert.Equal(BetaCoordinatorResult.Failed,await coordinator.CompleteVoluntaryExitAsync(true));
+        }
+    }
+    [Fact]
+    public async Task RevocationAfterExplicitFinalAcceptanceStillAborts()
+    {
+        var h=new Harness(); await using var coordinator=h.Create();
+        await coordinator.CheckAndStageWhenIdleAsync(); await coordinator.HandoffWhenIdleAsync(true);
+        Assert.Equal(BetaCoordinatorResult.VoluntaryExitAllowed,await coordinator.CompleteVoluntaryExitAsync(true));
+        h.Snapshot=Ready with { CaptureOrRecording=BetaUpdateActivity.Unknown };
+        await coordinator.RevokeIfNoLongerIdleAsync(); Assert.True(h.Helper.Aborted);
+        Assert.Equal(BetaCoordinatorState.Cancelled,coordinator.State);
+    }
+    [Fact]
+    public async Task DisposeAfterExplicitFinalAcceptanceOnlyClosesIfStillIdle()
+    {
+        foreach(bool stillIdle in new[]{true,false})
+        {
+            var h=new Harness(); var coordinator=h.Create();
+            await coordinator.CheckAndStageWhenIdleAsync(); await coordinator.HandoffWhenIdleAsync(true);
+            Assert.Equal(BetaCoordinatorResult.VoluntaryExitAllowed,await coordinator.CompleteVoluntaryExitAsync(true));
+            if(!stillIdle) h.Snapshot=Ready with { OtherClientSession=BetaUpdateActivity.Busy };
+            await coordinator.DisposeAsync(); Assert.Equal(!stillIdle,h.Helper.Aborted); Assert.True(h.Helper.Disposed);
+            Assert.Equal(1,h.Helper.CommitCount);
+        }
+    }
+
 }

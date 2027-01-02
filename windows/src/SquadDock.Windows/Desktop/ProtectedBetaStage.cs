@@ -118,6 +118,37 @@ internal sealed class ProtectedBetaStage : IDisposable
         }
     }
 
+    /// <summary>Repeat the exact protected-copy checks while the original file
+    /// and directory handles remain held, before each affirmative lease reply
+    /// and after voluntary process exit but BEFORE durable Stage burns the serial.
+    /// No new file, path lookup, execution or journal mutation is performed.</summary>
+    internal async Task<bool> ReverifyBeforeJournalStageAsync(SignedBetaUpdate verifier,ReadOnlyMemory<byte> signedBytes,
+        ReadOnlyMemory<byte> signature,BetaReleaseIdentity expected,Func<ProtectedBetaInstallState> readProtectedState,CancellationToken ct=default)
+    {
+        if(_disposed || !IsElevatedAdminOrSystem() || signedBytes.Length is <1 or >SignedBetaUpdate.MaxManifestBytes ||
+            signature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes) return false;
+        byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray();
+        try
+        {
+            var current=ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState);
+            if(current!=Manifest || _ancestors.Count==0 || _ancestors.Any(handle=>handle.IsClosed || handle.IsInvalid ||
+                !GetFileInformationByHandle(handle,out FileInformation info) || (info.Attributes&0x410)!=0x10) ||
+                !ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(_ancestors[^1])) ||
+                !GetFileInformationByHandle(_directoryHandle,out FileInformation directoryInfo) || (directoryInfo.Attributes&0x410)!=0x10 ||
+                !ProtectedBetaStageAcl.IsExactStage(ReadAcl(_directoryHandle)) ||
+                !GetFileInformationByHandle(_installer.SafeFileHandle,out FileInformation fileInfo) || (fileInfo.Attributes&0x410)!=0 || fileInfo.Links!=1 ||
+                !ProtectedBetaStageAcl.IsExactFile(ReadAcl(_installer.SafeFileHandle)) || _installer.Length!=current.Installer.Size) return false;
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(10));
+            _installer.Position=0;
+            var hash=await SHA256.HashDataAsync(_installer,timeout.Token).ConfigureAwait(false);
+            if(!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(current.Sha256),hash)) return false;
+            timeout.Token.ThrowIfCancellationRequested();
+            return ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState)==current;
+        }
+        catch(Exception) { return false; }
+        finally { if(!_disposed) _installer.Position=0; }
+    }
+
     // No method opens or starts the installer. Disposal drops only the exact
     // create-new file and empty directory; never recursively removes content.
     public void Dispose()

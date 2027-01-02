@@ -8,7 +8,7 @@ namespace SquadDock.Windows.Desktop;
 /// <summary>UNWIRED one-shot beta update connection. No process launch, UAC,
 /// installer invocation, registry change, or release key supplied by IPC.
 /// Independent protected staging/manifest verification is mandatory after read.</summary>
-internal sealed class BetaAuthenticatedPipe : IDisposable
+internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoffLease
 {
     private readonly PipeStream _pipe;
     private readonly BetaPipeProcessProof _local, _peer;
@@ -17,6 +17,11 @@ internal sealed class BetaAuthenticatedPipe : IDisposable
     private int _used;
     private bool _disposed;
     private Stream? _payload;
+    private readonly SemaphoreSlim _control = new(1,1);
+    private byte _sequence;
+    private BetaLeasePhase _normalPhase=BetaLeasePhase.ProtectedReady;
+    private bool _helperStageReady;
+    public BetaHelperOutcome Outcome { get; private set; }=BetaHelperOutcome.Unconfirmed;
 
     private BetaAuthenticatedPipe(PipeStream pipe,BetaPipeProcessProof local,BetaPipeProcessProof peer,BetaPipeCorrelation correlation,bool normalServer)
     { _pipe=pipe; _local=local; _peer=peer; _correlation=correlation; _normalServer=normalServer; VerifyConnection(); }
@@ -89,7 +94,9 @@ internal sealed class BetaAuthenticatedPipe : IDisposable
         if(!_local.Verify(()=>checked((uint)Environment.ProcessId)) || !_peer.Verify(peerPid)) throw new UnauthorizedAccessException("Local beta pipe peer identity not verified.");
     }
 
-    internal async Task<BetaPipeAcknowledgement> TransferOnceAsync(BetaReleaseIdentity expected,ReadOnlyMemory<byte> manifest,
+    /// <summary>Transfer one candidate. A verified-stage acknowledgement keeps
+    /// the authenticated connection open as a revocable handoff lease.</summary>
+    internal async Task<IBetaProtectedHandoffLease> TransferOnceAsync(BetaReleaseIdentity expected,ReadOnlyMemory<byte> manifest,
         ReadOnlyMemory<byte> signature,Stream installer,CancellationToken ct=default)
     {
         if(!_normalServer || Interlocked.CompareExchange(ref _used,1,0)!=0) throw new InvalidOperationException("Beta pipe transfer is single-use.");
@@ -98,13 +105,59 @@ internal sealed class BetaAuthenticatedPipe : IDisposable
             VerifyConnection();
             byte[] challenge=_correlation.ChallengeCopy();
             await BetaUpdateTransfer.WriteAsync(_pipe,challenge,expected,manifest,signature,installer,ct).ConfigureAwait(false);
-            // The helper may spend time rehashing protected staged bytes. Bound
-            // reply wait by the codec timeout; no retry on ambiguous failure.
             var result=await BetaPipeResponse.ReadAsync(_pipe,challenge,ct).ConfigureAwait(false);
             VerifyConnection();
-            return result;
+            Outcome=result==BetaPipeAcknowledgement.VerifiedStaging?BetaHelperOutcome.ProtectedReady:BetaHelperOutcome.Rejected;
+            if(Outcome!=BetaHelperOutcome.ProtectedReady) Dispose();
+            return this;
         }
+        catch { Dispose(); throw; }
+    }
+
+    public Task<bool> ConfirmWaitForVoluntaryExitAsync(CancellationToken ct) => ExchangeControlAsync(BetaLeaseCommand.WaitForVoluntaryExit,ct);
+    public Task<bool> CommitExitIntentAsync(CancellationToken ct) => ExchangeControlAsync(BetaLeaseCommand.CommitExitIntent,ct);
+    public async Task AbortAsync(CancellationToken ct)
+    {
+        if(_disposed || Outcome!=BetaHelperOutcome.ProtectedReady) return;
+        try { _=await ExchangeControlAsync(BetaLeaseCommand.Abort,ct).ConfigureAwait(false); }
         finally { Dispose(); }
+    }
+
+    private async Task<bool> ExchangeControlAsync(BetaLeaseCommand command,CancellationToken ct)
+    {
+        if(!_normalServer || _disposed || Outcome!=BetaHelperOutcome.ProtectedReady) return false;
+        if(!await _control.WaitAsync(0,ct).ConfigureAwait(false)) { Dispose(); return false; }
+        try
+        {
+            bool allowed=command switch
+            {
+                BetaLeaseCommand.WaitForVoluntaryExit=>_normalPhase==BetaLeasePhase.ProtectedReady,
+                BetaLeaseCommand.CommitExitIntent=>_normalPhase==BetaLeasePhase.WaitAccepted,
+                BetaLeaseCommand.Abort=>_normalPhase is BetaLeasePhase.ProtectedReady or BetaLeasePhase.WaitAccepted or BetaLeasePhase.ExitIntentAccepted or BetaLeasePhase.ExitIntentConfirmed,
+                _=>false
+            };
+            if(!allowed) { Dispose(); return false; }
+            VerifyConnection(); byte[] challenge=_correlation.ChallengeCopy();
+            var request=new BetaLeaseRequest(++_sequence,command);
+            await BetaPipeLeaseControl.WriteRequestAsync(_pipe,challenge,request,ct).ConfigureAwait(false);
+            var response=await BetaPipeLeaseControl.ReadResponseAsync(_pipe,challenge,request,ct).ConfigureAwait(false);
+            if(response.Reply==BetaLeaseReply.Rejected) { _normalPhase=BetaLeasePhase.Rejected; Dispose(); return false; }
+            if(command==BetaLeaseCommand.Abort)
+            {
+                _normalPhase=BetaLeasePhase.Aborted; Dispose(); return response.Reply==BetaLeaseReply.Aborted;
+            }
+            VerifyConnection();
+            if(command==BetaLeaseCommand.WaitForVoluntaryExit) { _normalPhase=BetaLeasePhase.WaitAccepted; return true; }
+            _normalPhase=BetaLeasePhase.ExitIntentAccepted;
+            // A final one-way receipt proves the normal peer actually read the
+            // correlated positive acceptance. No extra response/retry loop.
+            var receipt=new BetaLeaseRequest(++_sequence,BetaLeaseCommand.ConfirmExitIntentReceipt);
+            await BetaPipeLeaseControl.WriteRequestAsync(_pipe,challenge,receipt,ct).ConfigureAwait(false);
+            _normalPhase=BetaLeasePhase.ExitIntentConfirmed;
+            return true;
+        }
+        catch { Dispose(); throw; }
+        finally { _control.Release(); }
     }
 
     internal async Task<BetaTransferInput> ReadOnceAsync(CancellationToken ct=default)
@@ -120,26 +173,107 @@ internal sealed class BetaAuthenticatedPipe : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal async Task RespondOnceAsync(BetaPipeAcknowledgement result,CancellationToken ct=default)
+    /// <summary>Trusted helper only: complete frame/trailer consumption and an
+    /// independently reverified protected copy, signed bytes, expected closure
+    /// and current protected state precede a positive acknowledgement. No
+    /// durable Stage/serial burn yet while the normal process is running.</summary>
+    internal async Task RespondOnceAsync(BetaPipeAcknowledgement result,Func<CancellationToken,Task<bool>> reverifyProtectedReady,CancellationToken ct=default)
     {
         if(_normalServer || Interlocked.CompareExchange(ref _used,2,1)!=1 || _payload is null) throw new InvalidOperationException("Beta pipe response is single-use.");
         try
         {
-            // The verified staging caller must have fully consumed the single
-            // bounded frame and correlated trailer before acknowledging it.
             using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromSeconds(15));
             if(await _payload.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0) throw new InvalidDataException("Beta transfer was not fully consumed.");
             VerifyConnection();
-            // VerifiedStaging acknowledges only verified data, never execution.
+            if(result==BetaPipeAcknowledgement.VerifiedStaging && !await reverifyProtectedReady(timeout.Token).ConfigureAwait(false)) result=BetaPipeAcknowledgement.Rejected;
+            VerifyConnection();
             await BetaPipeResponse.WriteAsync(_pipe,_correlation.ChallengeCopy(),result,timeout.Token).ConfigureAwait(false);
-            // Keep the authenticated helper alive/connected until the normal
-            // sender closes after reading the response. No third command is
-            // interpreted; any extra byte is rejected. A short timeout closes
-            // the one-shot channel without retrying or claiming installation.
-            if(await _pipe.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0) throw new InvalidDataException("Unexpected data after beta response.");
+            _helperStageReady=result==BetaPipeAcknowledgement.VerifiedStaging;
+            if(!_helperStageReady)
+            {
+                // Rejected transfer is terminal. Await sender closure without
+                // interpreting any extra data as a request.
+                if(await _pipe.ReadAsync(new byte[1],timeout.Token).ConfigureAwait(false)!=0) throw new InvalidDataException("Unexpected data after rejection.");
+                Dispose();
+            }
         }
-        finally { Dispose(); }
+        catch { Dispose(); throw; }
     }
+
+    /// <summary>Trusted helper: evaluate separate wait, final intent and receipt
+    /// only after each independent local protected state/closure check. Revocation
+    /// or ambiguity aborts and drops the stage through the caller's ownership.
+    /// A positive return proves observed exit and post-exit recheck only; the
+    /// journal still must durably Stage/burn serial and all installation gates
+    /// must be reverified before any installer side effect.</summary>
+    internal async Task<BetaLeasePhase> WaitForLeaseControlsAsync(
+        Func<BetaLeaseCommand,CancellationToken,Task<bool>> reverifyProtectedBeforeAcceptance,
+        Func<CancellationToken,Task<bool>> independentlyReverifyAllClientsStoppedAfterExit,
+        CancellationToken ct=default)
+    {
+        if(_normalServer || !_helperStageReady || Interlocked.CompareExchange(ref _used,3,2)!=2)
+            throw new InvalidOperationException("Beta pipe lease is unavailable or already consumed.");
+        var state=new BetaLeaseControlState(); bool finalReplyDelivered=false;
+        byte[] challenge=_correlation.ChallengeCopy();
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromMinutes(2));
+        CancellationTokenSource? exitWindow=null;
+        try
+        {
+            VerifyConnection();
+            while(!state.Terminal)
+            {
+                CancellationToken token=exitWindow?.Token??lifetime.Token;
+                var request=await BetaPipeLeaseControl.ReadRequestOrEofAsync(_pipe,challenge,token).ConfigureAwait(false);
+                if(request is null)
+                {
+                    // A clean EOF before final acceptance + explicit receipt is
+                    // ALWAYS abort, even if the normal process already exited.
+                    if(state.Phase!=BetaLeasePhase.ExitIntentConfirmed || !finalReplyDelivered) { state.Abort(); break; }
+                    bool exited=await _peer.WaitForHeldNormalExitAsync(token).ConfigureAwait(false);
+                    bool ready=exited && _local.Verify(()=>checked((uint)Environment.ProcessId)) &&
+                        await independentlyReverifyAllClientsStoppedAfterExit(token).ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    _=state.ObserveExit(finalReplyDelivered,true,exited,ready);
+                    break;
+                }
+                var control=request.Value;
+                if(control.Command==BetaLeaseCommand.ConfirmExitIntentReceipt)
+                {
+                    // After the helper's authenticated final reply was sent the
+                    // normal process may exit immediately after writing receipt.
+                    // The same held one-shot pipe cannot reconnect. Reverify local
+                    // helper and protected state, not the now-exiting normal token.
+                    bool ready=state.CanAccept(control) && finalReplyDelivered &&
+                        _local.Verify(()=>checked((uint)Environment.ProcessId)) &&
+                        await reverifyProtectedBeforeAcceptance(control.Command,token).ConfigureAwait(false);
+                    if(!state.ConfirmReceipt(control,ready)) break; // no reply/retry to receipt
+                    continue;
+                }
+                if(control.Command==BetaLeaseCommand.Abort)
+                {
+                    // Valid correlated revocation is terminal even if the normal
+                    // peer disappears before the acknowledgement is delivered.
+                    var aborted=state.Apply(control,false);
+                    await BetaPipeLeaseControl.WriteResponseAsync(_pipe,challenge,aborted,token).ConfigureAwait(false);
+                    break;
+                }
+                VerifyConnection();
+                bool independentlyReady=state.CanAccept(control) && await reverifyProtectedBeforeAcceptance(control.Command,token).ConfigureAwait(false);
+                VerifyConnection();
+                var response=state.Apply(control,independentlyReady);
+                await BetaPipeLeaseControl.WriteResponseAsync(_pipe,challenge,response,token).ConfigureAwait(false);
+                if(response.Reply==BetaLeaseReply.ExitIntentAccepted)
+                {
+                    finalReplyDelivered=true;
+                    exitWindow=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); exitWindow.CancelAfter(TimeSpan.FromSeconds(30));
+                }
+            }
+            return state.Phase;
+        }
+        catch(Exception) { state.Abort(); return state.Phase; }
+        finally { exitWindow?.Dispose(); Dispose(); }
+    }
+    public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
     public void Dispose()
     {
         if(_disposed) return; _disposed=true;

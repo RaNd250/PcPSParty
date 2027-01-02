@@ -43,12 +43,22 @@ internal sealed class BetaPipeProcessProof : IDisposable
             string drive = Path.GetPathRoot(root) ?? throw new IOException("Missing Program Files root.");
             if (string.Equals(root,drive,StringComparison.OrdinalIgnoreCase) || new DriveInfo(drive).DriveType != DriveType.Fixed)
                 throw new UnauthorizedAccessException("Native Program Files is not on a fixed local drive.");
+            // The machine uninstall registration always identifies the app.
+            // The elevated helper has a separate fixed protected sibling and
+            // runtime so an app installer need not replace a running helper.
             _expectedDirectory = Path.Combine(root,"Squadock");
-            _expectedImage = Path.Combine(_expectedDirectory,"Squadock.Windows.exe");
+            var (imageDirectory,imageName) = expectation.Role switch
+            {
+                BetaPipePeerRole.NormalInteractiveUser => (_expectedDirectory,"Squadock.Windows.exe"),
+                BetaPipePeerRole.ElevatedInteractiveAdministrator => (Path.Combine(root,"Squadock-Beta-Helper"),"Squadock.UpdateHelper.exe"),
+                _ => throw new UnauthorizedAccessException("Unknown installed beta peer role.")
+            };
+            _expectedImage = Path.Combine(imageDirectory,imageName);
             // Hold each ordinary ancestor, directory and executable, denying
             // rename/delete; the image additionally denies writes while held.
+            // Independent helper enrollment/closure verification is still required.
             var ancestors = new Stack<string>();
-            for (DirectoryInfo? d = new(_expectedDirectory); d is not null; d = d.Parent) ancestors.Push(d.FullName);
+            for (DirectoryInfo? d = new(imageDirectory); d is not null; d = d.Parent) ancestors.Push(d.FullName);
             while (ancestors.TryPop(out string? parent))
             {
                 if (string.Equals(parent,root,StringComparison.OrdinalIgnoreCase)) _programFilesIndex = _files.Count;
@@ -121,6 +131,24 @@ internal sealed class BetaPipeProcessProof : IDisposable
             });
         }
         catch (Exception) { return false; }
+    }
+
+    // Only the held expected normal process is observed. No process is closed,
+    // killed or restarted. A normal exit code is necessary but not sufficient;
+    // the lease state and trusted independent post-exit gates are also required.
+    internal async Task<bool> WaitForHeldNormalExitAsync(CancellationToken ct)
+    {
+        if(_disposed || Expectation.Role!=BetaPipePeerRole.NormalInteractiveUser) return false;
+        using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromSeconds(30));
+        while(true)
+        {
+            lifetime.Token.ThrowIfCancellationRequested();
+            if(_process.IsClosed || _process.IsInvalid || GetProcessId(_process)!=Expectation.ExpectedPid) return false;
+            uint wait=WaitForSingleObject(_process,0);
+            if(wait==0) return GetExitCodeProcess(_process,out uint exitCode) && exitCode==0;
+            if(wait!=WaitTimeout) return false;
+            await Task.Delay(TimeSpan.FromMilliseconds(100),lifetime.Token).ConfigureAwait(false);
+        }
     }
 
     private bool CheckFileProtection()
@@ -288,6 +316,7 @@ internal sealed class BetaPipeProcessProof : IDisposable
     [DllImport("kernel32.dll",SetLastError=true)] private static extern uint GetProcessId(SafeProcessHandle process);
     [DllImport("kernel32.dll",SetLastError=true)] private static extern bool ProcessIdToSessionId(uint process,out uint session);
     [DllImport("kernel32.dll",SetLastError=true)] private static extern uint WaitForSingleObject(SafeProcessHandle handle,uint milliseconds);
+    [DllImport("kernel32.dll",SetLastError=true)] private static extern bool GetExitCodeProcess(SafeProcessHandle process,out uint exitCode);
     [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true,SetLastError=true)] private static extern bool QueryFullProcessImageNameW(SafeProcessHandle process,uint flags,StringBuilder name,ref uint size);
     [DllImport("advapi32.dll",SetLastError=true)] private static extern bool OpenProcessToken(SafeProcessHandle process,uint access,out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll",SetLastError=true)] private static extern bool GetTokenInformation(SafeAccessTokenHandle token,int informationClass,out int value,int length,out int returnedLength);
