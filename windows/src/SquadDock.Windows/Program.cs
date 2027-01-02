@@ -65,7 +65,8 @@ public static class Program
         // Installer and uninstaller establish their maintenance marker first.
         using var running = new Mutex(false, @"Local\SquadDock.Windows.Running", out bool createdNew);
         if (loginLaunch && !createdNew) return 4;
-        if (MaintenanceActive(@"Global\SquadDock.Windows.MachineMaintenance") ||
+        if (BetaTransactionMaintenance.Active(BetaTransactionMaintenance.Marker) ||
+            BetaTransactionMaintenance.Active(BetaTransactionMaintenance.MachineInstallerMarker) ||
             MaintenanceActive(@"Global\SquadDock.Windows.Maintenance") || // prior internal QA builds
             MaintenanceActive(@"Local\SquadDock.Windows.Maintenance"))
             return 2;

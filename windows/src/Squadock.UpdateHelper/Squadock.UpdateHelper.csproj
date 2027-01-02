@@ -31,6 +31,7 @@
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedHelperClosure.cs" Link="Desktop\ProtectedHelperClosure.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaAuthenticatedPipe.cs" Link="Desktop\BetaAuthenticatedPipe.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeNative.cs" Link="Desktop\BetaPipeNative.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\BetaTransactionMaintenance.cs" Link="Desktop\BetaTransactionMaintenance.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeProcessProof.cs" Link="Desktop\BetaPipeProcessProof.cs" />
   </ItemGroup>
 </Project>
