@@ -62,7 +62,11 @@ public static class BetaJournalPackageVerification
     public static async Task<JournalArtifact> VerifyRetainedTargetAsync(BetaJournalState state,ReadOnlyMemory<byte> installedPinnedSpki,
         ReadOnlyMemory<byte> originalManifest,ReadOnlyMemory<byte> originalSignature,BetaReleaseIdentity expected,Stream retainedBytes,CancellationToken ct=default)
     {
-        var artifact=ReverifyPendingTarget(state,installedPinnedSpki.Span,originalManifest.Span,originalSignature.Span,expected,state.Transaction?.Target.PayloadClosureSha256??string.Empty);
+        // A durably VerifiedInstalled target already passed exact installation
+        // health. Keep reauthenticating its retained bytes under that exact
+        // record before finalization, not reopening the normal newer-release gate.
+        JournalArtifact artifact=state.Transaction is {Phase:BetaJournalPhase.VerifiedInstalled} tx
+            ? tx.Target : ReverifyPendingTarget(state,installedPinnedSpki.Span,originalManifest.Span,originalSignature.Span,expected,state.Transaction?.Target.PayloadClosureSha256??string.Empty);
         return await VerifyExactRecordedBytesAsync(state,artifact,installedPinnedSpki,originalManifest,originalSignature,retainedBytes,ct).ConfigureAwait(false);
     }
 

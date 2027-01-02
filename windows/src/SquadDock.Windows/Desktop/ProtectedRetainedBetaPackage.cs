@@ -81,7 +81,7 @@ internal sealed class ProtectedRetainedBetaPackage : IWindowsBetaExecutionFileLe
     private static JournalArtifact Expected(BetaJournalReadResult head,Evidence evidence)=>evidence switch
     {
         Evidence.Previous=>head.State.Transaction?.Previous??head.State.Current,
-        Evidence.PendingTarget when head.State.Transaction is {Phase:BetaJournalPhase.Staged or BetaJournalPhase.Installing} tx=>tx.Target,
+        Evidence.PendingTarget when head.State.Transaction is {Phase:BetaJournalPhase.Staged or BetaJournalPhase.Installing or BetaJournalPhase.VerifiedInstalled} tx=>tx.Target,
         Evidence.Recovery when head.State.Transaction is {Phase:BetaJournalPhase.RollbackRecovery} tx=>tx.Previous,
         _=>throw new InvalidOperationException("No exact retained artifact authorized for this journal phase.")
     };
