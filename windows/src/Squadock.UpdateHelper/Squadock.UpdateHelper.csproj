@@ -37,6 +37,7 @@
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaStageAcl.cs" Link="Desktop\ProtectedBetaStageAcl.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalAnchor.cs" Link="Desktop\ProtectedBetaJournalAnchor.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalStore.cs" Link="Desktop\ProtectedBetaJournalStore.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaEnrollment.cs" Link="Desktop\ProtectedBetaEnrollment.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedInstalledClosure.cs" Link="Desktop\ProtectedInstalledClosure.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedHelperClosure.cs" Link="Desktop\ProtectedHelperClosure.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedRetainedBetaPackage.cs" Link="Desktop\ProtectedRetainedBetaPackage.cs" />
