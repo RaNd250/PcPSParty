@@ -1,6 +1,6 @@
 # Squadock changelog
 
-## 2027.1.12.0 — Next Windows beta (unreleased)
+## 2027.1.12.0 — [Windows Beta 6 (published, unsigned)](https://github.com/RaNd250/squadock/releases/tag/v2027.1.12.0-beta.6)
 
 - Reorganize existing PSN conversations in a compact grouped/direct sidebar, selected-message timeline with real sender/timestamps and provider avatars, and separate active voice-party controls. Preserve selected thread, draft and bounded in-memory history through tab switches; refresh only while the chat view is visible, back off on failures and never automatically resend. Sign-out/account changes clear the cache.
 - Add optional Launch with Windows to the installed app Settings and a separate unchecked installer Finish option for the original normal user. Existing one-time Launch Squadock remains available; portable/unverified or conflicting startup registrations are never overwritten.
