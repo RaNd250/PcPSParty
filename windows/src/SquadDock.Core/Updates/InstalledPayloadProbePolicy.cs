@@ -69,10 +69,13 @@ public static class InstalledPayloadProbePolicy
             throw new InvalidDataException("Installed native executable identity does not match signed expectation.");
     }
 
-    public static IReadOnlySet<string> ExpectedDirectories(IReadOnlyList<ManagedPayloadEntry> inventory)
+    public static IReadOnlySet<string> ExpectedDirectories(IReadOnlyList<ManagedPayloadEntry> inventory) =>
+        ExpectedDirectories(inventory, AppName, BuildInfoName);
+
+    internal static IReadOnlySet<string> ExpectedDirectories(IReadOnlyList<ManagedPayloadEntry> inventory, string executable, string buildInfo)
     {
         if (inventory.Count is < 1 or > ManagedPayloadInventory.MaxFiles ||
-            !inventory.Any(e => e.RelativePath == AppName) || !inventory.Any(e => e.RelativePath == BuildInfoName))
+            !inventory.Any(e => e.RelativePath == executable) || !inventory.Any(e => e.RelativePath == buildInfo))
             throw new InvalidDataException("Installed inventory lacks required build identity files.");
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var dirs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);

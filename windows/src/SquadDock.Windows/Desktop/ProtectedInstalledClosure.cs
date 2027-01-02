@@ -135,7 +135,7 @@ internal sealed class ProtectedInstalledClosure : IDisposable
         catch { DisposeHandles(directories, registry, files); throw; }
     }
 
-    private static void PinInstalledDirectory(string path, List<SafeFileHandle> directories)
+    internal static void PinInstalledDirectory(string path, List<SafeFileHandle> directories)
     {
         var handle = ProtectedBetaStage.OpenPinnedDirectory(path); directories.Add(handle);
         if (!ProtectedBetaStageAcl.IsProtectedParent(ProtectedBetaStage.ReadAcl(handle))) throw new UnauthorizedAccessException("Installed directory has untrusted write authority.");
@@ -150,13 +150,13 @@ internal sealed class ProtectedInstalledClosure : IDisposable
         }
         catch { handle.Dispose(); throw; }
     }
-    private static byte[] ReadBounded(FileStream file, int maximum)
+    internal static byte[] ReadBounded(FileStream file, int maximum)
     {
         if (file.Length is < 1 || file.Length > maximum) throw new InvalidDataException("Installed identity file exceeds bounds.");
         file.Position = 0; byte[] bytes = new byte[(int)file.Length]; file.ReadExactly(bytes);
         if (file.ReadByte() != -1) throw new InvalidDataException("Installed identity file changed length."); file.Position = 0; return bytes;
     }
-    private static string HashFile(FileStream file, CancellationToken ct)
+    internal static string HashFile(FileStream file, CancellationToken ct)
     {
         long length = file.Length, remaining = length; file.Position = 0; using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         byte[] buffer = new byte[65536];
@@ -168,7 +168,7 @@ internal sealed class ProtectedInstalledClosure : IDisposable
         if (file.ReadByte() != -1 || file.Length != length) throw new InvalidDataException("Installed file changed length.");
         file.Position = 0; return Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant();
     }
-    private static bool IsExecutable(FileStream file, bool requireX64)
+    internal static bool IsExecutable(FileStream file, bool requireX64)
     {
         file.Position = 0;
         try
