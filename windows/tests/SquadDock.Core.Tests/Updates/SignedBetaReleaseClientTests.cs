@@ -89,6 +89,22 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
             key ? new ReadOnlyMemory<byte>(_key.ExportSubjectPublicKeyInfo()) : (ReadOnlyMemory<byte>?)null, helper ? Helper : null, new Handler(metadata), new Handler(installer), new Clock());
 
     [Fact]
+    public async Task ManualBaselineChecksExactImmutableReleaseMetadataWithoutFetchingInstaller()
+    {
+        byte[] manifest=SignedManifest(),signature=Sign(manifest);var calls=new List<string>();
+        var expected=new BetaReleaseIdentity(Tag,123,Commit,new(Asset,new Uri(Url),Installer.Length));
+        using var client=Client(req=>{string u=req.RequestUri!.AbsoluteUri;calls.Add(u);return u switch
+        { var x when x==Api+"/releases/123"=>Content(Json(Release(manifest,signature))),var x when x==Api+"/git/ref/tags/"+Tag=>Content(Ref()),_=>throw new InvalidOperationException("Unexpected manual baseline request.")};},_=>throw new InvalidOperationException("Manual baseline must not fetch installer."));
+        Assert.True(await client.VerifyBootstrapReleaseMetadataAsync(expected,manifest,signature,Digest(Installer)));
+        Assert.Equal(new[]{Api+"/releases/123",Api+"/git/ref/tags/"+Tag},calls);
+        calls.Clear();Assert.False(await client.VerifyBootstrapReleaseMetadataAsync(expected,manifest,signature.Append((byte)0).ToArray(),Digest(Installer)));Assert.Single(calls);
+        using var missing=Client(_=>throw new InvalidOperationException("Missing pin must not request."),_=>throw new InvalidOperationException(),key:false);
+        Assert.False(await missing.VerifyBootstrapReleaseMetadataAsync(expected,manifest,signature,Digest(Installer)));
+        using var mutable=Client(_=>Content(Json(Release(manifest,signature,immutable:false))),_=>throw new InvalidOperationException());
+        await Assert.ThrowsAsync<InvalidDataException>(()=>mutable.VerifyBootstrapReleaseMetadataAsync(expected,manifest,signature,Digest(Installer)));
+    }
+
+    [Fact]
     public async Task DisabledOrMissingBootstrapMakesNoRequestAndNoStateReadWhenDisabled()
     {
         HttpResponseMessage NoRequest(HttpRequestMessage _) => throw new InvalidOperationException("Unexpected request.");
