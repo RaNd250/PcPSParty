@@ -94,7 +94,7 @@ internal sealed partial class BetaPipeProcessProof
                 {
                     token.ThrowIfCancellationRequested();
                     bool maintenanceOwned=suspended is null ? await maintenance.VerifyOwnedAsync(token).ConfigureAwait(false) :
-                        maintenance is BetaWindowsMaintenanceLease concrete && concrete.VerifyForExactHealthProcess(this,suspended);
+                        maintenance is IBetaExactHealthMaintenance concrete && concrete.VerifyForExactHealthProcess(this,suspended);
                     if(BetaJournalCommit.Read(journal)!=exactHead||!NormalTokenMatches(ObserveToken(_token),_peer)||
                         !maintenanceOwned||
                         !await boundary(exactHead,suspended,token).ConfigureAwait(false)||BetaJournalCommit.Read(journal)!=exactHead)

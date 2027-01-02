@@ -77,7 +77,7 @@ internal sealed class WindowsBetaUpdateRuntime : IBetaProtectedInstallRuntime,IA
     { if(_disposed||BetaJournalCommit.Read(_journal)!=head||head.State.AuthorizedUserSid!=_sid||!_health.MatchesProtectedOwner(_sid,_session)||head.State.HelperClosureSha256!=_helperClosure.ClosureSha256||head.State.HelperProtocol!=_helperClosure.Identity.Protocol)throw new UnauthorizedAccessException("Protected helper/owner/journal changed."); }
     private bool HelperFresh(BetaJournalReadResult head,CancellationToken ct=default)
     { using var proof=ProtectedHelperClosure.Probe(head.State.HelperClosureSha256,head.State.HelperProtocol,ct);return proof.Identity.ExecutionEnabledClaim&&proof.Identity==_helperClosure.Identity&&proof.ClosureSha256==_helperClosure.ClosureSha256; }
-    private static bool PendingRestartClear()
+    internal static bool PendingRestartClear()
     {
         try{
             using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);

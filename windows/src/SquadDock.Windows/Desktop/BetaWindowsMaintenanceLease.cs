@@ -7,7 +7,7 @@ namespace SquadDock.Windows.Desktop;
 /// <summary>Concrete marker + all-session observation lease. The current draft
 /// never advertises activation: Windows multi-session and real installer QA
 /// are required before AtomicInstallerHandoffVerified can become true.</summary>
-internal sealed class BetaWindowsMaintenanceLease : IBetaExecutionMaintenanceLease
+internal sealed class BetaWindowsMaintenanceLease : IBetaExecutionMaintenanceLease,IBetaExactHealthMaintenance
 {
     private readonly BetaTransactionMaintenance _marker;
     private readonly BetaPipeProcessProof _helper;
@@ -82,6 +82,7 @@ internal sealed class BetaWindowsMaintenanceLease : IBetaExecutionMaintenanceLea
         ct.ThrowIfCancellationRequested();
         return Task.FromResult(VerifyClientsExcluded());
     }
+    bool IBetaExactHealthMaintenance.VerifyForExactHealthProcess(BetaPipeProcessProof.NormalHealthToken owner,Microsoft.Win32.SafeHandles.SafeProcessHandle child)=>VerifyForExactHealthProcess(owner,child);
     public ValueTask DisposeAsync()
     {
         if(!_disposed) { _disposed=true; _marker.Dispose(); _helper.Dispose(); _exit.Dispose(); }
