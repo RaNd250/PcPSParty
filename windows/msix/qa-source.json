@@ -1,0 +1,12 @@
+{
+  "repository": "RaNd250/squadock",
+  "repositoryId": 1517378011,
+  "version": "2027.1.11.0",
+  "event": "workflow_dispatch",
+  "runId": 53306483135,
+  "workflowHead": "c865f9513eef6a691e92af8d51eed65a96a7ac02",
+  "artifactId": 18468449394,
+  "artifactName": "Squadock-2027.1.11.0-Windows-x64-UNSIGNED-QA",
+  "archiveBytes": 82862832,
+  "archiveSha256": "7da83a6dfe443870733b45257f7dacfd162346b94ca45d1f10fc205f8b0230ff"
+}

@@ -1,0 +1,31 @@
+name: Squadock Windows unsigned MSIX packaging QA
+on:
+  pull_request:
+    paths:
+      - 'windows/msix/**'
+      - '.github/workflows/windows-msix-preview.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  package-preview:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Pack exact successful reviewed Windows QA as unsigned MSIX
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & ./windows/msix/build-preview.ps1 -PinFile 'windows/msix/qa-source.json' -OutputDirectory (Join-Path $env:RUNNER_TEMP 'squadock-msix-unsigned-qa')
+      - name: Upload unsigned MSIX development validation only
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: Squadock-UNSIGNED-MSIX-QA
+          path: ${{ runner.temp }}/squadock-msix-unsigned-qa/
+          if-no-files-found: error
+          retention-days: 7
