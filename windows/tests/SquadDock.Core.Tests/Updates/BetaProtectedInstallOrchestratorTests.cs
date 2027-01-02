@@ -48,6 +48,8 @@ public sealed class BetaProtectedInstallOrchestratorTests
     private sealed class Runtime(Store store) : IBetaProtectedInstallRuntime
     {
         public JournalArtifact? Installed=Prior;
+        public JournalArtifact? RetainedTarget;
+        public bool RetainTarget=true;
         public bool Healthy=true;
         public bool MaintenanceOwned;
         public bool Atomic=true,LeaseValid=true,ClosedProcess=true,ExactProcess=true;
@@ -71,6 +73,7 @@ public sealed class BetaProtectedInstallOrchestratorTests
                 ExitPhase=BetaLeasePhase.ExitObservedAndReverified,RecoveryOwnerConsentVerified=true,ProtectedHelperEnrollmentAndClosureVerified=true,
                 ExactRegisteredInstallVerified=true,AllSessionsKnownClear=true,CaptureRecordingAndOperationsInactive=true,AppOnlyPackageVerified=true,
                 IndependentlyVerifiedRetainedPrevious=head.State.Transaction?.Previous??head.State.Current,
+                IndependentlyVerifiedRetainedTarget=RetainedTarget,
                 AtomicInstallerMaintenanceHandoffVerified=Atomic,PendingRestartKnownClear=true
             };
             return ChangeContext?.Invoke(head,ctx)??ctx;
@@ -85,6 +88,8 @@ public sealed class BetaProtectedInstallOrchestratorTests
         {
             ct.ThrowIfCancellationRequested(); PackageChecks++; Assert.Equal(BetaJournalCommit.Read(store),head);
             if(purpose==BetaProtectedExecutionPurpose.Recovery) Assert.Equal(Prior,expectedPackage);
+            else if(MaintenanceOwned && head.State.Transaction?.Phase==BetaJournalPhase.Staged && RetainTarget)
+                RetainedTarget=expectedPackage;
             return Task.FromResult(ChangePackage?.Invoke(head,expectedPackage)??expectedPackage);
         }
         public Task<IBetaExecutionMaintenanceLease> AcquireMaintenanceAsync(Guid transactionId,CancellationToken ct)
@@ -306,6 +311,64 @@ public sealed class BetaProtectedInstallOrchestratorTests
         recovery.ChangeContext=(_,c)=>c with { IndependentlyVerifiedRetainedPrevious=Target };
         Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await recovered.RecoverExactPreviousAsync(Tx,true));
         Assert.Equal(0,recovery.ExecuteCalls); Assert.Equal(BetaJournalPhase.Installing,interrupted.State.Transaction!.Phase);
+    }
+
+    [Fact]
+    public async Task MissingOrMismatchedRetainedTargetBlocksBeginInstallAfterStage()
+    {
+        foreach(bool missing in new[]{true,false})
+        {
+            var store=new Store(); var runtime=new Runtime(store){RetainTarget=!missing};
+            if(!missing) runtime.ChangeContext=(h,c)=>h.State.Transaction?.Phase==BetaJournalPhase.Staged
+                ?c with { IndependentlyVerifiedRetainedTarget=Target with { InstallerSha256=Hex('9') } }:c;
+            var orchestrator=new BetaProtectedInstallOrchestrator(store,runtime);
+            Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await Update(orchestrator));
+            Assert.Equal(BetaJournalPhase.Staged,store.State.Transaction!.Phase);
+            Assert.Equal(0,runtime.SealCalls); Assert.Equal(0,runtime.ExecuteCalls);
+        }
+    }
+
+    [Fact]
+    public async Task LostRetainedTargetAfterBeginInstallPreventsSeal()
+    {
+        var store=new Store(); var runtime=new Runtime(store);
+        runtime.ChangeContext=(h,c)=>h.State.Transaction?.Phase==BetaJournalPhase.Installing
+            ?c with { IndependentlyVerifiedRetainedTarget=null }:c;
+        Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await Update(new(store,runtime)));
+        Assert.Equal(BetaJournalPhase.Installing,store.State.Transaction!.Phase);
+        Assert.Equal(0,runtime.SealCalls); Assert.Equal(0,runtime.ExecuteCalls);
+    }
+
+    [Fact]
+    public async Task LostRetainedTargetAfterSealOrExecutionPreventsProgress()
+    {
+        foreach(bool afterExecution in new[]{false,true})
+        {
+            var store=new Store(); var runtime=new Runtime(store);
+            if(afterExecution) runtime.OnExecute=()=>runtime.RetainedTarget=null;
+            else runtime.OnLeaseVerify=()=>runtime.RetainedTarget=null;
+            Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await Update(new(store,runtime)));
+            Assert.Equal(BetaJournalPhase.Installing,store.State.Transaction!.Phase);
+            Assert.Equal(1,runtime.SealCalls); Assert.Equal(afterExecution?1:0,runtime.ExecuteCalls);
+        }
+    }
+
+    [Fact]
+    public async Task LostOrMismatchedRetainedTargetAfterVerificationPreventsFinalizeAndRecoveryDoesNotNeedIt()
+    {
+        foreach(JournalArtifact? bad in new JournalArtifact?[]{null,Prior})
+        {
+            var store=new Store(); var runtime=new Runtime(store);
+            runtime.ChangeContext=(h,c)=>h.State.Transaction?.Phase==BetaJournalPhase.VerifiedInstalled
+                ?c with { IndependentlyVerifiedRetainedTarget=bad }:c;
+            Assert.Equal(BetaExecutionDisposition.JournalNeedsInspection,await Update(new(store,runtime)));
+            Assert.Equal(BetaJournalPhase.VerifiedInstalled,store.State.Transaction!.Phase);
+            Assert.Equal(1,runtime.ExecuteCalls); Assert.Equal(Target, runtime.Installed);
+            Assert.Equal(Target.Serial,store.State.SerialFloor);
+        }
+        var interrupted=new Store(interrupted:true); var recovery=new Runtime(interrupted){RetainTarget=false,Installed=null,Healthy=false};
+        Assert.Equal(BetaExecutionDisposition.Completed,await new BetaProtectedInstallOrchestrator(interrupted,recovery).RecoverExactPreviousAsync(Tx,true));
+        Assert.Equal(Prior,interrupted.State.Current); Assert.Null(recovery.RetainedTarget);
     }
 
     [Fact]

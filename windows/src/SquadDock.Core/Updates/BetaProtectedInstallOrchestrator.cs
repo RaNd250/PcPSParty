@@ -20,6 +20,11 @@ public sealed record BetaProtectedExecutionContext(JournalAuthorization Authoriz
     // have been independently reauthenticated and hashed, not merely present
     // as a previous identity in the journal. Missing/mismatch blocks updates.
     public JournalArtifact? IndependentlyVerifiedRetainedPrevious { get; init; }
+    // Before any install side effect, the exact authenticated update target
+    // must also exist in the retained recovery store as the next current
+    // package. A journal entry or the transient stage copy is insufficient.
+    // Reverify independently through finalization; recovery uses prior only.
+    public JournalArtifact? IndependentlyVerifiedRetainedTarget { get; init; }
     public bool AtomicInstallerMaintenanceHandoffVerified { get; init; }
     public bool PendingRestartKnownClear { get; init; }
 }
@@ -72,7 +77,10 @@ public interface IBetaProtectedInstallRuntime
     BetaProtectedExecutionContext Observe(BetaJournalReadResult exactHead,BetaProtectedExecutionPurpose purpose,JournalArtifact expectedPackage);
     JournalObservation ProbeInstalled(BetaJournalReadResult exactHead,JournalArtifact expectedInstalled);
     // Update before Stage: reverify fresh protected copy against current state;
-    // after Stage: independently reverify exact recorded pending target. Recovery:
+    // after Stage and maintenance acquisition: independently reverify exact
+    // recorded pending target and retain its authenticated recovery material
+    // before returning. Observe must freshly verify that retained target.
+    // Recovery:
     // reauthenticate exact retained historical signed bytes and installer hash.
     Task<JournalArtifact> ReverifyPackageAsync(BetaJournalReadResult exactHead,BetaProtectedExecutionPurpose purpose,JournalArtifact expectedPackage,CancellationToken ct);
     Task<IBetaExecutionMaintenanceLease> AcquireMaintenanceAsync(Guid transactionId,CancellationToken ct);
@@ -179,6 +187,9 @@ public sealed class BetaProtectedInstallOrchestrator(IProtectedBetaJournalStore 
             // Durable Installing/RollbackRecovery commit is a prerequisite, not
             // execution permission. Commit's exact anchor readback must succeed.
             journalMutationAttempted=true; head=BetaJournalCommit.Commit(journal,head,start);
+            // The durable Installing transition is not evidence that the next
+            // recovery package is still retained. Check again before sealing.
+            RequireContext(head,purpose,artifact,JournalMaintenance.OwnedByTransaction,transactionId);
             package=await runtime.SealPackageAsync(head,purpose,artifact,ct).ConfigureAwait(false);
             if(package is null || package.Artifact!=artifact || !await package.VerifyFreshAsync(head,ct).ConfigureAwait(false))
                 throw new InvalidOperationException("Exact sealed package lease unavailable.");
@@ -258,6 +269,9 @@ public sealed class BetaProtectedInstallOrchestrator(IProtectedBetaJournalStore 
         if(!context.ProtectedHelperEnrollmentAndClosureVerified || !context.ExactRegisteredInstallVerified || !context.AllSessionsKnownClear ||
             !context.CaptureRecordingAndOperationsInactive || !context.AppOnlyPackageVerified || !context.AtomicInstallerMaintenanceHandoffVerified || !context.PendingRestartKnownClear ||
             context.IndependentlyVerifiedRetainedPrevious!=(state.Transaction?.Previous??state.Current) ||
+            (purpose==BetaProtectedExecutionPurpose.Update && expectedMaintenance==JournalMaintenance.OwnedByTransaction &&
+                (state.Transaction?.Phase is not (BetaJournalPhase.Staged or BetaJournalPhase.Installing or BetaJournalPhase.VerifiedInstalled) ||
+                 context.IndependentlyVerifiedRetainedTarget!=artifact || state.Transaction.Target!=artifact)) ||
             auth.ExpectedRevision!=state.Revision || auth.InstallId!=state.InstallId || auth.UserSid!=state.AuthorizedUserSid || auth.PinnedKeySha256!=state.PinnedKeySha256 ||
             auth.IndependentlyVerifiedHelperIdentity!=new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256) ||
             artifact.HelperProtocol!=state.HelperProtocol || artifact.HelperClosureSha256!=state.HelperClosureSha256 ||
