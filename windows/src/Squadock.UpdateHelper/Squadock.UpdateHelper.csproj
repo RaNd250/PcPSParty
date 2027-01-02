@@ -25,6 +25,7 @@
     <!-- Shared protected update-only code, no WinUI/native PSN startup. -->
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaStage.cs" Link="Desktop\ProtectedBetaStage.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\WindowsBetaInstallerExecutor.cs" Link="Desktop\WindowsBetaInstallerExecutor.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaUpdateExecutionLease.cs" Link="Desktop\ProtectedBetaUpdateExecutionLease.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaStageAcl.cs" Link="Desktop\ProtectedBetaStageAcl.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalAnchor.cs" Link="Desktop\ProtectedBetaJournalAnchor.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalStore.cs" Link="Desktop\ProtectedBetaJournalStore.cs" />
