@@ -198,6 +198,12 @@ def verify_helper_inventory(inventory_path, build_info_path, descriptor, expecte
         raise ValueError("Reviewed fixed helper executable missing from helper inventory.")
     require_build_field(fields, "Protocol", str(expected_protocol))
     require_build_field(fields, "Version", HELPER_VERSION)
+    # The intentionally disabled CI QA helper must never be sealed into an
+    # immutable production beta manifest, even with a matching supplied ledger
+    # digest. Capability metadata is necessary but never execution authority.
+    if not fields or fields[0] != "Squadock.UpdateHelper — PROTECTED UPDATE HELPER":
+        raise ValueError("Fixed helper artifact is not a reviewed production-capable helper.")
+    require_build_field(fields, "ExecutionEnabled", "true")
     # Helper commit is intentionally independent of the app release commit. The
     # exact independently reviewed helper bundle digest binds it to the ledger.
     require_build_field(fields, "Commit", pattern=r"(?!0{40}$)[0-9a-f]{40}")

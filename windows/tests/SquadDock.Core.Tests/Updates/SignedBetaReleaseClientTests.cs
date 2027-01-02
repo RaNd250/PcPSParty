@@ -102,6 +102,7 @@ public sealed class SignedBetaReleaseClientTests : IDisposable
         await Assert.ThrowsAsync<CryptographicException>(() => enrolled.DiscoverAndStageAsync(true, () => State with { HelperIdentity = new(2, new string('f',64)) }, output));
         Assert.Null(await enrolled.DiscoverAndStageAsync(false, NoRead, output));
         Assert.Null(await enrolled.DiscoverAndStageAsync(true, () => State with { BetaUpdatesOptedIn = false }, output));
+        await Assert.ThrowsAsync<InvalidDataException>(() => enrolled.DiscoverAndStageAsync(true, () => State with { SerialFloor = 0 }, output));
         Assert.Equal(0, output.Length);
     }
 

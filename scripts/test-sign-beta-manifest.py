@@ -37,7 +37,7 @@ class SigningTest(unittest.TestCase):
         cls.inventory = cls.base / "PACKAGE-FILES.SHA256"
         cls.inventory.write_bytes((hashlib.sha256(cls.build_info.read_bytes()).hexdigest() + "  BUILD-INFO.txt\n" + "a" * 64 + "  Squadock.Windows.exe\n").encode("ascii"))
         cls.helper_build_info = cls.base / "HELPER-BUILD-INFO.txt"
-        cls.helper_build_info.write_text("Protocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n", encoding="utf-8")
+        cls.helper_build_info.write_text("Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\nExecutionEnabled: true\n", encoding="utf-8")
         cls.helper_inventory = cls.base / "HELPER-FILES.SHA256"
         cls.helper_inventory.write_bytes((hashlib.sha256(cls.helper_build_info.read_bytes()).hexdigest() + "  HELPER-BUILD-INFO.txt\n" + "b" * 64 + "  Squadock.UpdateHelper.exe\n").encode("ascii"))
         cls.helper_digest = hashlib.sha256(cls.helper_inventory.read_bytes()).hexdigest()
@@ -175,9 +175,12 @@ class SigningTest(unittest.TestCase):
         # An independently provided ledger digest still cannot authorize a
         # mismatched protocol or helper build identity in the exact bytes.
         for name, content in {
-            "protocol": "Protocol: 3\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n",
-            "version": "Protocol: 2\nVersion: 3.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n",
-            "commit": "Protocol: 2\nVersion: 2.0.0.0\nCommit: 0000000000000000000000000000000000000000\n",
+            "protocol": "Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 3\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\nExecutionEnabled: true\n",
+            "version": "Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 2\nVersion: 3.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\nExecutionEnabled: true\n",
+            "commit": "Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 2\nVersion: 2.0.0.0\nCommit: 0000000000000000000000000000000000000000\nExecutionEnabled: true\n",
+            "disabled-qa": "Squadock.UpdateHelper — DISABLED QA FOUNDATION\nProtocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\nExecutionEnabled: false\n",
+            "disabled-claim": "Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\nExecutionEnabled: false\n",
+            "missing-claim": "Squadock.UpdateHelper — PROTECTED UPDATE HELPER\nProtocol: 2\nVersion: 2.0.0.0\nCommit: abcdef0123456789abcdef0123456789abcdef01\n",
         }.items():
             with self.subTest(name=name):
                 build_info.write_text(content)

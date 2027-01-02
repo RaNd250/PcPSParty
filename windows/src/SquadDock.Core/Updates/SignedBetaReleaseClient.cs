@@ -59,7 +59,7 @@ public sealed class SignedBetaReleaseClient : IDisposable
         if (!state.BetaUpdatesOptedIn) return null;
         if (state.HelperIdentity is null || state.HelperIdentity != _verifier.EnrolledHelperIdentity)
             throw new CryptographicException("Protected enrolled helper identity changed; manual bootstrap required.");
-        if (state.SerialFloor < 0) throw new InvalidDataException("Invalid protected beta serial floor.");
+        if (state.SerialFloor <= 0) throw new InvalidDataException("Invalid protected beta serial floor.");
         var installed = GitHubUpdate.ParseVersion(state.Version);
         if (!exclusiveStaging.CanRead || !exclusiveStaging.CanWrite || !exclusiveStaging.CanSeek ||
             exclusiveStaging.Length != 0 || exclusiveStaging.Position != 0)

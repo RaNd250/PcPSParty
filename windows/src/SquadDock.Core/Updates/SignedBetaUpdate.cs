@@ -121,7 +121,11 @@ public sealed class SignedBetaUpdate : IDisposable
             int beta = int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture);
             long releaseId = m.GetProperty("release_id").GetInt64();
             long serial = m.GetProperty("serial").GetInt64();
-            if (releaseId <= 0 || releaseId != expected.ReleaseId || installedSerialFloor < 0 || serial <= installedSerialFloor)
+            // A zero floor is legal only inside the separately authorized first
+            // manual bootstrap. A normal verifier must not turn missing enrollment
+            // or lost protected state into a permissive anti-replay floor.
+            if (releaseId <= 0 || releaseId != expected.ReleaseId ||
+                (sameVersionBootstrap ? installedSerialFloor != 0 : installedSerialFloor <= 0) || serial <= installedSerialFloor)
                 throw new InvalidDataException("Invalid or replayed beta release identity.");
             string commit = Text("source_commit");
             if (!Regex.IsMatch(commit, @"\A[0-9a-f]{40}\z", RegexOptions.CultureInvariant) || commit.All(c => c == '0') || commit != expected.SourceCommit)

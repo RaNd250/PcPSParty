@@ -143,6 +143,7 @@ public sealed class SignedBetaUpdateTests : IDisposable
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Next, 23));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, 24));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, -1));
+        Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected, Installed, 0));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { ReleaseId = 124 }, Installed, 23));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { SourceCommit = new string('a', 40) }, Installed, 23));
         Assert.Throws<InvalidDataException>(() => verifier.Verify(manifest, Sign(manifest), Expected with { Installer = Expected.Installer with { Size = 5 } }, Installed, 23));
