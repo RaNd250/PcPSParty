@@ -1,5 +1,10 @@
 # Squadock changelog
 
+## 2027.1.11.0 — Next Windows beta (unreleased)
+
+- Check public Windows releases (including betas) asynchronously at startup by default. Display a dismissible notice and open only the verified canonical GitHub release page when explicitly clicked. Persist opt-out in Settings; do not make a startup request when disabled. No asset downloads, silent installations or untrusted updates; signed stable staging remains independently gated.
+- Keep the existing selected Launch Squadock checkbox on the installer completion page; automatic launch still requires verified unelevated original-user context and never runs from silent setup.
+
 ## macOS — Apple Silicon development beta/preview (unreleased)
 
 - Development foundation available for review in [draft PR #33](https://github.com/RaNd250/squadock/pull/33); shared managed core, responsive Avalonia desktop shell, Keychain/CoreAudio adapters and relocated ARM64 app bundle. [Offline CI passed](https://github.com/RaNd250/squadock/actions/runs/53241888909). No public macOS download, live PSN login or voice/chat support yet. Physical Mac QA, secure transport, signing and notarization remain pending. Windows releases are unchanged.

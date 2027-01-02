@@ -131,6 +131,11 @@ try {
     Write-Host "Visible window title: $($root.Current.Name)"
     if ($SyntheticFixture) {
         if (-not $root.Current.Name.Contains('synthetic QA fixture')) { throw 'Fixture smoke must never run the real client.' }
+        $null = Wait-Until { Visible-Name $root 'Update available' } 'default startup release notification'
+        $null = Wait-Until { Visible-Name $root 'Open release page' } 'explicit metadata-only release link'
+        Invoke-Name $root 'Dismiss update notice'
+        Write-Host 'PASS: default startup release check and dismissible notification (synthetic only)'
+
         $null = Wait-Until { Visible-Name $root 'Signed in.' } 'fixture signed-in status'
         $null = Wait-Until { Visible-Name $root 'Signed in as QA You' } 'fixture cached self identity before party entry'
         $null = Wait-Until { Visible-Name $root 'PlayStation profile avatar' } 'real decoded synthetic avatar'
@@ -158,9 +163,17 @@ try {
         $input = Wait-Until { Visible-Name $root 'Message' } 'explicit message entry'
         $value = $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $value.SetValue('QA explicit send')
+        $null = Wait-Until {
+            $send = Visible-Name $root 'Send message'
+            if ($send -and $send.Current.IsEnabled) { return $send }
+        } 'send enabled after asynchronous text-change event'
         Invoke-Name $root 'Send message'
         $null = Wait-Until { By-Name $root 'Message sent.' } 'confirmed synthetic explicit send'
         $value.SetValue('QA failed')
+        $null = Wait-Until {
+            $send = Visible-Name $root 'Send message'
+            if ($send -and $send.Current.IsEnabled) { return $send }
+        } 'send enabled after asynchronous text-change event'
         Invoke-Name $root 'Send message'
         $null = Wait-Until { By-Name $root 'Send not confirmed. Refresh before sending again.' } 'honest failed send, no automatic retry'
         Save-Screenshot $hwnd '00b-synthetic-conversation'
@@ -229,19 +242,21 @@ try {
         Save-Screenshot $hwnd '10-synthetic-history'
         # No network in the fixture: exercise the exact user-facing read-only flow.
         $updateCheck = Wait-Until { By-Name $root 'Check for updates' } 'update check button'
-        $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update opt-in'
+        $startup = Wait-Until { By-Name $root 'Check for updates at startup' } 'startup update preference'
         $toggle = @($startup)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
-        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Startup check must default OFF' }
+        if ($toggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::On) { throw 'Startup check must default ON' }
         $toggle.Toggle()
-        $null = Wait-Until { By-Name $root 'Startup checks enabled. No updates will be downloaded.' } 'explicit startup check consent'
+        $null = Wait-Until { By-Name $root 'Startup checks disabled.' } 'startup check opt-out'
+        $toggle.Toggle()
+        $null = Wait-Until { By-Name $root 'Startup checks enabled. No updates will be downloaded.' } 'explicit re-enable startup checks'
         $toggle.Toggle()
         $null = Wait-Until { By-Name $root 'Startup checks disabled.' } 'startup check opt-out'
         @($updateCheck)[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
         $next = [version]$ExpectedVersion
         $expectedNext = "$($next.Major).$($next.Minor).$($next.Build + 1).0"
-        $null = Wait-Until { By-Name $root "Version $expectedNext is available, but has no eligible update installer." } 'fixture release status'
+        $null = Wait-Until { By-Name $root "Version $expectedNext Beta 1 is available on GitHub. Automatic installation is disabled until release signing and installer trust are configured." } 'fixture release status'
         $null = Wait-Until { By-Name $root 'Check only. Automatic installation is disabled until release signing and installer trust are configured.' } 'unsigned install is not enabled'
-        Write-Host 'PASS: update check mock status and explicit startup opt-in/opt-out'
+        Write-Host 'PASS: update check mock status and explicit startup opt-out/re-enable'
         $debugCheck = Wait-Until { By-Name $root 'Enable debug logging for this session' } 'debug logging opt-in'
         $debugToggle = @($debugCheck)[0].GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
         if ($debugToggle.Current.ToggleState -ne [System.Windows.Automation.ToggleState]::Off) { throw 'Debug logging must default OFF' }

@@ -48,6 +48,8 @@ public sealed partial class MainWindow : Window
     private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
     private readonly CancellationTokenSource _updateLifetime = new();
+    private CancellationTokenSource? _startupCheckCancellation;
+    private Uri? _updateReleasePage;
     private readonly string _runningVersion;
     private bool _checkingUpdate, _windowClosed;
     private bool _loginTracked;
@@ -165,7 +167,7 @@ public sealed partial class MainWindow : Window
             _updatePreference.TrySet(false);
 #endif
         };
-        if (_updatePreference.Enabled) DispatcherQueue.TryEnqueue(async () => await CheckUpdatesAsync());
+        if (_updatePreference.Enabled) DispatcherQueue.TryEnqueue(async () => await CheckUpdatesAsync(startup: true));
     }
 
     private void SetCompactStartupSize()
@@ -191,32 +193,58 @@ public sealed partial class MainWindow : Window
             StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
             UpdateStatusText.Text = "Could not save your startup preference. Try again.";
         }
-        else UpdateStatusText.Text = enabled ? "Startup checks enabled. No updates will be downloaded." : "Startup checks disabled.";
+        else
+        {
+            if (!enabled)
+            {
+                _startupCheckCancellation?.Cancel();
+                UpdateNoticeBanner.IsOpen = false;
+            }
+            UpdateStatusText.Text = enabled ? "Startup checks enabled. No updates will be downloaded." : "Startup checks disabled.";
+        }
     }
 
     private async void CheckUpdates_Click(object sender, RoutedEventArgs e) => await CheckUpdatesAsync();
 
-    private async Task CheckUpdatesAsync()
+    private async Task CheckUpdatesAsync(bool startup = false)
     {
-        if (_checkingUpdate || _windowClosed) return;
+        if (_checkingUpdate || _windowClosed || (startup && !_updatePreference.Enabled)) return;
         _checkingUpdate = true;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        if (startup) _startupCheckCancellation = timeout;
         CheckUpdatesButton.IsEnabled = false;
-        UpdateStatusText.Text = "Checking stable releases…";
+        UpdateReleasePageButton.Visibility = Visibility.Collapsed;
+        UpdateNoticeBanner.IsOpen = false;
+        _updateReleasePage = null;
+        UpdateStatusText.Text = "Checking public Windows releases…";
         DebugWrite(DiagnosticOperation.UpdateCheck, DiagnosticOutcome.Started);
         try
         {
 #if SQUADDOCK_QA_FIXTURE
             await Task.Yield();
             var installed = GitHubUpdate.ParseVersion(_runningVersion);
-            var result = new UpdateCheck(UpdateStatus.NewReleaseWithoutInstaller, new Version(installed.Major, installed.Minor, installed.Build + 1, 0), null);
+            var next = new Version(installed.Major, installed.Minor, installed.Build + 1, 0);
+            var result = new UpdateCheck(UpdateStatus.NewPublicWindowsRelease, next, null,
+                new Uri($"https://github.com/{GitHubUpdate.Repository}/releases/tag/v{next}-beta.1"), 1);
 #else
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_updateLifetime.Token);
-            timeout.CancelAfter(TimeSpan.FromSeconds(15));
             using var updater = new GitHubUpdate();
-            var result = await updater.ProbeAsync(_runningVersion, timeout.Token);
+            var result = await updater.ProbePublicAsync(_runningVersion, timeout.Token);
 #endif
-            if (!_windowClosed) UpdateStatusText.Text = result.Message;
+            if (_windowClosed || (startup && !_updatePreference.Enabled)) return;
+            UpdateStatusText.Text = result.Message;
+            _updateReleasePage = result.ReleasePage;
+            if (_updateReleasePage is not null)
+            {
+                UpdateReleasePageButton.Visibility = Visibility.Visible;
+                UpdateNoticeBanner.Message = result.Message;
+                UpdateNoticeBanner.IsOpen = startup;
+            }
             DebugWrite(DiagnosticOperation.UpdateCheck, DiagnosticOutcome.Succeeded);
+        }
+        catch (OperationCanceledException) when (_windowClosed || (startup && !_updatePreference.Enabled))
+        {
+            // Explicit opt-out or window closure cancels the startup request quietly.
         }
         catch (Exception error)
         {
@@ -225,9 +253,34 @@ public sealed partial class MainWindow : Window
         }
         finally
         {
+            if (startup) _startupCheckCancellation = null;
             _checkingUpdate = false;
             if (!_windowClosed) CheckUpdatesButton.IsEnabled = true;
         }
+    }
+
+    private void DismissUpdateNotice_Click(object sender, RoutedEventArgs e) => UpdateNoticeBanner.IsOpen = false;
+
+    private async void OpenUpdateRelease_Click(object sender, RoutedEventArgs e)
+    {
+        if (_windowClosed || _updateReleasePage is not Uri uri) return;
+#if SQUADDOCK_QA_FIXTURE
+        // Never open a real browser or make a network request in the synthetic fixture.
+        UpdateStatusText.Text = "Fixture release page selected (not opened).";
+        await Task.CompletedTask;
+#else
+        try
+        {
+            // The core constructs this URI solely from the canonical repository and
+            // validated tag. Only an explicit user click opens the page, never an asset.
+            if (!await global::Windows.System.Launcher.LaunchUriAsync(uri) && !_windowClosed)
+                UpdateStatusText.Text = "Could not open GitHub. Try again later.";
+        }
+        catch (Exception)
+        {
+            if (!_windowClosed) UpdateStatusText.Text = "Could not open GitHub. Try again later.";
+        }
+#endif
     }
 
     public void InitializeTray()
