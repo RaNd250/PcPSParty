@@ -86,6 +86,39 @@ jobs:
             throw 'Invalid public beta BUILD-INFO metadata.'
           }
 
+      - name: Build isolated disabled update-helper QA executable
+        shell: pwsh
+        env:
+          APP_VERSION: ${{ steps.publish.outputs.version }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'squaddock-windows-qa'
+          $helper = Join-Path $env:RUNNER_TEMP 'squaddock-update-helper-qa'
+          dotnet publish windows/src/Squadock.UpdateHelper/Squadock.UpdateHelper.csproj `
+            -c Release -p:Platform=x64 -r win-x64 --self-contained true `
+            -p:SquadockHelperVersion=$env:APP_VERSION -o $helper
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $helperExe = Join-Path $helper 'Squadock.UpdateHelper.exe'
+          $info = (Get-Item -LiteralPath $helperExe).VersionInfo
+          if ($info.FileVersion -cne $env:APP_VERSION -or $info.ProductName -cne 'Squadock Update Helper') { throw 'Update helper version/product metadata mismatch.' }
+          # Reuse only byte-identical .NET runtime/shared libraries; never replace the tested GUI payload.
+          foreach ($item in Get-ChildItem -LiteralPath $helper -File -Recurse) {
+            $relative = [IO.Path]::GetRelativePath($helper,$item.FullName)
+            $destination = Join-Path $out $relative
+            if (Test-Path -LiteralPath $destination) {
+              if ((Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash -cne (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash) { throw "Different shared helper/runtime file: $relative" }
+            } else {
+              New-Item -ItemType Directory -Force -Path (Split-Path -Parent $destination) | Out-Null
+              Copy-Item -LiteralPath $item.FullName -Destination $destination
+            }
+          }
+          $exe = Join-Path $out 'Squadock.UpdateHelper.exe'
+          $result = & $exe --self-test | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or $result.helper -ne 'draft' -or $result.executionEnabled -ne $false -or !$result.acl -or !$result.journal -or !$result.pipe) { throw 'Disabled helper synthetic self-test failed.' }
+          & $exe --apply-verified-beta
+          if ($LASTEXITCODE -ne 5) { throw 'Draft helper must reject all execution modes.' }
+          Write-Host 'PASS: separate fixed-name draft helper, synthetic checks only, execution refused.'
+          exit 0
+
       - name: Package the exact reviewed native bridge artifact
         shell: pwsh
         env:
