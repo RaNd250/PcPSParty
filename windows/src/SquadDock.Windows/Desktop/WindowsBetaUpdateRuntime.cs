@@ -22,7 +22,7 @@ internal sealed class WindowsBetaUpdateRuntime : IBetaProtectedInstallRuntime,IA
     private readonly BetaReleaseIdentity _release;
     private readonly JournalArtifact _artifact;
     private readonly string _sid;
-    private readonly int _session;
+    private readonly uint _session;
     private readonly WindowsBetaInstallerExecutor _executor;
     private ProtectedBetaStage? _stage;
     private ProtectedRetainedBetaPackage? _previous,_target;
@@ -31,7 +31,7 @@ internal sealed class WindowsBetaUpdateRuntime : IBetaProtectedInstallRuntime,IA
 
     private WindowsBetaUpdateRuntime(ProtectedBetaJournalStore journal,BetaWindowsMaintenanceLease maintenance,
         BetaPipeProcessProof.NormalHealthToken health,ProtectedHelperClosure helperClosure,ProtectedBetaStage stage,
-        byte[] pin,byte[] manifest,byte[] signature,BetaReleaseIdentity release,JournalArtifact artifact,string sid,int session)
+        byte[] pin,byte[] manifest,byte[] signature,BetaReleaseIdentity release,JournalArtifact artifact,string sid,uint session)
     {
         _journal=journal;_maintenance=maintenance;_health=health;_helperClosure=helperClosure;_stage=stage;
         _pin=pin;_manifest=manifest;_signature=signature;_release=release;_artifact=artifact;_sid=sid;_session=session;
@@ -50,7 +50,7 @@ internal sealed class WindowsBetaUpdateRuntime : IBetaProtectedInstallRuntime,IA
             originalManifest.Length is <1 or >SignedBetaUpdate.MaxManifestBytes||originalSignature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes)
             throw new UnauthorizedAccessException("Authenticated protected update inputs unavailable.");
         var head=BetaJournalCommit.Read(journal);using var identity=WindowsIdentity.GetCurrent();using var process=Process.GetCurrentProcess();
-        string sid=identity.User?.Value??throw new UnauthorizedAccessException("Missing elevated owner identity.");int session=process.SessionId;
+        string sid=identity.User?.Value??throw new UnauthorizedAccessException("Missing elevated owner identity.");uint session=checked((uint)process.SessionId);
         if(head.State.Transaction is not null||!head.State.OptedIn||head.State.AuthorizedUserSid!=sid||session<=0||
             !exit.MatchesOwner(normalHealth)||!normalHealth.MatchesProtectedOwner(sid,session)||Volatile.Read(ref _uncertain) is not null)
             throw new UnauthorizedAccessException("Exact enrolled original owner is unavailable.");
@@ -121,7 +121,7 @@ internal sealed class WindowsBetaUpdateRuntime : IBetaProtectedInstallRuntime,IA
     private Task<bool> HealthBoundaryAsync(BetaJournalReadResult head,SafeProcessHandle? exactSuspendedHealth,CancellationToken ct)
     {
         RequireHead(head);ct.ThrowIfCancellationRequested();
-        return Task.FromResult(HelperFresh(head,ct)&&PendingRestartClear()&&_maintenance.VerifyForExactHealthProcess(_health,exactSuspendedHealth));
+        return Task.FromResult(HelperFresh(head,ct)&&PendingRestartClear()&&(exactSuspendedHealth is null?_maintenance.VerifyImmediatelyBeforeInstaller():_maintenance.VerifyForExactHealthProcess(_health,exactSuspendedHealth)));
     }
     public async Task<JournalArtifact> ReverifyPackageAsync(BetaJournalReadResult head,BetaProtectedExecutionPurpose purpose,JournalArtifact expectedPackage,CancellationToken ct)
     {
