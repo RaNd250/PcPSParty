@@ -10,15 +10,19 @@ internal static class ProtectedBetaStageAcl
 {
     internal const string StageSddl = "O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
     internal const string FileSddl = "O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)";
+    internal const string RegistrySddl = "O:BAG:BAD:P(A;;KA;;;SY)(A;;KA;;;BA)";
     private const string Administrators = "S-1-5-32-544", SystemAccount = "S-1-5-18";
     private const string TrustedInstaller = "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
-    private const int FileAllAccess = 0x001f01ff;
+    private const int FileAllAccess = 0x001f01ff, RegistryAllAccess = 0x000f003f;
     private const uint MutatingRights = 0x500d0156; // GenericWrite/All, write/delete/ACL ownership rights
 
     private static bool TrustedOwner(SecurityIdentifier? sid) => sid?.Value is Administrators or SystemAccount or TrustedInstaller;
     private static bool StageOwner(SecurityIdentifier? sid) => sid?.Value is Administrators or SystemAccount;
 
-    internal static bool IsProtectedParent(RawSecurityDescriptor descriptor)
+    internal static bool IsProtectedParent(RawSecurityDescriptor descriptor) => IsProtectedParent(descriptor, MutatingRights);
+    internal static bool IsProtectedRegistryParent(RawSecurityDescriptor descriptor) => IsProtectedParent(descriptor, 0x500d0026);
+
+    private static bool IsProtectedParent(RawSecurityDescriptor descriptor, uint mutatingRights)
     {
         if (!TrustedOwner(descriptor.Owner) || descriptor.DiscretionaryAcl is not { } acl ||
             !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclPresent)) return false;
@@ -28,15 +32,16 @@ internal static class ProtectedBetaStageAcl
             if (ace is not CommonAce common || common.IsCallback) return false;
             if (common.AceQualifier == AceQualifier.AccessDenied) continue;
             if (common.AceQualifier != AceQualifier.AccessAllowed ||
-                ((unchecked((uint)common.AccessMask) & MutatingRights) != 0 && !TrustedOwner(common.SecurityIdentifier))) return false;
+                ((unchecked((uint)common.AccessMask) & mutatingRights) != 0 && !TrustedOwner(common.SecurityIdentifier))) return false;
         }
         return true;
     }
 
-    internal static bool IsExactStage(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.ObjectInherit | AceFlags.ContainerInherit);
-    internal static bool IsExactFile(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.None);
+    internal static bool IsExactStage(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.ObjectInherit | AceFlags.ContainerInherit, FileAllAccess);
+    internal static bool IsExactFile(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.None, FileAllAccess);
+    internal static bool IsExactRegistry(RawSecurityDescriptor descriptor) => IsExact(descriptor, AceFlags.None, RegistryAllAccess);
 
-    private static bool IsExact(RawSecurityDescriptor descriptor, AceFlags expectedFlags)
+    private static bool IsExact(RawSecurityDescriptor descriptor, AceFlags expectedFlags, int expectedAccess)
     {
         if (!StageOwner(descriptor.Owner) || !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclProtected) ||
             !descriptor.ControlFlags.HasFlag(ControlFlags.DiscretionaryAclPresent) || descriptor.DiscretionaryAcl is not { Count: 2 } acl) return false;
@@ -44,7 +49,7 @@ internal static class ProtectedBetaStageAcl
         foreach (GenericAce ace in acl)
         {
             if (ace is not CommonAce { AceQualifier: AceQualifier.AccessAllowed, IsCallback: false } common ||
-                common.AceFlags != expectedFlags || common.AccessMask != FileAllAccess ||
+                common.AceFlags != expectedFlags || common.AccessMask != expectedAccess ||
                 !StageOwner(common.SecurityIdentifier) || !allowed.Add(common.SecurityIdentifier.Value)) return false;
         }
         return allowed.SetEquals([Administrators, SystemAccount]);
@@ -54,6 +59,9 @@ internal static class ProtectedBetaStageAcl
     internal static bool SelfTest() =>
         IsExactStage(new RawSecurityDescriptor(StageSddl)) &&
         IsExactFile(new RawSecurityDescriptor(FileSddl)) &&
+        IsExactRegistry(new RawSecurityDescriptor(RegistrySddl)) &&
+        !IsExactRegistry(new RawSecurityDescriptor("O:BAG:BAD:P(A;;KA;;;SY)(A;;KR;;;BU)")) &&
+        !IsProtectedRegistryParent(new RawSecurityDescriptor("O:SYG:SYD:(A;;KA;;;SY)(A;;KW;;;BU)")) &&
         !IsExactFile(new RawSecurityDescriptor("O:BUG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)")) &&
         IsProtectedParent(new RawSecurityDescriptor("O:SYG:SYD:(A;;FA;;;SY)(A;;FA;;;BA)(A;;FRFX;;;BU)")) &&
         !IsProtectedParent(new RawSecurityDescriptor("O:SYG:SYD:(A;;FA;;;SY)(A;;FW;;;BU)")) &&

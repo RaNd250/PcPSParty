@@ -134,7 +134,7 @@ internal sealed class ProtectedBetaStage : IDisposable
     private static void DeleteFileBestEffort(string path) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
     private static void DeleteEmptyDirectoryBestEffort(string path) { try { Directory.Delete(path, recursive: false); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
 
-    private static bool IsElevatedAdminOrSystem()
+    internal static bool IsElevatedAdminOrSystem()
     {
         try
         {
@@ -147,7 +147,7 @@ internal sealed class ProtectedBetaStage : IDisposable
         catch (Exception) { return false; }
     }
 
-    private static SafeFileHandle OpenPinnedDirectory(string path)
+    internal static SafeFileHandle OpenPinnedDirectory(string path)
     {
         const uint readControlAndAttributes = 0x00020080, shareReadWrite = 3, openExisting = 3;
         const uint backupSemanticsAndOpenReparsePoint = 0x02200000;
@@ -170,7 +170,34 @@ internal sealed class ProtectedBetaStage : IDisposable
         catch { handle.Dispose(); throw; }
     }
 
-    private static RawSecurityDescriptor ReadAcl(SafeFileHandle directory)
+    // Existing protected journal objects are opened without following a reparse
+    // point or sharing writes/deletes. The file's exact protected owner/DACL and
+    // single-link ordinary identity are checked on that same exclusive handle.
+    internal static SafeFileHandle OpenExclusiveProtectedFile(string path)
+    {
+        var handle = CreateFileW(path, 0x80020000, 0, IntPtr.Zero, 3, 0x00200000, IntPtr.Zero);
+        if (handle.IsInvalid) { int error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error, "Could not open exclusive protected file."); }
+        try
+        {
+            VerifyProtectedFile(handle, path);
+            return handle;
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal static void VerifyProtectedFile(SafeFileHandle handle, string path)
+    {
+        if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
+        if ((info.Attributes & 0x410) != 0 || info.Links != 1 || !ProtectedBetaStageAcl.IsExactFile(ReadAcl(handle)))
+            throw new UnauthorizedAccessException("Protected file is not ordinary, single-link and admin/System-owned.");
+        var final = new StringBuilder(32768);
+        uint length = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
+        if (length == 0 || length >= final.Capacity || !final.ToString().StartsWith(@"\\?\", StringComparison.Ordinal) ||
+            !string.Equals(final.ToString()[4..], Path.GetFullPath(path), StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Protected file resolved to an unexpected path.");
+    }
+
+    internal static RawSecurityDescriptor ReadAcl(SafeFileHandle directory)
     {
         uint result = GetSecurityInfo(directory, 1, 5, out _, out _, out _, out _, out IntPtr descriptor);
         if (result != 0 || descriptor == IntPtr.Zero) throw new Win32Exception((int)result, "Could not verify staging directory security.");
@@ -198,7 +225,7 @@ internal sealed class ProtectedBetaStage : IDisposable
         finally { _ = LocalFree(descriptor); }
     }
 
-    private static SafeFileHandle CreateProtectedFile(string path)
+    internal static SafeFileHandle CreateProtectedFile(string path)
     {
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(ProtectedBetaStageAcl.FileSddl, 1, out IntPtr descriptor, out _))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not prepare protected file ACL.");

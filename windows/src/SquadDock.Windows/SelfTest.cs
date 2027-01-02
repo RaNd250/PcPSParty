@@ -46,7 +46,7 @@ internal static class SelfTest
 
     private static (string, bool, string) CheckProtectedBetaAcl()
     {
-        try { return ("protectedBetaAclPolicy", Desktop.ProtectedBetaStageAcl.SelfTest(), "synthetic ACL decisions only; no protected staging or elevation"); }
+        try { return ("protectedBetaAclPolicy", Desktop.ProtectedBetaStageAcl.SelfTest() && Desktop.ProtectedBetaJournalAnchor.SelfTest(), "synthetic ACL and anchor decisions only; no machine writes or elevation"); }
         catch (Exception) { return ("protectedBetaAclPolicy", false, "synthetic ACL decision failed"); }
     }
 
