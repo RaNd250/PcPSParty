@@ -15,10 +15,12 @@ internal sealed class QaFixtureBridge : ISquadBridge, IConversationBridge
     public long ConversationSession => _session;
     private int _polls;
     private bool _approval;
+    private int _directReads;
+    private bool _confirmedSend;
     public bool IsSignedIn() => _signedIn;
     public bool PartyAvailable() => true;
     public SquadBridgeError SignInNpsso(string value) => SquadBridgeError.NotOpen;
-    public void SignOut() { _session++; _signedIn = false; _inParty = false; }
+    public void SignOut() { _session++; _signedIn = false; _inParty = false; _directReads = 0; _confirmedSend = false; }
     public SquadBridgeError QrSignInStart(string? deviceName = null) { _approval = true; _polls = 0; return SquadBridgeError.Ok; }
     public void QrSignInCancel() { _approval = false; }
     public SquadBridgeJsonResult QrState()
@@ -52,12 +54,18 @@ internal sealed class QaFixtureBridge : ISquadBridge, IConversationBridge
     public Task<ConversationResult<ConversationPage>> ReadThreadAsync(long session,ConversationKey key,string before,CancellationToken token)
     {
         if (!Valid(session,token) || (key != DirectKey && key != GroupKey)) return Task.FromResult(new ConversationResult<ConversationPage>(null,ConversationError.Invalid));
-        var page = new ConversationPage(new PsnTextMessage[] {new("qa-1",true,key == DirectKey ? "QA received message" : "QA group message","QA Alice","7",false,null)},true);
+        if (key == DirectKey && ++_directReads == 2)
+            return Task.FromResult(new ConversationResult<ConversationPage>(null,ConversationError.Failed));
+        var messages = new List<PsnTextMessage> {new("qa-1",true,key == DirectKey ? "QA received message" : "QA group message","QA Alice","7",false,null)};
+        if (key == DirectKey && _confirmedSend) messages.Add(new("qa-2",true,"QA explicit send","QA You","1",true,null));
+        if (key == DirectKey && _directReads >= 3) messages.Add(new("qa-3",true,"QA reconnected message","QA Alice","7",false,null));
+        var page = new ConversationPage(messages,true);
         return Task.FromResult(new ConversationResult<ConversationPage>(page,ConversationError.None));
     }
     public Task<ConversationResult<PsnTextMessage>> SendTextAsync(long session,ConversationKey key,string text,CancellationToken token)
     {
         if (!Valid(session,token) || key != DirectKey || text != "QA explicit send") return Task.FromResult(new ConversationResult<PsnTextMessage>(null,ConversationError.Failed));
+        _confirmedSend = true;
         return Task.FromResult(new ConversationResult<PsnTextMessage>(new("qa-2",true,text,"QA You","1",true,null),ConversationError.None));
     }
     public void Dispose() => IsClosed = true;

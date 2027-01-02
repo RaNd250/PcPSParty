@@ -19,8 +19,24 @@ public sealed class AvatarView : UserControl
     private readonly TextBlock _initials = new() { Text = "?", FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
     private readonly Image _photo = new() { Stretch = Stretch.UniformToFill, Visibility = Visibility.Collapsed };
     private Uri? _loadedUri;
+    private long _loadedGeneration = -1;
     private static readonly HttpClient Client = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false, UseDefaultCredentials = false }) { Timeout = TimeSpan.FromSeconds(10) };
-    private static readonly Dictionary<Uri, Task<byte[]?>> Cache = new();
+    private sealed record CachedAvatar(Task<byte[]?> Bytes, DateTimeOffset Expires);
+    private static readonly Dictionary<Uri, CachedAvatar> Cache = new();
+    private static CancellationTokenSource CacheLifetime = new();
+    private static long CacheGeneration;
+    public static void ResetCache()
+    {
+        CancellationTokenSource old;
+        lock (Cache)
+        {
+            old = CacheLifetime;
+            CacheLifetime = new CancellationTokenSource();
+            CacheGeneration++;
+            Cache.Clear();
+        }
+        old.Cancel(); old.Dispose();
+    }
     private static readonly SemaphoreSlim Downloads = new(4);
     private const int MaxBytes = 1024 * 1024;
     private static bool Allowed(Uri uri) => uri.IsAbsoluteUri && uri.Scheme == Uri.UriSchemeHttps && uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) &&
@@ -29,23 +45,31 @@ public sealed class AvatarView : UserControl
     {
         lock (Cache)
         {
-            if (Cache.TryGetValue(uri, out var cached)) return cached;
+            if (Cache.TryGetValue(uri, out var cached) && cached.Expires > DateTimeOffset.UtcNow &&
+                (!cached.Bytes.IsCompletedSuccessfully || cached.Bytes.Result is not null)) return cached.Bytes;
+            Cache.Remove(uri);
             if (Cache.Count >= 64) Cache.Remove(Cache.Keys.First());
-            return Cache[uri] = DownloadAsync(uri);
+            var bytes = DownloadAsync(uri, CacheLifetime.Token);
+            Cache[uri] = new CachedAvatar(bytes, DateTimeOffset.UtcNow.AddMinutes(10));
+            return bytes;
         }
     }
-    private static async Task<byte[]?> DownloadAsync(Uri uri)
+    private static async Task<byte[]?> DownloadAsync(Uri uri, CancellationToken lifetime)
     {
 #if SQUADDOCK_QA_FIXTURE
         await Task.Yield();
+        if (lifetime.IsCancellationRequested) return null;
         if (uri.AbsoluteUri == "https://image.playstation.com/squadock-fixture.png")
             return Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAUUlEQVR4nGPQWJACRzZRd+CIWuIMNDUdyGWgqelQC2hnOsgCmpqOYgGNYpuBpqZDLaBpSmWgqemj+WA0H4zmg9F8MJoPRvPBaD4YzQdDJx8AAPAVPEygz7mQAAAAAElFTkSuQmCC");
         return null;
 #else
-        await Downloads.WaitAsync().ConfigureAwait(false);
+        bool acquired = false;
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime);
+            timeout.CancelAfter(TimeSpan.FromSeconds(10));
+            await Downloads.WaitAsync(timeout.Token).ConfigureAwait(false);
+            acquired = true;
             for (int i = 0; i < 4; i++)
             {
                 if (!Allowed(uri)) return null;
@@ -62,7 +86,7 @@ public sealed class AvatarView : UserControl
             }
         }
         catch (Exception) { }
-        finally { Downloads.Release(); }
+        finally { if (acquired) Downloads.Release(); }
         return null;
 #endif
     }
@@ -79,7 +103,10 @@ public sealed class AvatarView : UserControl
     {
         _initials.Text = string.IsNullOrWhiteSpace(Initials) ? "?" : Initials;
         Uri? uri = AvatarUrl;
-        if (uri == _loadedUri) return;
+        long generation;
+        lock (Cache) generation = CacheGeneration;
+        if (uri == _loadedUri && generation == _loadedGeneration) return;
+        _loadedGeneration = generation;
         _loadedUri = uri; _photo.Source = null; _photo.Visibility = Visibility.Collapsed; _initials.Visibility = Visibility.Visible;
         ToolTipService.SetToolTip(this, "Profile avatar unavailable — initials shown.");
         AutomationProperties.SetName(_photo, "Profile avatar unavailable");
@@ -87,7 +114,7 @@ public sealed class AvatarView : UserControl
         try
         {
             var bytes = await LoadAsync(uri);
-            if (bytes is null || _loadedUri != uri) return;
+            if (bytes is null || _loadedUri != uri || generation != CacheGeneration) return;
             using var stream = new InMemoryRandomAccessStream();
             using (var writer = new DataWriter(stream))
             {
@@ -96,14 +123,14 @@ public sealed class AvatarView : UserControl
             stream.Seek(0);
             var bitmap = new BitmapImage { DecodePixelWidth = 72, DecodePixelHeight = 72 };
             await bitmap.SetSourceAsync(stream);
-            if (_loadedUri != uri || bitmap.PixelWidth == 0) return;
+            if (_loadedUri != uri || generation != CacheGeneration || bitmap.PixelWidth == 0) return;
             _photo.Source = bitmap; _photo.Visibility = Visibility.Visible; _initials.Visibility = Visibility.Collapsed;
             AutomationProperties.SetName(_photo, "PlayStation profile avatar");
             ToolTipService.SetToolTip(this, "PlayStation profile avatar");
         }
         catch (Exception)
         {
-            if (_loadedUri == uri) { _photo.Source = null; ToolTipService.SetToolTip(this, "Profile avatar could not load — initials shown."); }
+            if (_loadedUri == uri && generation == CacheGeneration) { _photo.Source = null; ToolTipService.SetToolTip(this, "Profile avatar could not load — initials shown."); }
         }
     }
 }
