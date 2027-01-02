@@ -36,6 +36,8 @@ public static class Program
         // capture. Inno may fall back to an elevated token; refuse that path.
         if (Array.IndexOf(args, LoginLaunchRegistration.EnableFromSetupArgument) >= 0)
         {
+            // No hidden/headless or service-session registration (or modal dialog).
+            if (!Environment.UserInteractive || System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) return 5;
             if (args.Length == 1 && VerifiedUnelevatedToken() && LoginLaunchRegistration.TryEnableFromSetup()) return 0;
             MessageBoxW(IntPtr.Zero,
                 "Setup completed, but Launch with Windows was not enabled. The installed app or original normal-user context could not be verified, or an existing startup entry prevented registration. Open Squadock normally from Start and enable Launch Squadock with Windows in Settings if available.",
