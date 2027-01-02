@@ -49,11 +49,27 @@ internal sealed partial class BetaPipeProcessProof
         private readonly BetaPipePeerExpectation _peer;
         private readonly SemaphoreSlim _gate=new(1,1);
         private bool _disposed,_invalid;
+        private SafeProcessHandle? _suspendedHealthChild;
         private static UncertainHealth? _uncertain;
         private sealed record UncertainHealth(SafeProcessHandle Process,SafeWaitHandle Thread,SafeWaitHandle Job,
             ProtectedInstalledClosure Closure,NormalHealthToken Token,IBetaExecutionMaintenanceLease Maintenance);
         internal static bool HasUnconfirmedHealth=>Volatile.Read(ref _uncertain) is not null;
         internal NormalHealthToken(SafeAccessTokenHandle token,BetaPipePeerExpectation peer){_token=token;_peer=peer;}
+        internal bool MatchesProtectedOwner(string sid,uint session)=>
+            !_disposed&&!_invalid&&_peer.AuthorizedNormalSid==sid&&_peer.SessionId==session&&
+            NormalTokenMatches(ObserveToken(_token),_peer);
+        internal uint? VerifyExactSuspendedChild(SafeProcessHandle child)
+        {
+            if(_disposed||_invalid||!ReferenceEquals(child,_suspendedHealthChild)||child.IsInvalid||child.IsClosed)return null;
+            try
+            {
+                string app=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolderOption.DoNotVerify),"Squadock","Squadock.Windows.exe");
+                uint pid=GetProcessId(child);
+                return pid!=0&&Alive(child)&&ExactHealthImage(child,app)&&NormalTokenMatches(ObserveToken(child),_peer)&&
+                    ProcessIdToSessionId(pid,out uint session)&&session==_peer.SessionId ? pid : null;
+            }
+            catch(Exception){return null;}
+        }
 
         internal async Task<JournalObservation> ProbeAsync(IProtectedBetaJournalStore journal,BetaJournalReadResult exactHead,
             JournalArtifact expectedArtifact,IBetaExecutionMaintenanceLease maintenance,
@@ -75,8 +91,10 @@ internal sealed partial class BetaPipeProcessProof
                 async Task RequireBoundary(SafeProcessHandle? suspended,CancellationToken token)
                 {
                     token.ThrowIfCancellationRequested();
+                    bool maintenanceOwned=suspended is null ? await maintenance.VerifyOwnedAsync(token).ConfigureAwait(false) :
+                        maintenance is BetaWindowsMaintenanceLease concrete && concrete.VerifyForExactHealthProcess(this,suspended);
                     if(BetaJournalCommit.Read(journal)!=exactHead||!NormalTokenMatches(ObserveToken(_token),_peer)||
-                        !await maintenance.VerifyOwnedAsync(token).ConfigureAwait(false)||
+                        !maintenanceOwned||
                         !await boundary(exactHead,suspended,token).ConfigureAwait(false)||BetaJournalCommit.Read(journal)!=exactHead)
                         throw new UnauthorizedAccessException("Normal health boundary changed.");
                 }
@@ -147,7 +165,9 @@ internal sealed partial class BetaPipeProcessProof
                     throw new UnauthorizedAccessException("Suspended normal health process not verified.");
                 if(!AssignProcessToJobObject(job,process))throw new Win32Exception(Marshal.GetLastWin32Error());
                 assigned=true;
-                await boundary(process,ct).ConfigureAwait(false);
+                _suspendedHealthChild=process;
+                try{await boundary(process,ct).ConfigureAwait(false);}
+                finally{_suspendedHealthChild=null;}
                 if(!ExactHealthImage(process,path)||!Alive(process)||!NormalTokenMatches(ObserveToken(process),_peer)||
                     !IsProcessInJob(process,job,out bool member)||!member||ActiveCount(job)!=1)
                     throw new UnauthorizedAccessException("Normal health process changed.");

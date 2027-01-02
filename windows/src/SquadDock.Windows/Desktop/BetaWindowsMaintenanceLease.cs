@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using SquadDock.Core.Updates;
+using Microsoft.Win32.SafeHandles;
 
 namespace SquadDock.Windows.Desktop;
 
@@ -49,6 +50,23 @@ internal sealed class BetaWindowsMaintenanceLease : IBetaExecutionMaintenanceLea
            !BetaTransactionMaintenance.Active(@"Local\SquadDock.Windows.Running") &&
            BetaAllSessionClientGuard.IsClear(checked((uint)Environment.ProcessId)) &&
            _marker.VerifyOwned();
+
+    // Narrow exception: a held exact suspended health child, minted by the
+    // normal token capability for the same accepted owner. No numeric PID
+    // supplied by the caller; all other current and legacy clients deny.
+    internal bool VerifyForExactHealthProcess(BetaPipeProcessProof.NormalHealthToken owner,SafeProcessHandle child)
+    {
+        try
+        {
+            if(_disposed||!_marker.VerifyOwned()||!_exit.MatchesOwner(owner)||
+                !_helper.Verify(()=>checked((uint)Environment.ProcessId))||
+                BetaTransactionMaintenance.Active(@"Local\SquadDock.Windows.Running"))return false;
+            uint? health=owner.VerifyExactSuspendedChild(child);
+            return health is not null&&BetaAllSessionClientGuard.IsClear(checked((uint)Environment.ProcessId),health)&&
+                owner.VerifyExactSuspendedChild(child)==health&&_marker.VerifyOwned();
+        }
+        catch(Exception){return false;}
+    }
 
     // Ordinary Inno may acquire its own lock after this check. This last local
     // check must NOT release the transaction marker. If the ordinary installer

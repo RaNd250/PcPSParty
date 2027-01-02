@@ -11,7 +11,7 @@ namespace SquadDock.Windows.Desktop;
 /// be excluded. Enumeration error, truncation or unknown filename fails closed.</summary>
 internal static class BetaAllSessionClientGuard
 {
-    internal static bool IsClear(uint? exactVerifiedCurrentHelperPid=null)
+    internal static bool IsClear(uint? exactVerifiedCurrentHelperPid=null,uint? exactVerifiedSuspendedHealthPid=null)
     {
         if(!OperatingSystem.IsWindows()) return false;
         try
@@ -23,7 +23,7 @@ internal static class BetaAllSessionClientGuard
             var seen=new HashSet<uint>();
             do
             {
-                if(!seen.Add(row.Pid) || !Allows(row.Pid,row.Exe,exactVerifiedCurrentHelperPid)) return false;
+                if(!seen.Add(row.Pid) || !Allows(row.Pid,row.Exe,exactVerifiedCurrentHelperPid,exactVerifiedSuspendedHealthPid)) return false;
                 row.Size=(uint)Marshal.SizeOf<ProcessEntry>();
             } while(Process32NextW(snapshot,ref row));
             return Marshal.GetLastWin32Error()==18 /* ERROR_NO_MORE_FILES */ && seen.Count>0;
@@ -31,10 +31,12 @@ internal static class BetaAllSessionClientGuard
         catch(Exception) { return false; }
     }
 
-    internal static bool Allows(uint pid,string? name,uint? exactVerifiedCurrentHelperPid)
+    internal static bool Allows(uint pid,string? name,uint? exactVerifiedCurrentHelperPid,uint? exactVerifiedSuspendedHealthPid=null)
     {
         if(string.IsNullOrWhiteSpace(name) || name.Length>=259) return false;
-        if(name.Equals("Squadock.Windows.exe",StringComparison.OrdinalIgnoreCase)) return false;
+        if(name.Equals("Squadock.Windows.exe",StringComparison.OrdinalIgnoreCase))
+            return pid!=0 && exactVerifiedSuspendedHealthPid==pid;
+        if(name.Equals("SquadDock.exe",StringComparison.OrdinalIgnoreCase)||name.Equals("PcPSParty.exe",StringComparison.OrdinalIgnoreCase))return false;
         if(name.Equals("Squadock.UpdateHelper.exe",StringComparison.OrdinalIgnoreCase))
             return pid!=0 && exactVerifiedCurrentHelperPid==pid;
         return true;

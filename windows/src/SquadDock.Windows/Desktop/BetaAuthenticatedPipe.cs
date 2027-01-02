@@ -30,16 +30,28 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
     {
         private readonly SafeProcessHandle _exited;
         private readonly uint _pid;
-        private AcceptedVoluntaryExit(SafeProcessHandle exited,uint pid) { _exited=exited; _pid=pid; }
+        private BetaPipeProcessProof.NormalHealthToken? _health;
+        private readonly BetaPipePeerExpectation _owner;
+        private AcceptedVoluntaryExit(SafeProcessHandle exited,BetaPipePeerExpectation owner,BetaPipeProcessProof.NormalHealthToken? health)
+        { _exited=exited; _pid=owner.ExpectedPid; _owner=owner; _health=health; }
         internal bool Verify()=>BetaPipeProcessProof.CompletedNormalExit(_exited,_pid);
-        internal static AcceptedVoluntaryExit FromAcceptedPipe(BetaAuthenticatedPipe pipe)
+        internal bool MatchesOwner(BetaPipeProcessProof.NormalHealthToken token)=>
+            Verify() && token.MatchesProtectedOwner(_owner.AuthorizedNormalSid,_owner.SessionId);
+        internal BetaPipeProcessProof.NormalHealthToken TakeNormalHealthToken()
+        {
+            if(!Verify())throw new UnauthorizedAccessException("Accepted exit no longer verified.");
+            return Interlocked.Exchange(ref _health,null)??throw new InvalidOperationException("Normal health token unavailable or already consumed.");
+        }
+        internal static AcceptedVoluntaryExit FromAcceptedPipe(BetaAuthenticatedPipe pipe,BetaPipeProcessProof.NormalHealthToken? health)
         {
             if(pipe._normalServer || pipe._disposed || !pipe._acceptedExitEvidenceAvailable)
                 throw new UnauthorizedAccessException("Authenticated voluntary exit not observed.");
             pipe._acceptedExitEvidenceAvailable=false;
-            return new(pipe._peer.DuplicateCompletedNormalExit(),pipe._peer.Expectation.ExpectedPid);
+            if(health is not null && !health.MatchesProtectedOwner(pipe._peer.Expectation.AuthorizedNormalSid,pipe._peer.Expectation.SessionId))
+                throw new UnauthorizedAccessException("Normal health owner changed.");
+            return new(pipe._peer.DuplicateCompletedNormalExit(),pipe._peer.Expectation,health);
         }
-        public void Dispose()=>_exited.Dispose();
+        public void Dispose(){Interlocked.Exchange(ref _health,null)?.Dispose();_exited.Dispose();}
     }
 
     private BetaAuthenticatedPipe(PipeStream pipe,BetaPipeProcessProof local,BetaPipeProcessProof peer,BetaPipeCorrelation correlation,bool normalServer)
@@ -229,14 +241,16 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
         Func<BetaLeaseCommand,CancellationToken,Task<bool>> reverifyProtectedBeforeAcceptance,
         Func<CancellationToken,Task<bool>> independentlyReverifyAllClientsStoppedAfterExit,
         CancellationToken ct=default,
-        Action<AcceptedVoluntaryExit>? acceptExitEvidence=null)
+        Action<AcceptedVoluntaryExit>? acceptExitEvidence=null,bool captureNormalHealth=false)
     {
+        if(captureNormalHealth&&acceptExitEvidence is null)throw new ArgumentException("Normal health capability requires an accepted exit owner.");
         if(_normalServer || !_helperStageReady || Interlocked.CompareExchange(ref _used,3,2)!=2)
             throw new InvalidOperationException("Beta pipe lease is unavailable or already consumed.");
         var state=new BetaLeaseControlState(); bool finalReplyDelivered=false;
         byte[] challenge=_correlation.ChallengeCopy();
         using var lifetime=CancellationTokenSource.CreateLinkedTokenSource(ct); lifetime.CancelAfter(TimeSpan.FromMinutes(2));
         CancellationTokenSource? exitWindow=null;
+        BetaPipeProcessProof.NormalHealthToken? capturedHealth=null;
         try
         {
             VerifyConnection();
@@ -281,6 +295,13 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
                 bool independentlyReady=state.CanAccept(control) && await reverifyProtectedBeforeAcceptance(control.Command,token).ConfigureAwait(false);
                 VerifyConnection();
                 var response=state.Apply(control,independentlyReady);
+                if(captureNormalHealth&&response.Reply==BetaLeaseReply.ExitIntentAccepted)
+                {
+                    if(capturedHealth is not null)throw new InvalidOperationException("Duplicate normal health capability.");
+                    VerifyConnection();
+                    capturedHealth=_peer.CaptureNormalHealthToken(()=>BetaPipeNative.ServerPid(_pipe.SafePipeHandle));
+                    VerifyConnection();
+                }
                 await BetaPipeLeaseControl.WriteResponseAsync(_pipe,challenge,response,token).ConfigureAwait(false);
                 if(response.Reply==BetaLeaseReply.ExitIntentAccepted)
                 {
@@ -291,14 +312,16 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
             if(state.Phase==BetaLeasePhase.ExitObservedAndReverified && acceptExitEvidence is not null)
             {
                 _acceptedExitEvidenceAvailable=true;
-                var evidence=AcceptedVoluntaryExit.FromAcceptedPipe(this);
+                if(captureNormalHealth&&capturedHealth is null)throw new UnauthorizedAccessException("No captured normal health capability.");
+                var evidence=AcceptedVoluntaryExit.FromAcceptedPipe(this,capturedHealth);
+                capturedHealth=null; // ownership moved only after accepted exit
                 try { acceptExitEvidence(evidence); }
                 catch { evidence.Dispose(); throw; }
             }
             return state.Phase;
         }
         catch(Exception) { state.Abort(); return BetaLeasePhase.Aborted; }
-        finally { exitWindow?.Dispose(); Dispose(); }
+        finally { capturedHealth?.Dispose(); exitWindow?.Dispose(); Dispose(); }
     }
     public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
     public void Dispose()
