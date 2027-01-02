@@ -28,6 +28,7 @@
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalAnchor.cs" Link="Desktop\ProtectedBetaJournalAnchor.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedBetaJournalStore.cs" Link="Desktop\ProtectedBetaJournalStore.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\ProtectedInstalledClosure.cs" Link="Desktop\ProtectedInstalledClosure.cs" />
+    <Compile Include="..\SquadDock.Windows\Desktop\ProtectedHelperClosure.cs" Link="Desktop\ProtectedHelperClosure.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaAuthenticatedPipe.cs" Link="Desktop\BetaAuthenticatedPipe.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeNative.cs" Link="Desktop\BetaPipeNative.cs" />
     <Compile Include="..\SquadDock.Windows\Desktop\BetaPipeProcessProof.cs" Link="Desktop\BetaPipeProcessProof.cs" />
