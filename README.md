@@ -1,6 +1,10 @@
 # Squadock
 
-An independent open-source desktop companion for PlayStation parties. A public Windows beta is available; a macOS Apple Silicon development beta/preview is in progress. Squadock is not affiliated with or endorsed by Sony Interactive Entertainment.
+## PC. PlayStation. One party.
+
+**Cross-platform party chat for PC & PS5.**
+
+Talk with your PlayStation friends from your PC using an independent, open-source desktop companion for PlayStation parties. A public Windows beta is available; a macOS Apple Silicon development beta/preview is in progress. Squadock connects to PlayStation parties, not cross-platform gameplay, and is not affiliated with or endorsed by Sony Interactive Entertainment.
 
 ## Platforms
 
