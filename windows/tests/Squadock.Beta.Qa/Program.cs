@@ -61,6 +61,7 @@ internal static class Program
         try
         {
             Guard(); Require(args.Length==0,"No caller path or arguments accepted.");
+            Require(ProtectedBetaStageAcl.SelfTest(),"Native ACL policy self-test failed.");
             string? mode=Environment.GetEnvironmentVariable("SQUADOCK_DISPOSABLE_BETA_QA_CASE");
             Require(mode is null or "" or "normal" or "cancel","Unknown fixed QA case.");
             cancellationCase=mode=="cancel";
