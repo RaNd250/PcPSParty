@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using System.Diagnostics;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Principal;
-using Microsoft.Win32.SafeHandles;
 using SquadDock.Core.Updates;
 
 namespace SquadDock.Windows.Desktop;
@@ -21,7 +19,6 @@ internal static class WindowsBetaHelperHost
     private static ReadOnlySpan<byte> CompiledReleaseSpki=>[];
     private static bool AuditedHandoffReady=>false;
     private static readonly SemaphoreSlim Single=new(1,1);
-    private const uint QueryAndSynchronize=0x00101000;
 
     // Exact future dispatch shape. No path, pin, URL, manifest or command
     // arguments beyond the fixed operation and canonical local rendezvous.
@@ -62,14 +59,10 @@ internal static class WindowsBetaHelperHost
                 correlation.ServerPid==0||correlation.ServerPid==checked((uint)current.Id))
                 return BetaExecutionDisposition.Blocked;
             uint session=checked((uint)current.SessionId);
-            // The correlation is only a rendezvous hint. Retain the actual
-            // object with limited query/sync rights, then pipe independently
-            // verifies its live kernel server PID, protected app path, token
-            // role, session and same-account elevated helper identity.
-            using var expected=OpenProcess(QueryAndSynchronize,false,correlation.ServerPid);
-            if(expected.IsInvalid||BetaPipeProcessProof.PidOf(expected)!=correlation.ServerPid)
-                return BetaExecutionDisposition.Blocked;
-            using var pipe=BetaAuthenticatedPipe.ConnectElevated(correlation,expected);
+            // The correlation is only a rendezvous hint. Connect and verify
+            // the actual kernel pipe server before opening its limited process
+            // handle, then reverify protected path, token and continuity.
+            using var pipe=BetaAuthenticatedPipe.ConnectElevatedFromKernelPeer(correlation);
             journal=ProtectedBetaJournalStore.OpenExisting();
             var head=BetaJournalCommit.Read(journal);
             if(head.State.Transaction is not null||!head.State.OptedIn||head.State.AuthorizedUserSid!=sid||
@@ -173,6 +166,4 @@ internal static class WindowsBetaHelperHost
         }
     }
 
-    [DllImport("kernel32.dll",SetLastError=true)]
-    private static extern SafeProcessHandle OpenProcess(uint rights,[MarshalAs(UnmanagedType.Bool)]bool inherit,uint pid);
 }

@@ -104,6 +104,27 @@ internal sealed partial class BetaPipeProcessProof : IDisposable
             throw new Win32Exception(Marshal.GetLastWin32Error(),"Could not hold expected beta peer process.");
         return new(copy,expected);
     }
+    // Narrow exception to HoldExpected's actual launch handle requirement:
+    // this is an already-held, ACL-verified local pipe server endpoint. Open
+    // only its independently kernel-reported PID with query/sync, then recheck.
+    internal static BetaPipeProcessProof HoldKernelNormalPeer(SafePipeHandle pipe,BetaPipePeerExpectation expected)
+    {
+        if(expected.Role!=BetaPipePeerRole.NormalInteractiveUser||expected.ExpectedPid==0)
+            throw new UnauthorizedAccessException("Invalid kernel normal peer expectation.");
+        BetaPipeNative.VerifyHandle(pipe,expected.AuthorizedNormalSid);
+        uint pid=BetaPipeNative.ServerPid(pipe);
+        if(pid==0||pid!=expected.ExpectedPid)throw new UnauthorizedAccessException("Kernel normal peer changed.");
+        var handle=OpenProcess(QueryAndSynchronize,false,pid);
+        if(handle.IsInvalid){int error=Marshal.GetLastWin32Error();handle.Dispose();throw new Win32Exception(error);}
+        BetaPipeProcessProof? result=null;
+        try
+        {
+            result=new(handle,expected);
+            if(!result.Verify(()=>BetaPipeNative.ServerPid(pipe)))throw new UnauthorizedAccessException("Held kernel normal peer continuity failed.");
+            return result;
+        }
+        catch{if(result is not null)result.Dispose();else handle.Dispose();throw;}
+    }
     internal static uint PidOf(SafeProcessHandle expectedProcess) => GetProcessId(expectedProcess);
 
     internal bool Verify(Func<uint> kernelPeerPid)

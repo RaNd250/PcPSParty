@@ -114,6 +114,28 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
         catch { pipe?.Dispose(); peer?.Dispose(); local.Dispose(); throw; }
     }
 
+    // Elevated rendezvous: pipe ACL and actual kernel endpoint first.
+    // Never open the command-line numeric PID on its own. A live process
+    // object remains pinned from this moment through the accepted exit.
+    internal static BetaAuthenticatedPipe ConnectElevatedFromKernelPeer(BetaPipeCorrelation correlation)
+    {
+        var local=BetaPipeProcessProof.HoldCurrent(BetaPipePeerRole.ElevatedInteractiveAdministrator);
+        BetaPipeProcessProof? peer=null;NamedPipeClientStream? pipe=null;
+        try
+        {
+            pipe=BetaPipeNative.ConnectClient(correlation,local.Expectation.AuthorizedNormalSid);
+            uint kernelPid=BetaPipeNative.ServerPid(pipe.SafePipeHandle);
+            if(kernelPid==0||kernelPid!=correlation.ServerPid)throw new UnauthorizedAccessException("Kernel beta pipe server identity differs.");
+            var expected=new BetaPipePeerExpectation(kernelPid,local.Expectation.SessionId,
+                local.Expectation.AuthorizedNormalSid,BetaPipePeerRole.NormalInteractiveUser);
+            peer=BetaPipeProcessProof.HoldKernelNormalPeer(pipe.SafePipeHandle,expected);
+            var connection=new BetaAuthenticatedPipe(pipe,local,peer,correlation,normalServer:false);
+            pipe=null;peer=null;
+            return connection;
+        }
+        catch{pipe?.Dispose();peer?.Dispose();local.Dispose();throw;}
+    }
+
     private void VerifyConnection()
     {
         ObjectDisposedException.ThrowIf(_disposed,this);
