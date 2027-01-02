@@ -1,4 +1,4 @@
-# Privacy in the Windows research build
+# Privacy in the Squadock Windows public beta
 
 The native bridge can contact PSN. Offline tests need no account.
 
@@ -12,15 +12,17 @@ The native bridge can contact PSN. Offline tests need no account.
   requests party member avatars over HTTPS from URLs supplied by the
   friends list and caches them in memory. The optional overlay can expose
   names, avatars, party ID and microphone state over other windows.
-- In the next Windows build, existing direct/group text conversations are
-  requested only by an explicit foreground refresh and selection; messages
-  remain in memory and are cleared on leaving the view or account/session
-  changes. An explicit Send gesture sends only to the selected existing
-  conversation, with no background polling, read receipt, automatic retry,
-  conversation creation or inference from a voice-party identifier. A send
-  whose outcome cannot be confirmed is not automatically repeated. No message
-  text or identifiers are written to local history, diagnostics or recordings.
-  Existing text conversations may be unrelated to the current voice party.
+- In Windows 2027.1.12.0, existing direct/group text conversations and their
+  selected history are retained in a bounded, account-scoped memory cache across
+  tab changes. The active visible chat refreshes its selected thread and list
+  periodically; no refresh runs while hidden, minimized or on other tabs. Failed
+  refreshes retain cached messages, with stale status; there is no automatic send
+  retry, read receipt, conversation creation or inference from a voice-party ID.
+  Sign-out/account change and exit clear the cache; drafts are not persisted to
+  disk and no chat text or identifiers are written to history, diagnostics or
+  recordings. Profile images use existing verified provider HTTPS URLs and a
+  bounded account-lifetime memory cache, with initials if unavailable. Existing
+  group text conversations may be unrelated to the current voice party.
 - Bridge-only connections are selected by default. Clearing that option
   allows direct peer links that may expose network addresses.
 - **Enable mic** can transmit microphone audio to the party. Use **Mute**
@@ -58,6 +60,7 @@ The native bridge can contact PSN. Offline tests need no account.
   profile name and avatar from the signed-in session. An avatar request uses the
   existing HTTPS image-loading path; this profile display is not written to debug
   logs.
+- **Launch Squadock with Windows** is optional and disabled by default. In the installed Windows client, explicitly enabling this setting (in Settings or the unchecked installer Finish option) registers its fixed executable command for the current Windows user; disabling removes only the exact app-owned entry. No account data is stored in this registry value. Starting at login does not itself enable microphone capture, sign in, or install an update.
 - **Updates** in Settings checks public Windows release metadata (including
   betas) for this project's GitHub repository when requested and, from Windows
   2027.1.11.0, at startup by default. You can turn off startup checks in
@@ -78,16 +81,18 @@ The native bridge can contact PSN. Offline tests need no account.
   exceeding 10 MiB and retains at most three ZIP archives. Clear debug logs
   deletes these local records; there is no automatic upload. The separate
   local action history has its own clear control.
-- The source installer copies project files locally and creates a Start menu
-  shortcut. The separate WinUI beta setup (pending Windows CI) installs only for
-  the current Windows user, creates a Start Menu shortcut and uninstall entry,
-  and does not launch the app or register it for startup. Uninstall removes
+- The Windows x64 beta setup requests normal administrator approval for a
+  machine-wide Program Files installation and creates a Start Menu shortcut and
+  uninstall entry. The optional checked Finish launch starts the app only in a
+  verified original normal-user context. The separate Launch with Windows
+  choice is off by default and requires an explicit current-user opt-in; it
+  does not run elevated or modify unrelated startup entries. Uninstall removes
   installed program files but preserves local settings, history, diagnostics
-  and Documents recordings. It is not signed or eligible for automatic updates.
+  and Documents recordings. This beta is unsigned; startup checks are read-only
+  release notices and automatic installation is not enabled.
 
-This research build has no Sony endorsement. See the
+Squadock is an independent open-source project and is not affiliated with,
+sponsored by or endorsed by Sony Interactive Entertainment. See the
 [PlayStation privacy policy](https://www.playstation.com/legal/privacy-policy/).
-Review network exposure, deletion, revocation and dependency policies before
-any public distribution.
 
 Contact hello@squadock.cc. Do not send sensitive account information.

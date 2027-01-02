@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
+using SquadDock.Windows.Controls;
 using SquadDock.Core.Models;
 using SquadDock.Core.SquadBridge;
 using SquadDock.Core.Audio;
@@ -41,12 +43,31 @@ public sealed partial class MainWindow : Window
     private long? _visibleConversationSession;
     private bool _updatingConversationUi;
     private bool _conversationForeground;
+    private readonly DispatcherTimer _conversationTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private DateTimeOffset _conversationDue = DateTimeOffset.MinValue, _conversationListDue = DateTimeOffset.MinValue;
+    private bool _conversationPolling;
+    private IReadOnlyList<PsnConversation>? _shownConversationList;
+    private IReadOnlyList<PsnTextMessage>? _shownConversationMessages;
+    private IReadOnlyList<FriendInfo>? _shownChatFriends;
+    private ConversationKey? _shownThread;
+    private double _chatScrollOffset;
+    private sealed record ChatRow(PsnConversation Conversation, string Initials, Uri? AvatarUrl, string Preview)
+    {
+        public string DisplayName => Conversation.DisplayName;
+        public override string ToString() => DisplayName;
+    }
+    private sealed record ChatMessageRow(string SenderLabel, string Initials, Uri? AvatarUrl, string TimeLabel, string DisplayText, HorizontalAlignment BubbleAlignment)
+    {
+        public int AvatarColumn => BubbleAlignment == HorizontalAlignment.Right ? 2 : 0;
+        public Visibility TimeVisibility => string.IsNullOrEmpty(TimeLabel) ? Visibility.Collapsed : Visibility.Visible;
+    }
     private readonly WindowsPartyAudio? _audio;
     private readonly PartyPlaybackPolicy _playbackPolicy = new();
     private readonly LocalActionHistory _history;
     private readonly LocalDiagnostics _diagnostics;
     private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
+    private readonly LoginLaunchRegistration _loginLaunch = new();
     private readonly CancellationTokenSource _updateLifetime = new();
     private CancellationTokenSource? _startupCheckCancellation;
     private Uri? _updateReleasePage;
@@ -103,6 +124,7 @@ public sealed partial class MainWindow : Window
         _updatePreference = new UpdatePreference(localData.UpdatePreference);
 #endif
         StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
+        RefreshWindowsLoginLaunchUi();
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
         SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
         MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
@@ -142,12 +164,14 @@ public sealed partial class MainWindow : Window
         _partyTimer.Start();
         _controllerTimer.Tick += (_, _) => PollController();
         _controllerTimer.Start();
+        _conversationTimer.Tick += async (_, _) => await ConversationTickAsync();
+        _conversationTimer.Start();
         AppWindow.Closing += (_, e) =>
         {
             if (!_reallyClose && _tray?.Available == true)
             {
                 StopVoiceRecording();
-                ClearConversation();
+                if (!_conversationViewModel.IsSending) _conversationViewModel.Cancel();
                 e.Cancel = true; AppWindow.Hide();
             }
         };
@@ -155,11 +179,12 @@ public sealed partial class MainWindow : Window
         {
             _windowClosed = true;
             _conversationViewModel.Dispose();
+            AvatarView.ResetCache();
             ConversationInput.Text = string.Empty;
             _updateLifetime.Cancel();
             _diagnostics.SetEnabled(false);
             _audio?.StopRecording();
-            _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop();
+            _approvalTimer.Stop(); _partyTimer.Stop(); _controllerTimer.Stop(); _conversationTimer.Stop();
             _tray?.Dispose(); _overlay?.Close(); _overlay = null;
 #if SQUADDOCK_QA_FIXTURE
             _history.Clear();
@@ -183,6 +208,27 @@ public sealed partial class MainWindow : Window
             if (width > 0 && height > 0) AppWindow.Resize(new global::Windows.Graphics.SizeInt32(width, height));
         }
         catch (Exception) { /* Default system size remains a safe fallback. */ }
+    }
+
+    private void RefreshWindowsLoginLaunchUi()
+    {
+        LoginLaunchState state = _loginLaunch.Inspect();
+        WindowsLoginLaunchCheck.IsChecked = state == LoginLaunchState.Enabled;
+        WindowsLoginLaunchCheck.IsEnabled = state is LoginLaunchState.Enabled or LoginLaunchState.Disabled;
+        WindowsLoginLaunchStatus.Text = state switch
+        {
+            LoginLaunchState.Enabled => "Launch with Windows enabled for this user.",
+            LoginLaunchState.Disabled => "Launch with Windows disabled for this user.",
+            LoginLaunchState.ForeignEntry => "An existing startup entry differs. Squadock will not replace or remove it.",
+            _ => "Available only in the registered Program Files install running as a normal user."
+        };
+    }
+
+    private void WindowsLoginLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        bool success = _loginLaunch.TrySet(WindowsLoginLaunchCheck.IsChecked == true);
+        RefreshWindowsLoginLaunchUi();
+        if (!success) WindowsLoginLaunchStatus.Text = "Could not change the startup entry. Existing data was preserved.";
     }
 
     private void StartupUpdates_Click(object sender, RoutedEventArgs e)
@@ -348,8 +394,13 @@ public sealed partial class MainWindow : Window
             return;
         }
 
-        if (tag != "Conversation" && _conversationForeground) ClearConversation();
+        if (tag != "Conversation" && _conversationForeground)
+        {
+            _chatScrollOffset = ConversationPanel.VerticalOffset;
+            if (!_conversationViewModel.IsSending) _conversationViewModel.Cancel();
+        }
         _conversationForeground = tag == "Conversation";
+        if (_conversationForeground) _conversationDue = DateTimeOffset.MinValue;
         AccountPanel.Visibility = Visibility.Collapsed;
         PartyFriendsPanel.Visibility = Visibility.Collapsed;
         SettingsPanel.Visibility = Visibility.Collapsed;
@@ -367,7 +418,32 @@ public sealed partial class MainWindow : Window
         {
             selected.Visibility = Visibility.Visible;
             UpdateConversationUi();
+            if (_conversationForeground)
+            {
+                DispatcherQueue.TryEnqueue(() => ConversationPanel.ChangeView(null, _chatScrollOffset, null, true));
+                _ = ConversationTickAsync();
+            }
         }
+    }
+
+    private void ConversationPanel_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        bool wide = e.NewSize.Width >= 620;
+        ChatSidebarColumn.Width = wide ? new GridLength(210) : new GridLength(1, GridUnitType.Star);
+        ChatTimelineColumn.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        ChatSecondRow.Height = wide ? new GridLength(0) : GridLength.Auto;
+        Grid.SetColumn(ChatTimeline, wide ? 1 : 0);
+        Grid.SetRow(ChatTimeline, wide ? 0 : 1);
+        UpdateChatTimelineHeight();
+    }
+
+    private void UpdateChatTimelineHeight()
+    {
+        double height = ConversationPanel.ActualHeight;
+        if (height <= 0) return;
+        // Keep the composer reachable in compact windows while scrolling within the timeline.
+        double reserved = ConversationVoiceCard.Visibility == Visibility.Visible ? 385 : 270;
+        ConversationMessagesList.MaxHeight = Math.Clamp(height - reserved, 90, 320);
     }
 
     private void PartyFriendsPanel_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -760,12 +836,38 @@ public sealed partial class MainWindow : Window
         Record(ref _lastPartyState, DiagnosticOperation.PartyState, stage);
     }
 
-    private bool CanUseConversation => !_windowClosed && AppWindow.IsVisible && _conversationForeground && _accountViewModel.IsSignedIn && !_accountViewModel.IsQrSignInActive && _conversationViewModel.IsAvailable;
+    private bool CanUseConversation => !_windowClosed && AppWindow.IsVisible &&
+        (AppWindow.Presenter is not OverlappedPresenter p || p.State != OverlappedPresenterState.Minimized) &&
+        _conversationForeground && _accountViewModel.IsSignedIn && !_accountViewModel.IsQrSignInActive && _conversationViewModel.IsAvailable;
     private void ClearConversation()
     {
         _conversationViewModel.Clear();
+        AvatarView.ResetCache();
+        _chatScrollOffset = 0;
+        _conversationDue = _conversationListDue = DateTimeOffset.MinValue;
         ConversationInput.Text = string.Empty;
         UpdateConversationUi();
+    }
+    private static string ChatInitials(string name) => string.IsNullOrWhiteSpace(name) ? "?" : name[..Math.Min(2, name.Length)].ToUpperInvariant();
+    private Uri? FriendAvatar(string accountId) => string.IsNullOrWhiteSpace(accountId) ? null :
+        _friendsViewModel.Friends.FirstOrDefault(x => x.AccountId == accountId)?.AvatarUrl;
+    private ChatRow MakeChatRow(PsnConversation chat)
+    {
+        var name = chat.DisplayName;
+        // Match exact provider account IDs only; group avatars are not supplied.
+        var avatar = !chat.IsGroup ? chat.Members.Select(m => FriendAvatar(m.AccountId)).FirstOrDefault(uri => uri is not null) : null;
+        var preview = chat.Latest?.DisplayText ?? "";
+        if (preview.Length > 90) preview = preview[..90] + "…";
+        var time = chat.Latest?.SentAtUtc ?? chat.UpdatedAtUtc;
+        if (time is not null) preview = time.Value.ToLocalTime().ToString("g") + (preview.Length > 0 ? " · " + preview : "");
+        return new ChatRow(chat, ChatInitials(name), avatar, preview);
+    }
+    private ChatMessageRow MakeMessageRow(PsnTextMessage message)
+    {
+        string name = string.IsNullOrWhiteSpace(message.SenderOnlineId) ? "Unknown sender" : message.SenderOnlineId;
+        var avatar = message.IsOwnMessage ? _accountViewModel.Identity?.AvatarUrl : FriendAvatar(message.SenderAccountId);
+        return new ChatMessageRow(message.IsOwnMessage ? name + " (you)" : name, ChatInitials(name), avatar,
+            message.SentAtUtc?.ToLocalTime().ToString("g") ?? "", message.DisplayText, message.IsOwnMessage ? HorizontalAlignment.Right : HorizontalAlignment.Left);
     }
     private void UpdateConversationUi()
     {
@@ -774,46 +876,111 @@ public sealed partial class MainWindow : Window
         try
         {
             var vm = _conversationViewModel;
-            if (!ReferenceEquals(ConversationList.ItemsSource, vm.Conversations)) ConversationList.ItemsSource = vm.Conversations;
-            if (!Equals(ConversationList.SelectedItem, vm.Selected)) ConversationList.SelectedItem = vm.Selected;
-            if (!ReferenceEquals(ConversationMessagesList.ItemsSource, vm.Messages)) ConversationMessagesList.ItemsSource = vm.Messages;
+            var friendsChanged = _shownChatFriends is null || !_shownChatFriends.SequenceEqual(_friendsViewModel.Friends);
+            if (!ReferenceEquals(_shownConversationList, vm.Conversations) || friendsChanged)
+            {
+                _shownConversationList = vm.Conversations;
+                GroupConversationList.ItemsSource = vm.Conversations.Where(x => x.IsGroup).Select(MakeChatRow).ToArray();
+                DirectConversationList.ItemsSource = vm.Conversations.Where(x => !x.IsGroup).Select(MakeChatRow).ToArray();
+            }
+            var groups = (ChatRow[]?)GroupConversationList.ItemsSource ?? [];
+            var direct = (ChatRow[]?)DirectConversationList.ItemsSource ?? [];
+            var groupSelection = groups.FirstOrDefault(x => x.Conversation.Key == vm.Selected?.Key);
+            var directSelection = direct.FirstOrDefault(x => x.Conversation.Key == vm.Selected?.Key);
+            if (!Equals(GroupConversationList.SelectedItem, groupSelection)) GroupConversationList.SelectedItem = groupSelection;
+            if (!Equals(DirectConversationList.SelectedItem, directSelection)) DirectConversationList.SelectedItem = directSelection;
+            EmptyGroupChats.Visibility = groups.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            EmptyDirectChats.Visibility = direct.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (_shownConversationMessages is null || !_shownConversationMessages.SequenceEqual(vm.Messages) || _shownThread != vm.Selected?.Key || friendsChanged)
+            {
+                // Scroll to newest only on thread selection or newly appended data, never on every UI tick.
+                bool appended = _shownThread != vm.Selected?.Key || (_shownConversationMessages?.LastOrDefault()?.Id != vm.Messages.LastOrDefault()?.Id);
+                _shownConversationMessages = vm.Messages;
+                _shownThread = vm.Selected?.Key;
+                var rows = vm.Messages.Select(MakeMessageRow).ToArray();
+                ConversationMessagesList.ItemsSource = rows;
+                if (appended && rows.Length > 0) ConversationMessagesList.ScrollIntoView(rows[^1]);
+            }
+            _shownChatFriends = _friendsViewModel.Friends;
             ConversationStatusText.Text = !_accountViewModel.IsSignedIn ? "Sign in to load existing conversations." : vm.StatusMessage;
             SelectedConversationText.Text = vm.Selected is { } selected ? $"{(selected.IsGroup ? "Group" : "Direct")} · {selected.DisplayName}" : "Choose a conversation";
             bool ready = CanUseConversation && !vm.IsBusy;
-            ConversationList.IsEnabled = ready;
+            GroupConversationList.IsEnabled = DirectConversationList.IsEnabled = CanUseConversation && !vm.IsSending;
             RefreshConversationsButton.IsEnabled = ready;
             RefreshThreadButton.IsEnabled = ready && vm.CanSend;
             OlderMessagesButton.IsEnabled = ready && vm.CanLoadOlder;
-            ConversationInput.IsEnabled = ready && vm.CanSend;
-            SendMessageButton.IsEnabled = ConversationInput.IsEnabled && !string.IsNullOrWhiteSpace(ConversationInput.Text);
+            ConversationInput.IsEnabled = CanUseConversation && vm.Selected is not null && !vm.IsSending;
+            SendMessageButton.IsEnabled = ready && vm.CanSend && !string.IsNullOrWhiteSpace(ConversationInput.Text);
             CancelMessageRequestButton.IsEnabled = CanUseConversation && vm.IsBusy;
-            ConversationList.Visibility = vm.Conversations.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            EmptyConversationText.Text = vm.Selected is null ? "Select a chat to see its messages." : vm.IsBusy ? "Loading messages…" : "No messages loaded.";
+            EmptyConversationText.Visibility = vm.Messages.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             ConversationMessagesList.Visibility = vm.Messages.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         finally { _updatingConversationUi = false; }
     }
+    private async Task ConversationTickAsync()
+    {
+        if (!CanUseConversation)
+        {
+            if (_conversationPolling && !_conversationViewModel.IsSending) _conversationViewModel.Cancel();
+            return;
+        }
+        if (_conversationPolling || _conversationViewModel.IsBusy || DateTimeOffset.UtcNow < _conversationDue) return;
+        _conversationPolling = true;
+        try
+        {
+            bool okay;
+            if (DateTimeOffset.UtcNow >= _conversationListDue)
+            {
+                await _conversationViewModel.RefreshConversationsAsync();
+                okay = _conversationViewModel.Conversations.Count > 0;
+                _conversationListDue = DateTimeOffset.UtcNow.AddSeconds(okay ? 60 : 90);
+            }
+            else if (_conversationViewModel.Selected is not null) okay = await _conversationViewModel.RefreshSelectedAsync();
+            else okay = true;
+            _conversationDue = DateTimeOffset.UtcNow.AddSeconds(okay ? 20 : 60);
+        }
+        finally { _conversationPolling = false; }
+    }
     private async void RefreshConversations_Click(object sender, RoutedEventArgs e)
     {
         if (!CanUseConversation || _conversationViewModel.IsBusy) return;
-        ConversationInput.Text = string.Empty;
+        _conversationDue = DateTimeOffset.UtcNow.AddSeconds(20);
         await _conversationViewModel.RefreshConversationsAsync();
+        _conversationListDue = DateTimeOffset.UtcNow.AddSeconds(60);
     }
     private async void Conversation_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_updatingConversationUi || !CanUseConversation || _conversationViewModel.IsBusy || ConversationList.SelectedItem is not PsnConversation chosen) return;
+        if (_updatingConversationUi || !CanUseConversation || _conversationViewModel.IsSending || sender is not ListView list || list.SelectedItem is not ChatRow chosen) return;
         ConversationInput.Text = string.Empty;
-        await _conversationViewModel.SelectAsync(chosen.Key);
+        _conversationDue = DateTimeOffset.UtcNow.AddSeconds(20);
+        await _conversationViewModel.SelectAsync(chosen.Conversation.Key);
     }
-    private async void RefreshThread_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) await _conversationViewModel.RefreshSelectedAsync(); }
-    private async void LoadOlder_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) await _conversationViewModel.LoadOlderAsync(); }
+    private async void RefreshThread_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) { _conversationDue = DateTimeOffset.UtcNow.AddSeconds(20); await _conversationViewModel.RefreshSelectedAsync(); } }
+    private async void LoadOlder_Click(object sender, RoutedEventArgs e) { if (CanUseConversation) { _conversationDue = DateTimeOffset.UtcNow.AddSeconds(20); await _conversationViewModel.LoadOlderAsync(); } }
     private void ConversationInput_Changed(object sender, TextChangedEventArgs e) => UpdateConversationUi();
+    private void ConversationInput_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Enter) return;
+        var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(global::Windows.System.VirtualKey.Shift);
+        if ((shift & global::Windows.UI.Core.CoreVirtualKeyStates.Down) != 0) return;
+        e.Handled = true;
+        if (SendMessageButton.IsEnabled) SendMessage_Click(sender, e);
+    }
     private async void SendMessage_Click(object sender, RoutedEventArgs e)
     {
         if (!CanUseConversation || !_conversationViewModel.CanSend || string.IsNullOrWhiteSpace(ConversationInput.Text)) return;
         string text = ConversationInput.Text;
+        _conversationDue = DateTimeOffset.UtcNow.AddSeconds(20);
         if (await _conversationViewModel.SendAsync(text) && ConversationInput.Text == text) ConversationInput.Text = string.Empty;
     }
     private void CancelMessageRequest_Click(object sender, RoutedEventArgs e) => _conversationViewModel.Cancel();
+    private void ConversationMic_Click(object sender, RoutedEventArgs e)
+    {
+        if (MuteButton.IsEnabled) MuteButton_Click(sender, e);
+        else if (EnableMicButton.IsEnabled) EnableMicButton_Click(sender, e);
+    }
+    private void ConversationVoice_Click(object sender, RoutedEventArgs e) => Nav.SelectedItem = PartyFriendsNavItem;
 
     private void UpdateAccountUi()
     {
@@ -888,6 +1055,7 @@ public sealed partial class MainWindow : Window
         if (!ReferenceEquals(InvitationsList.ItemsSource, _friendsViewModel.Invitations))
             InvitationsList.ItemsSource = _friendsViewModel.Invitations;
         UpdateControls();
+        UpdateConversationUi();
     }
     private void List_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateControls();
 
@@ -930,6 +1098,19 @@ public sealed partial class MainWindow : Window
         SpeakerButton.Content = speaker ? "Party speaker: on" : "Party speaker: off";
         SpeakerMuteButton.IsEnabled = party && live && _audio is not null;
         SpeakerMuteButton.Content = _audio?.SpeakerMuted == true ? "Speaker mute: on" : "Speaker mute: off";
+        var voiceCardVisibility = signedIn && _partyViewModel.InParty ? Visibility.Visible : Visibility.Collapsed;
+        if (ConversationVoiceCard.Visibility != voiceCardVisibility)
+        {
+            ConversationVoiceCard.Visibility = voiceCardVisibility;
+            UpdateChatTimelineHeight();
+        }
+        ConversationVoiceState.Text = "Current voice party · " + _partyViewModel.StateSummary;
+        ConversationVoiceRoster.Text = _partyViewModel.Members.Count == 0 ? "Waiting for participants." :
+            string.Join(" · ", _partyViewModel.Members.Select(m => m.OnlineId + (m.IsTalking && !m.IsMuted ? " (speaking)" : "")));
+        ConversationMicButton.Content = capture ? "Mute mic" : "Enable mic";
+        ConversationMicButton.IsEnabled = MuteButton.IsEnabled || EnableMicButton.IsEnabled;
+        ConversationSpeakerButton.Content = _audio?.SpeakerMuted == true ? "Unmute speaker" : "Mute speaker";
+        ConversationSpeakerButton.IsEnabled = SpeakerMuteButton.IsEnabled;
         AudioStatusText.Text = $"Capture {(capture ? "on" : "off")} · Speaker {(speaker ? "on" : "off")}" +
             (_speakerStartFailed ? " · Could not open speaker. Select a device and retry." : "");
         bool recording = _audio?.RecordingActive == true;

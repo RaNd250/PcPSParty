@@ -69,16 +69,20 @@ jobs:
           Write-Host "Validated PE $($info.ProductName) $version, FileVersion=$($info.FileVersion)"
           "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
           @"
-          Squadock.Windows — UNSIGNED QA PROTOTYPE, NOT A RELEASE
+          Squadock.Windows — UNSIGNED PUBLIC BETA
           Version: $version
-          Research build: not a Sony-sanctioned integration. PSN sign-in is
-          research-only; no sanctioned PSN party connection.
+          Independent open-source PlayStation companion. Not affiliated with,
+          sponsored by or endorsed by Sony Interactive Entertainment.
           Commit: $env:GITHUB_SHA
           Built by: $env:GITHUB_WORKFLOW ($env:GITHUB_RUN_ID)
-          No signing certificate is enrolled yet (see docs/signpath/README.md
-          and docs/code-signing-policy.md). Do not redistribute this build as
-          an official Squadock release.
+          This build is not Authenticode signed. Automatic installation is not enabled.
+          Obtain public beta downloads only from the project's tagged GitHub prereleases;
+          verify the published SHA-256 checksums. Untagged CI candidates are not releases.
           "@ | Out-File -FilePath (Join-Path $out 'BUILD-INFO.txt') -Encoding utf8
+          $buildInfo = Get-Content -LiteralPath (Join-Path $out 'BUILD-INFO.txt') -Raw
+          if ($buildInfo -notmatch 'UNSIGNED PUBLIC BETA' -or $buildInfo -match 'research|prototype' -or $buildInfo -notmatch [regex]::Escape($env:GITHUB_SHA)) {
+            throw 'Invalid public beta BUILD-INFO metadata.'
+          }
 
       - name: Package the exact reviewed native bridge artifact
         shell: pwsh
