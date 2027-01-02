@@ -31,12 +31,13 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
         private readonly SafeProcessHandle _exited;
         private readonly uint _pid;
         private BetaPipeProcessProof.NormalHealthToken? _health;
+        private readonly BetaPipeProcessProof.NormalHealthToken? _healthIdentity;
         private readonly BetaPipePeerExpectation _owner;
         private AcceptedVoluntaryExit(SafeProcessHandle exited,BetaPipePeerExpectation owner,BetaPipeProcessProof.NormalHealthToken? health)
-        { _exited=exited; _pid=owner.ExpectedPid; _owner=owner; _health=health; }
+        { _exited=exited; _pid=owner.ExpectedPid; _owner=owner; _health=health; _healthIdentity=health; }
         internal bool Verify()=>BetaPipeProcessProof.CompletedNormalExit(_exited,_pid);
         internal bool MatchesOwner(BetaPipeProcessProof.NormalHealthToken token)=>
-            Verify() && token.MatchesProtectedOwner(_owner.AuthorizedNormalSid,_owner.SessionId);
+            Verify() && ReferenceEquals(token,_healthIdentity) && token.MatchesProtectedOwner(_owner.AuthorizedNormalSid,_owner.SessionId);
         internal BetaPipeProcessProof.NormalHealthToken TakeNormalHealthToken()
         {
             if(!Verify())throw new UnauthorizedAccessException("Accepted exit no longer verified.");
@@ -314,8 +315,11 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
                 _acceptedExitEvidenceAvailable=true;
                 if(captureNormalHealth&&capturedHealth is null)throw new UnauthorizedAccessException("No captured normal health capability.");
                 var evidence=AcceptedVoluntaryExit.FromAcceptedPipe(this,capturedHealth);
-                capturedHealth=null; // ownership moved only after accepted exit
-                try { acceptExitEvidence(evidence); }
+                try
+                {
+                    acceptExitEvidence(evidence);
+                    capturedHealth=null; // transfer only on successful callback
+                }
                 catch { evidence.Dispose(); throw; }
             }
             return state.Phase;

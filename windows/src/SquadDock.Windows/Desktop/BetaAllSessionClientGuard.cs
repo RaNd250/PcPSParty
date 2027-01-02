@@ -11,7 +11,13 @@ namespace SquadDock.Windows.Desktop;
 /// be excluded. Enumeration error, truncation or unknown filename fails closed.</summary>
 internal static class BetaAllSessionClientGuard
 {
-    internal static bool IsClear(uint? exactVerifiedCurrentHelperPid=null,uint? exactVerifiedSuspendedHealthPid=null)
+    internal static bool IsClear(uint? exactVerifiedCurrentHelperPid=null)=>IsClearCore(exactVerifiedCurrentHelperPid,null);
+    internal static bool IsClearWithExactHealth(uint helperPid,BetaPipeProcessProof.NormalHealthToken owner,SafeProcessHandle child)
+    {
+        uint? id=owner.VerifyExactSuspendedChild(child);
+        return id is not null&&IsClearCore(helperPid,id)&&owner.VerifyExactSuspendedChild(child)==id;
+    }
+    private static bool IsClearCore(uint? exactVerifiedCurrentHelperPid,uint? exactVerifiedSuspendedHealthPid)
     {
         if(!OperatingSystem.IsWindows()) return false;
         try

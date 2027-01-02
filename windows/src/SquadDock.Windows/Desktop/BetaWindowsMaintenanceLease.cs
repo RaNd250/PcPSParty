@@ -61,9 +61,7 @@ internal sealed class BetaWindowsMaintenanceLease : IBetaExecutionMaintenanceLea
             if(_disposed||!_marker.VerifyOwned()||!_exit.MatchesOwner(owner)||
                 !_helper.Verify(()=>checked((uint)Environment.ProcessId))||
                 BetaTransactionMaintenance.Active(@"Local\SquadDock.Windows.Running"))return false;
-            uint? health=owner.VerifyExactSuspendedChild(child);
-            return health is not null&&BetaAllSessionClientGuard.IsClear(checked((uint)Environment.ProcessId),health)&&
-                owner.VerifyExactSuspendedChild(child)==health&&_marker.VerifyOwned();
+            return BetaAllSessionClientGuard.IsClearWithExactHealth(checked((uint)Environment.ProcessId),owner,child)&&_marker.VerifyOwned();
         }
         catch(Exception){return false;}
     }
