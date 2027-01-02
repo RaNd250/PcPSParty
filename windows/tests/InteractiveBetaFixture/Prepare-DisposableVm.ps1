@@ -6,6 +6,7 @@ param([Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$Ex
       [Parameter(Mandatory=$true)][ValidatePattern('^[0-9a-f]{64}$')][string]$ExpectedSumsSha256, [switch]$VerifyOnly)
 $ErrorActionPreference='Stop'
 if(!$IsWindows -or ![Environment]::Is64BitProcess -or ![Environment]::UserInteractive){throw 'Use native interactive PowerShell 7 x64 on disposable VM.'}
+if([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces().Where({$_.NetworkInterfaceType -ne [Net.NetworkInformation.NetworkInterfaceType]::Loopback -and $_.OperationalStatus -eq [Net.NetworkInformation.OperationalStatus]::Up}).Count){throw 'Disconnect all non-loopback network interfaces; use local hypervisor console only.'}
 $owner=[Security.Principal.WindowsIdentity]::GetCurrent()
 if($owner.IsSystem -or !([Security.Principal.WindowsPrincipal]::new($owner).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))){throw 'Ordinary same-account elevated PowerShell required.'}
 $model=(Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).Model

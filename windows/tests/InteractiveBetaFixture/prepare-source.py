@@ -33,25 +33,39 @@ replace(desk/"WindowsBetaHelperHost.cs","private static ReadOnlySpan<byte> Compi
 replace(desk/"WindowsBetaHelperHost.cs","private static bool AuditedHandoffReady=>false;","private static bool AuditedHandoffReady=>QaInteractiveFixture.Enabled;")
 for name in ("BetaManualRepairActivation.cs","WindowsBetaConsentActivation.cs"):
     replace(desk/name,"internal static bool Enabled=>false;","internal static bool Enabled=>QaInteractiveFixture.Enabled;")
+enrollment=desk/"WindowsBetaEnrollmentActivation.cs"
+replace(enrollment,"internal static bool Enabled=>false;","internal static bool Enabled=>QaInteractiveFixture.Enabled;")
+replace(enrollment,"internal static string BaselineVersion=>string.Empty;","internal static string BaselineVersion=>QaInteractiveFixture.VersionA;")
+replace(enrollment,"internal static string BaselineSourceCommit=>string.Empty;","internal static string BaselineSourceCommit=>QaInteractiveFixture.SourceCommit;")
+replace(enrollment,"internal static bool IsReviewedLocalFixture(BetaReleaseIdentity identity,string installerSha256,string helperSha256)=>false;","internal static bool IsReviewedLocalFixture(BetaReleaseIdentity identity,string installerSha256,string helperSha256)=>QaInteractiveFixture.IsReviewedLocalFixture(identity,installerSha256,helperSha256);")
+# The signed local identity is the sole QA enrollment metadata route. If it
+# differs, fail closed. No attempt to resolve a synthetic public release.
+replace(desk/"WindowsBetaHelperHost.Enrollment.cs",'            if(!metadata){using var publicRelease=new SignedBetaReleaseClient(CompiledReleaseSpki.ToArray(),evidence.HelperIdentity);metadata=await publicRelease.VerifyBootstrapReleaseMetadataAsync(evidence.Identity,evidence.Manifest,evidence.Signature,evidence.InstallerSha256,ct).ConfigureAwait(false);}', '            if(!metadata)return 5; // QA local fixture only')
 for name in ("BetaWindowsMaintenanceLease.cs","BetaWindowsRecoveryMaintenanceLease.cs"):
     replace(desk/name,"public bool AtomicInstallerHandoffVerified=>false;","public bool AtomicInstallerHandoffVerified=>QaInteractiveFixture.Enabled;")
 replace(root/"windows/src/SquadDock.Core/Updates/HelperPayloadProbePolicy.cs","Squadock.UpdateHelper — PROTECTED UPDATE HELPER","Squadock.UpdateHelper — INTERACTIVE QA NOT FOR DISTRIBUTION")
 replace(root/"windows/src/SquadDock.Core/Updates/InstalledPayloadProbePolicy.cs","Squadock.Windows — UNSIGNED PUBLIC BETA","Squadock.Windows — INTERACTIVE QA NOT FOR DISTRIBUTION")
 replace(desk/"WindowsBetaNormalRuntime.cs","_client.DiscoverAndStageAsync,RequestProtectedHandoffAsync","QaInteractiveFixtureApp.DiscoverLocalAsync,RequestProtectedHandoffAsync")
-# Only actual fixed early offline self-tests and explicit QA commands can run;
-# no login/startup/GUI/network dispatch in these separately labeled artifacts.
+# Retain the actual WinUI app and live UI idle/close coordination, but
+# require explicit disposable-VM offline UI command. No ordinary startup,
+# launch-after-install, account/PSN network workflow in this fixture.
 program=root/"windows/src/SquadDock.Windows/Program.cs"
-s=program.read_text(encoding="utf-8")
-start=s.index("        // A separate unchecked Finish checkbox")
-end=s.index('    [DllImport("advapi32.dll"',start)
-s=s[:start]+'''        return QaInteractiveFixtureApp.RunAsync(args).GetAwaiter().GetResult();
-    }
+replace(program,"        // A separate unchecked Finish checkbox", """        if(args is ["--qa-ui-offline"])
+        {
+            if(!QaInteractiveFixture.Enabled||!VerifiedUnelevatedToken())return 5;
+            args=[];
+        }
+        else return QaInteractiveFixtureApp.RunAsync(args).GetAwaiter().GetResult();
 
-'''+s[end:]
-program.write_text(s,encoding="utf-8")
+        // A separate unchecked Finish checkbox""")
+replace(root/"windows/src/SquadDock.Windows/MainWindow.xaml.cs","private static ReadOnlySpan<byte> CompiledBetaReleaseKeySpki => [];","private static ReadOnlySpan<byte> CompiledBetaReleaseKeySpki => QaInteractiveFixture.Enabled ? QaInteractiveFixture.Pin : [];")
 replace(helper/"Program.cs",'        if (args.Length != 1 || args[0] != "--self-test") return 5;', '''        if (args.Length != 1 || args[0] != "--self-test")
         {
             if(!QaInteractiveFixture.Enabled)return 5;
+            if(args is ["--manual-enrollment"])
+                return WindowsBetaHelperHost.RunNormalEnrollmentInvocationAsync(args).GetAwaiter().GetResult();
+            if(WindowsBetaHelperHost.TryParseEnrollmentInvocation(args,out _))
+                return WindowsBetaHelperHost.RunEnrollmentInvocationAsync(args).GetAwaiter().GetResult();
             if(args.Length==1&&args[0]=="--manual-repair")
             {
                 using var confirmation=ProtectedNormalRepairConfirmation.ConfirmPending(QaInteractiveFixture.Pin);

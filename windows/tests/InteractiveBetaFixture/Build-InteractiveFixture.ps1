@@ -61,6 +61,8 @@ try {
         # modes must refuse even if a command-line correlation looks canonical.
         & $helperExe --apply-verified-beta 1 ('Squadock.BetaUpdate.v2.1.'+('a'*64))
         if($LASTEXITCODE -ne 5){throw 'QA helper dispatch enabled on builder.'}
+        & $helperExe --manual-enrollment
+        if($LASTEXITCODE -ne 5){throw 'QA enrollment dispatch enabled on builder.'}
         & $helperExe --manual-repair-elevated ('Squadock.BetaRepair.v2.1.'+('a'*64))
         if($LASTEXITCODE -ne 5){throw 'QA repair dispatch enabled on builder.'}
         @"
@@ -119,7 +121,7 @@ Squadock.Windows — INTERACTIVE QA NOT FOR DISTRIBUTION
 Version: $version
 Commit: $commit
 Fixture fingerprint: $fingerprint
-Synthetic local fixture; no real release/tag, no PSN or GUI dispatch.
+Synthetic local fixture; no real release/tag. Explicit offline VM test UI only.
 "@ | Set-Content -LiteralPath (Join-Path $publish 'BUILD-INFO.txt') -Encoding utf8NoBOM
             & ./windows/packaging/import-native-bundle.ps1 -PinFile 'windows/packaging/native-bundle-pin.json' -PublishDirectory $publish
             Copy-Item -LiteralPath THIRD_PARTY_NOTICES.md,windows/legal/NAudio-LICENSE.txt,LICENSE,CHANGELOG.md,windows/legal/InnoSetup-LICENSE.txt -Destination $publish

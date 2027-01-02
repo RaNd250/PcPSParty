@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // GENERATED ONLY IN AN ISOLATED DISPOSABLE QA SOURCE COPY. NOT FOR DISTRIBUTION.
 using Microsoft.Win32;
+using System.Net.NetworkInformation;
 using SquadDock.Core.Updates;
 
 namespace SquadDock.Windows.Desktop;
@@ -42,7 +43,8 @@ internal static class QaInteractiveFixture
         {
             try
             {
-                if(!OperatingSystem.IsWindows()||!Environment.Is64BitOperatingSystem||!Environment.Is64BitProcess)return false;
+                if(!OperatingSystem.IsWindows()||!Environment.Is64BitOperatingSystem||!Environment.Is64BitProcess||
+                    NetworkInterface.GetAllNetworkInterfaces().Any(n=>n.NetworkInterfaceType!=NetworkInterfaceType.Loopback&&n.OperationalStatus==OperationalStatus.Up))return false;
                 using var machine=RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,RegistryView.Registry64);
                 using var bios=machine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\BIOS");
                 string? product=bios?.GetValue("SystemProductName") as string;
