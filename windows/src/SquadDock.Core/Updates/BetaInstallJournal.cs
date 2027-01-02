@@ -58,6 +58,14 @@ public sealed record JournalAuthorization(long ExpectedRevision, Guid InstallId,
     bool VerifiedSameNormalUser, bool ExplicitUacApproved, bool ElevatedTrustedHelper, bool AllClientsStopped, bool PartyInactive,
     JournalMaintenance Maintenance, Guid? MaintenanceTransactionId, BetaHelperIdentity IndependentlyVerifiedHelperIdentity);
 
+/// <summary>Separate owner consent observation: changes only the protected
+/// opt-in bit. It never grants installation, maintenance or exit authority.
+/// Active voice/client sessions do not prevent consent revocation or a user
+/// explicitly selecting a preference; actual installation has stricter gates.</summary>
+public sealed record JournalConsentAuthorization(long ExpectedRevision,Guid InstallId,string UserSid,string PinnedKeySha256,
+    BetaHelperIdentity IndependentlyVerifiedHelperIdentity,bool VerifiedSameNormalUser,bool ExplicitUacAndLocalConfirmation,
+    bool ElevatedTrustedHelper,bool ConfirmedOptIn,bool NoMaintenance);
+
 /// <summary>Trusted local probe, not updater metadata. Healthy means a complete
 /// verified payload closure and deterministic offline health check of this exact install.</summary>
 public sealed record JournalObservation(Guid InstallId, JournalArtifact? Artifact, bool EntireClosureVerified, bool Healthy);
@@ -135,6 +143,16 @@ public static class BetaInstallJournal
         Authorize(state, auth, false, false);
         if (state.Transaction is not null) throw new InvalidOperationException("Resolve pending transaction before changing enrollment.");
         return state.OptedIn == enabled ? state : Next(state, state with { OptedIn = enabled });
+    }
+
+    public static BetaJournalState SetOptInFromConfirmedOwner(BetaJournalState state,JournalConsentAuthorization auth,bool enabled)
+    {
+        Validate(state);
+        if(state.Transaction is not null||state.Revision!=auth.ExpectedRevision||state.InstallId!=auth.InstallId||state.AuthorizedUserSid!=auth.UserSid||
+            state.PinnedKeySha256!=auth.PinnedKeySha256||auth.IndependentlyVerifiedHelperIdentity!=new BetaHelperIdentity(state.HelperProtocol,state.HelperClosureSha256)||
+            !auth.VerifiedSameNormalUser||!auth.ExplicitUacAndLocalConfirmation||!auth.ElevatedTrustedHelper||auth.ConfirmedOptIn!=enabled||!auth.NoMaintenance)
+            throw new InvalidOperationException("Exact owner consent or idle protected journal unavailable.");
+        return state.OptedIn==enabled?state:Next(state,state with {OptedIn=enabled});
     }
 
     public static BetaJournalState Stage(BetaJournalState state, JournalAuthorization auth, JournalObservation installed,

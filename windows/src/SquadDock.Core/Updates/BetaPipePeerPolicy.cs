@@ -9,25 +9,34 @@ namespace SquadDock.Core.Updates;
 /// The nonce is public correlation, not an authentication credential.</summary>
 public sealed class BetaPipeCorrelation
 {
-    private const string Prefix = "Squadock.BetaUpdate.v2.", RepairPrefix = "Squadock.BetaRepair.v2.";
+    private const string Prefix = "Squadock.BetaUpdate.v2.", RepairPrefix = "Squadock.BetaRepair.v2.", ConsentPrefix = "Squadock.BetaConsent.v2.";
     private readonly byte[] _challenge;
     public uint ServerPid { get; }
     public bool IsManualRepair { get; }
+    public bool IsConsent { get; }
     public string Name { get; }
     public string LocalPath => @"\\.\pipe\" + Name;
     public byte[] ChallengeCopy() => _challenge.ToArray();
 
-    private BetaPipeCorrelation(uint serverPid, ReadOnlySpan<byte> challenge,bool repair=false)
+    private BetaPipeCorrelation(uint serverPid, ReadOnlySpan<byte> challenge,bool repair=false,bool consent=false)
     {
-        if (serverPid == 0 || challenge.Length != BetaUpdateTransfer.ChallengeBytes || challenge.IndexOfAnyExcept((byte)0) < 0)
+        if (repair&&consent || serverPid == 0 || challenge.Length != BetaUpdateTransfer.ChallengeBytes || challenge.IndexOfAnyExcept((byte)0) < 0)
             throw new InvalidDataException("Invalid beta pipe correlation.");
-        ServerPid = serverPid; _challenge = challenge.ToArray(); IsManualRepair=repair;
-        Name = (repair?RepairPrefix:Prefix) + serverPid.ToString(CultureInfo.InvariantCulture) + "." + Convert.ToHexString(_challenge).ToLowerInvariant();
+        ServerPid = serverPid; _challenge = challenge.ToArray(); IsManualRepair=repair; IsConsent=consent;
+        Name = (consent?ConsentPrefix:repair?RepairPrefix:Prefix) + serverPid.ToString(CultureInfo.InvariantCulture) + "." + Convert.ToHexString(_challenge).ToLowerInvariant();
     }
 
     public static BetaPipeCorrelation Create(uint serverPid) => new(serverPid, RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes));
     public static BetaPipeCorrelation FromChallenge(uint expectedServerPid, ReadOnlySpan<byte> challenge) => new(expectedServerPid, challenge);
     public static BetaPipeCorrelation CreateManualRepair(uint serverPid)=>new(serverPid,RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes),true);
+    public static BetaPipeCorrelation CreateConsent(uint serverPid)=>new(serverPid,RandomNumberGenerator.GetBytes(BetaUpdateTransfer.ChallengeBytes),false,true);
+    public static BetaPipeCorrelation ParseConsent(string name)
+    {
+        if(name is null||!name.StartsWith(ConsentPrefix,StringComparison.Ordinal))throw new InvalidDataException("Invalid consent namespace.");
+        int period=name.IndexOf('.',ConsentPrefix.Length);
+        if(period<0||!uint.TryParse(name.AsSpan(ConsentPrefix.Length,period-ConsentPrefix.Length),NumberStyles.None,CultureInfo.InvariantCulture,out uint pid)||pid==0)throw new InvalidDataException("Invalid consent server PID.");
+        return ParseCore(name,pid,false,true);
+    }
     public static BetaPipeCorrelation ParseManualRepair(string name,uint expectedServerPid)=>ParseCore(name,expectedServerPid,true);
     // Strict commandline correlation parser, never process-opening authority.
     // Kernel server PID and held peer role must independently match afterward.
@@ -40,15 +49,15 @@ public sealed class BetaPipeCorrelation
         return ParseCore(name,pid,true);
     }
     public static BetaPipeCorrelation Parse(string name, uint expectedServerPid)=>ParseCore(name,expectedServerPid,false);
-    private static BetaPipeCorrelation ParseCore(string name,uint expectedServerPid,bool repair)
+    private static BetaPipeCorrelation ParseCore(string name,uint expectedServerPid,bool repair,bool consent=false)
     {
-        string prefix = (repair?RepairPrefix:Prefix) + expectedServerPid.ToString(CultureInfo.InvariantCulture) + ".";
+        string prefix = (consent?ConsentPrefix:repair?RepairPrefix:Prefix) + expectedServerPid.ToString(CultureInfo.InvariantCulture) + ".";
         if (name.Length != prefix.Length + BetaUpdateTransfer.ChallengeBytes * 2 || !name.StartsWith(prefix, StringComparison.Ordinal))
             throw new InvalidDataException("Invalid beta pipe name.");
         string hex = name[prefix.Length..];
         if (hex.Any(c => c is not (>= '0' and <= '9') and not (>= 'a' and <= 'f')))
             throw new InvalidDataException("Invalid beta pipe name.");
-        return new(expectedServerPid, Convert.FromHexString(hex),repair);
+        return new(expectedServerPid, Convert.FromHexString(hex),repair,consent);
     }
     public override string ToString() => "BetaPipeCorrelation { redacted }";
 }
