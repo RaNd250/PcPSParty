@@ -163,9 +163,17 @@ try {
         $input = Wait-Until { Visible-Name $root 'Message' } 'explicit message entry'
         $value = $input.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
         $value.SetValue('QA explicit send')
+        $null = Wait-Until {
+            $send = Visible-Name $root 'Send message'
+            if ($send -and $send.Current.IsEnabled) { return $send }
+        } 'send enabled after asynchronous text-change event'
         Invoke-Name $root 'Send message'
         $null = Wait-Until { By-Name $root 'Message sent.' } 'confirmed synthetic explicit send'
         $value.SetValue('QA failed')
+        $null = Wait-Until {
+            $send = Visible-Name $root 'Send message'
+            if ($send -and $send.Current.IsEnabled) { return $send }
+        } 'send enabled after asynchronous text-change event'
         Invoke-Name $root 'Send message'
         $null = Wait-Until { By-Name $root 'Send not confirmed. Refresh before sending again.' } 'honest failed send, no automatic retry'
         Save-Screenshot $hwnd '00b-synthetic-conversation'
