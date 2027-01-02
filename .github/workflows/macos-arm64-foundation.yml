@@ -72,6 +72,29 @@ jobs:
           OPENSSL="$(brew --prefix openssl@3)"
           OPUS="$(brew --prefix opus)"
           export PKG_CONFIG_PATH="$OPUS/lib/pkgconfig:$OPENSSL/lib/pkgconfig"
+          # The system libc++ does not implement floating-point from_chars.
+          # Use the actual bundled LLVM runtime as documented by Homebrew,
+          # not merely suppressed availability diagnostics against the system dylib.
+          test -f "$LLVM/lib/c++/libc++.dylib"
+          test -f "$LLVM/lib/unwind/libunwind.dylib"
+          export LDFLAGS="-L$LLVM/lib/c++ -L$LLVM/lib/unwind -lunwind -Wl,-rpath,$LLVM/lib/c++ -Wl,-rpath,$LLVM/lib/unwind"
+          export CXXFLAGS="-D_LIBCPP_DISABLE_AVAILABILITY"
+          cat > "$RUNNER_TEMP/charconv.cpp" <<'PROBE'
+          #include <charconv>
+          int main() {
+            const char text[] = "1.25";
+            double value = 0;
+            const auto result = std::from_chars(text, text + 4, value);
+            return result.ec == std::errc{} && result.ptr == text + 4 && value == 1.25 ? 0 : 1;
+          }
+          PROBE
+          "$LLVM/bin/clang++" -std=c++23 -arch arm64 -mmacosx-version-min=15.0 $CXXFLAGS $LDFLAGS "$RUNNER_TEMP/charconv.cpp" -o "$RUNNER_TEMP/charconv"
+          otool -L "$RUNNER_TEMP/charconv"
+          if otool -L "$RUNNER_TEMP/charconv" | grep -q '/usr/lib/libc++'; then
+            echo "Unexpected system libc++ linkage" >&2
+            exit 1
+          fi
+          "$RUNNER_TEMP/charconv"
           cmake -S squaddock/native/chiaki-party -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \

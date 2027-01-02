@@ -10,4 +10,6 @@ The .NET 8 core under `windows/src/SquadDock.Core` is reused. The pinned chiaki-
 4. Test an authorized account from a physical Mac: login, profile and avatars, existing text conversations and explicit send/receive, party join/invite and two-way audio. Keep privacy permissions explicit and credentials out of logs.
 5. Produce versioned private QA .app/DMG, then Developer ID signing, hardened runtime, notarization, dependency notices and updater gates before publication. Add Intel x64 only after ARM64 passes.
 
+The first native run exposed floating-point std::from_chars availability in Apple's system libc++. CI explicitly links the actual Homebrew LLVM 21 bundled libc++ and libunwind, validates numeric parsing before building, and verifies the dylib loads. This runner-specific dependency is not a distributable runtime; bundling and compatibility need separate review.
+
 Native CI uses free standard GitHub-hosted runners for this public repository. The native dylib is not published as a standalone release.
