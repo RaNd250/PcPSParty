@@ -151,6 +151,24 @@ internal sealed class BetaPipeProcessProof : IDisposable
         }
     }
 
+    // Duplicate only the already-held authenticated normal process object.
+    // The duplicate keeps the exit identity stable without pinning its image
+    // file across installation. No numeric PID from IPC is accepted.
+    internal SafeProcessHandle DuplicateCompletedNormalExit()
+    {
+        if(_disposed || Expectation.Role!=BetaPipePeerRole.NormalInteractiveUser ||
+            !CompletedNormalExit(_process,Expectation.ExpectedPid))
+            throw new UnauthorizedAccessException("Authenticated normal process has not exited normally.");
+        IntPtr current=GetCurrentProcess();
+        if(!DuplicateHandle(current,_process,current,out SafeProcessHandle copy,0,false,2))
+            throw new Win32Exception(Marshal.GetLastWin32Error());
+        if(!CompletedNormalExit(copy,Expectation.ExpectedPid)) { copy.Dispose(); throw new UnauthorizedAccessException("Held normal exit identity unavailable."); }
+        return copy;
+    }
+    internal static bool CompletedNormalExit(SafeProcessHandle handle,uint expectedPid)
+        => !handle.IsClosed && !handle.IsInvalid && GetProcessId(handle)==expectedPid &&
+           WaitForSingleObject(handle,0)==0 && GetExitCodeProcess(handle,out uint exitCode) && exitCode==0;
+
     private bool CheckFileProtection()
     {
         if(_files.Count<3) return false;

@@ -21,7 +21,26 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
     private byte _sequence;
     private BetaLeasePhase _normalPhase=BetaLeasePhase.ProtectedReady;
     private bool _helperStageReady;
+    private bool _acceptedExitEvidenceAvailable;
     public BetaHelperOutcome Outcome { get; private set; }=BetaHelperOutcome.Unconfirmed;
+
+    // Non-serializable capability minted only after authenticated intent,
+    // final receipt, normal held-process exit, and independent post-exit check.
+    internal sealed class AcceptedVoluntaryExit : IDisposable
+    {
+        private readonly SafeProcessHandle _exited;
+        private readonly uint _pid;
+        private AcceptedVoluntaryExit(SafeProcessHandle exited,uint pid) { _exited=exited; _pid=pid; }
+        internal bool Verify()=>BetaPipeProcessProof.CompletedNormalExit(_exited,_pid);
+        internal static AcceptedVoluntaryExit FromAcceptedPipe(BetaAuthenticatedPipe pipe)
+        {
+            if(pipe._normalServer || pipe._disposed || !pipe._acceptedExitEvidenceAvailable)
+                throw new UnauthorizedAccessException("Authenticated voluntary exit not observed.");
+            pipe._acceptedExitEvidenceAvailable=false;
+            return new(pipe._peer.DuplicateCompletedNormalExit(),pipe._peer.Expectation.ExpectedPid);
+        }
+        public void Dispose()=>_exited.Dispose();
+    }
 
     private BetaAuthenticatedPipe(PipeStream pipe,BetaPipeProcessProof local,BetaPipeProcessProof peer,BetaPipeCorrelation correlation,bool normalServer)
     { _pipe=pipe; _local=local; _peer=peer; _correlation=correlation; _normalServer=normalServer; VerifyConnection(); }
@@ -209,7 +228,8 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
     internal async Task<BetaLeasePhase> WaitForLeaseControlsAsync(
         Func<BetaLeaseCommand,CancellationToken,Task<bool>> reverifyProtectedBeforeAcceptance,
         Func<CancellationToken,Task<bool>> independentlyReverifyAllClientsStoppedAfterExit,
-        CancellationToken ct=default)
+        CancellationToken ct=default,
+        Action<AcceptedVoluntaryExit>? acceptExitEvidence=null)
     {
         if(_normalServer || !_helperStageReady || Interlocked.CompareExchange(ref _used,3,2)!=2)
             throw new InvalidOperationException("Beta pipe lease is unavailable or already consumed.");
@@ -268,9 +288,16 @@ internal sealed class BetaAuthenticatedPipe : IDisposable, IBetaProtectedHandoff
                     exitWindow=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); exitWindow.CancelAfter(TimeSpan.FromSeconds(30));
                 }
             }
+            if(state.Phase==BetaLeasePhase.ExitObservedAndReverified && acceptExitEvidence is not null)
+            {
+                _acceptedExitEvidenceAvailable=true;
+                var evidence=AcceptedVoluntaryExit.FromAcceptedPipe(this);
+                try { acceptExitEvidence(evidence); }
+                catch { evidence.Dispose(); throw; }
+            }
             return state.Phase;
         }
-        catch(Exception) { state.Abort(); return state.Phase; }
+        catch(Exception) { state.Abort(); return BetaLeasePhase.Aborted; }
         finally { exitWindow?.Dispose(); Dispose(); }
     }
     public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
