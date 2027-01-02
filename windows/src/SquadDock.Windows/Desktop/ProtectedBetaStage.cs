@@ -10,25 +10,28 @@ using SquadDock.Core.Updates;
 
 namespace SquadDock.Windows.Desktop;
 
-/// <summary>UNWIRED, non-executing foundation. No caller path is ever opened by
-/// this privileged adapter. Future trusted bootstrap must supply the pinned key,
-/// independently read protected opt-in/version/serial state, bound input transport
-/// and take maintenance/replay ownership. A staged path is not a launch permit.</summary>
+/// <summary>UNWIRED non-executing foundation. No caller path is opened by this
+/// privileged adapter. The protected bootstrap supplies the pinned key, live
+/// state and maintenance/replay ownership. A staged path is not a launch permit.</summary>
 internal sealed class ProtectedBetaStage : IDisposable
 {
-    private readonly List<SafeFileHandle> _ancestors;
-    private readonly SafeFileHandle _directoryHandle;
-    private FileStream _installer;
-    private readonly string _directory;
-    private bool _disposed, _sealedForExecution;
+    private enum StageState { Writable, Sealing, Sealed, Invalid, Disposed }
+    private sealed record DirectoryProof(string Path, SafeFileHandle Handle, NativeFileId Identity);
+    private readonly List<DirectoryProof> _ancestors;
+    private readonly DirectoryProof _candidate;
+    private readonly NativeFileId _fileIdentity;
+    private readonly JournalArtifact _originalArtifact;
+    private readonly SemaphoreSlim _gate = new(1,1);
+    private FileStream? _installer;
+    private StageState _state = StageState.Writable;
     internal string InstallerPath { get; }
     internal SignedBetaManifest Manifest { get; }
 
-    private ProtectedBetaStage(List<SafeFileHandle> ancestors, SafeFileHandle directoryHandle,
-        string directory, FileStream installer, string installerPath, SignedBetaManifest manifest)
+    private ProtectedBetaStage(List<DirectoryProof> ancestors, DirectoryProof candidate, NativeFileId fileIdentity,
+        FileStream installer, string installerPath, SignedBetaManifest manifest, JournalArtifact artifact)
     {
-        _ancestors = ancestors; _directoryHandle = directoryHandle; _directory = directory;
-        _installer = installer; InstallerPath = installerPath; Manifest = manifest;
+        _ancestors=ancestors; _candidate=candidate; _fileIdentity=fileIdentity; _installer=installer;
+        InstallerPath=installerPath; Manifest=manifest; _originalArtifact=artifact;
     }
 
     internal static async Task<ProtectedBetaStage> CreateAsync(SignedBetaUpdate verifier,
@@ -37,164 +40,152 @@ internal sealed class ProtectedBetaStage : IDisposable
     {
         if (!Environment.Is64BitOperatingSystem || !Environment.Is64BitProcess || !IsElevatedAdminOrSystem())
             throw new UnauthorizedAccessException("Protected staging requires an elevated native Windows helper.");
-        if (!callerInput.CanRead || signedBytes.Length is < 1 or > SignedBetaUpdate.MaxManifestBytes ||
-            signature.Length is < 1 or > SignedBetaUpdate.MaxSignatureBytes)
-            throw new InvalidDataException("Invalid signed beta input bounds.");
-        byte[] manifestSnapshot = signedBytes.ToArray(), signatureSnapshot = signature.ToArray();
-        // Invalid/unapproved manifests must not even create a protected directory.
-        var verified = ProtectedBetaStaging.VerifyCurrent(verifier, manifestSnapshot, signatureSnapshot, expected, readProtectedState);
+        if (!callerInput.CanRead || !BoundedSignedBytes(signedBytes,signature)) throw new InvalidDataException("Invalid signed beta input bounds.");
+        byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray();
+        var verified=ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState);
         ct.ThrowIfCancellationRequested();
-        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolderOption.DoNotVerify);
-        if (string.IsNullOrWhiteSpace(programFiles) || !Path.IsPathFullyQualified(programFiles) || programFiles.StartsWith(@"\\", StringComparison.Ordinal))
+        string programFiles=Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles,Environment.SpecialFolderOption.DoNotVerify);
+        if(string.IsNullOrWhiteSpace(programFiles)||!Path.IsPathFullyQualified(programFiles)||programFiles.StartsWith(@"\\",StringComparison.Ordinal))
             throw new IOException("Native local Program Files could not be verified.");
-        programFiles = Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFiles));
-        string root = Path.GetPathRoot(programFiles) ?? throw new IOException("Native local Program Files could not be verified.");
-        if (string.Equals(root, programFiles, StringComparison.OrdinalIgnoreCase) || new DriveInfo(root).DriveType != DriveType.Fixed)
-            throw new IOException("Protected staging requires a fixed local Program Files directory.");
-
-        var ancestors = new List<SafeFileHandle>();
-        SafeFileHandle? candidateHandle = null;
-        FileStream? output = null;
-        string? candidate = null, installerPath = null;
-        bool created = false, fileCreated = false;
+        programFiles=Path.TrimEndingDirectorySeparator(Path.GetFullPath(programFiles));
+        string root=Path.GetPathRoot(programFiles)??throw new IOException("Native local Program Files could not be verified.");
+        if(string.Equals(root,programFiles,StringComparison.OrdinalIgnoreCase)||new DriveInfo(root).DriveType!=DriveType.Fixed) throw new IOException("Protected staging requires fixed local Program Files.");
+        var ancestors=new List<DirectoryProof>(); DirectoryProof? candidate=null;
+        FileStream? output=null; string? installerPath=null; NativeFileId? fileIdentity=null;
         try
         {
-            // Open root-first, keep every handle until the protected stage is
-            // disposed; no delete sharing, no following a reparse point.
-            var parents = new Stack<string>();
-            for (DirectoryInfo? d = new(programFiles); d is not null; d = d.Parent) parents.Push(d.FullName);
-            foreach (string parent in parents) ancestors.Add(OpenPinnedDirectory(parent));
-            if (!ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(ancestors[^1])))
-                throw new UnauthorizedAccessException("Program Files has untrusted effective write authority.");
-
-            candidate = Path.Combine(programFiles, "Squadock-Beta-Stage-" + Guid.NewGuid().ToString("N"));
-            CreateProtectedDirectory(candidate);
-            created = true; // never clean up a pre-existing colliding directory
-            candidateHandle = OpenPinnedDirectory(candidate);
-            if (!ProtectedBetaStageAcl.IsExactStage(ReadAcl(candidateHandle)))
-                throw new UnauthorizedAccessException("Candidate directory ACL is not the expected protected ACL.");
-            string name = verified.Installer.Name;
-            if (Path.GetFileName(name) != name || name.Contains(':') || name.Contains('\\') || name.Contains('/'))
-                throw new InvalidDataException("Unsafe signed installer filename.");
-            installerPath = Path.Combine(candidate, name);
-            // Explicit protected owner and ACL on the FILE as well. Inheriting
-            // a directory ACL alone can leave a split-token administrator's
-            // individual SID as owner, giving its normal token WRITE_DAC.
-            var fileHandle = CreateProtectedFile(installerPath);
-            fileCreated = true;
+            var parents=new Stack<string>(); for(DirectoryInfo? d=new(programFiles);d is not null;d=d.Parent) parents.Push(d.FullName);
+            foreach(string parent in parents) ancestors.Add(CaptureDirectory(parent));
+            VerifyAncestors(ancestors);
+            string candidatePath=Path.Combine(programFiles,"Squadock-Beta-Stage-"+Guid.NewGuid().ToString("N"));
+            CreateProtectedDirectory(candidatePath);
+            // Failure to obtain a proven identity leaves protected residue; never
+            // path-delete a directory that we cannot conclusively identify.
+            candidate=CaptureDirectory(candidatePath); VerifyCandidate(candidate);
+            string name=verified.Installer.Name;
+            if(Path.GetFileName(name)!=name||name.Contains(':')||name.Contains('\\')||name.Contains('/')) throw new InvalidDataException("Unsafe signed installer filename.");
+            installerPath=Path.Combine(candidatePath,name);
+            // Only stage writer gets DELETE access, to delete the original partial
+            // file by its held handle on failure. Journal files remain unchanged.
+            var fileHandle=CreateProtectedFileCore(installerPath,allowDelete:true);
             try
             {
-                if (!GetFileInformationByHandle(fileHandle, out var fileInfo)) throw new Win32Exception(Marshal.GetLastWin32Error());
-                if ((fileInfo.Attributes & 0x410) != 0 || fileInfo.Links != 1 || !ProtectedBetaStageAcl.IsExactFile(ReadAcl(fileHandle)))
-                    throw new UnauthorizedAccessException("Candidate file is not a single ordinary protected file.");
-                output = new FileStream(fileHandle, FileAccess.ReadWrite, 65536, isAsync: true);
+                VerifyProtectedFile(fileHandle,installerPath); fileIdentity=ReadIdentity(fileHandle);
+                output=new FileStream(fileHandle,FileAccess.ReadWrite,65536,isAsync:true);
             }
-            catch { fileHandle.Dispose(); throw; }
-            var copied = await ProtectedBetaStaging.VerifyCopyAndReverifyAsync(verifier, manifestSnapshot, signatureSnapshot,
-                expected, readProtectedState, callerInput, output, ct).ConfigureAwait(false);
-            output.Flush(flushToDisk: true);
-            // Verify destination bytes again after durable flush while the exclusive
-            // file handle and protected pinned directory handles are still owned.
-            output.Position = 0;
-            using var finalRead = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            finalRead.CancelAfter(TimeSpan.FromMinutes(10));
-            var hash = await SHA256.HashDataAsync(output, finalRead.Token).ConfigureAwait(false);
-            if (output.Length != copied.Installer.Size || !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(copied.Sha256), hash))
-                throw new CryptographicException("Protected destination hash mismatch.");
-            var final = ProtectedBetaStaging.VerifyCurrent(verifier, manifestSnapshot, signatureSnapshot, expected, readProtectedState);
-            if (final != copied) throw new CryptographicException("Protected manifest changed during verification.");
-            ct.ThrowIfCancellationRequested();
-            output.Position = 0;
-            return new(ancestors, candidateHandle, candidate, output, installerPath, final);
+            catch
+            {
+                if(fileIdentity is { } id) TryDeleteHeldFile(fileHandle,installerPath,id);
+                fileHandle.Dispose();throw;
+            }
+            var copied=await ProtectedBetaStaging.VerifyCopyAndReverifyAsync(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState,callerInput,output,ct).ConfigureAwait(false);
+            output.Flush(flushToDisk:true);
+            await VerifyHashAsync(output,copied.Installer.Size,copied.Sha256,ct).ConfigureAwait(false);
+            VerifyAncestors(ancestors);VerifyCandidate(candidate);VerifyExactFile(output.SafeFileHandle,installerPath,fileIdentity.Value);
+            var final=ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState);
+            if(final!=copied||final!=verified) throw new CryptographicException("Protected manifest changed during verification.");
+            var artifact=JournalArtifact.FromVerifiedManifest(final,manifestSnapshot,signatureSnapshot);
+            ct.ThrowIfCancellationRequested();output.Position=0;
+            return new(ancestors,candidate,fileIdentity.Value,output,installerPath,final,artifact);
         }
         catch
         {
-            output?.Dispose();
-            if (fileCreated && installerPath is not null) DeleteFileBestEffort(installerPath);
-            candidateHandle?.Dispose();
-            if (created && candidate is not null) DeleteEmptyDirectoryBestEffort(candidate);
-            foreach (var handle in ancestors.AsEnumerable().Reverse()) handle.Dispose();
+            try
+            {
+                if(output is not null)
+                {
+                    try { if(fileIdentity is { } id && installerPath is not null) TryDeleteHeldFile(output.SafeFileHandle,installerPath,id); }
+                    catch(Exception) { /* leave uncertain protected residue */ }
+                    finally { try { output.Dispose(); } catch(Exception) { } }
+                }
+                if(candidate is not null) TryDeleteEmptyOwnedDirectory(candidate);
+            }
+            finally { foreach(var ancestor in ancestors.AsEnumerable().Reverse()) ancestor.Handle.Dispose(); }
             throw;
         }
     }
 
-    /// <summary>Repeat the exact protected-copy checks while the original file
-    /// and directory handles remain held, before each affirmative lease reply
-    /// and after voluntary process exit but BEFORE durable Stage burns the serial.
-    /// No new file, path lookup, execution or journal mutation is performed.</summary>
+    private static bool BoundedSignedBytes(ReadOnlyMemory<byte> manifest,ReadOnlyMemory<byte> signature) =>
+        manifest.Length is >=1 and <=SignedBetaUpdate.MaxManifestBytes && signature.Length is >=1 and <=SignedBetaUpdate.MaxSignatureBytes;
+
+    private static async Task VerifyHashAsync(FileStream file,long size,string sha256,CancellationToken ct)
+    {
+        if(file.Length!=size) throw new CryptographicException("Protected installer size mismatch.");
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromMinutes(10));
+        file.Position=0;
+        try
+        {
+            byte[] hash=await SHA256.HashDataAsync(file,timeout.Token).ConfigureAwait(false);
+            if(file.Length!=size||!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(sha256),hash)) throw new CryptographicException("Protected installer hash mismatch.");
+            timeout.Token.ThrowIfCancellationRequested();
+        }
+        finally { file.Position=0; }
+    }
+
+    /// <summary>Serialize all checks against the same writer. Failure invalidates
+    /// the stage; no retries on uncertain ownership or mutable stream state.</summary>
     internal async Task<bool> ReverifyBeforeJournalStageAsync(SignedBetaUpdate verifier,ReadOnlyMemory<byte> signedBytes,
         ReadOnlyMemory<byte> signature,BetaReleaseIdentity expected,Func<ProtectedBetaInstallState> readProtectedState,CancellationToken ct=default)
     {
-        if(_disposed || _sealedForExecution || !IsElevatedAdminOrSystem() || signedBytes.Length is <1 or >SignedBetaUpdate.MaxManifestBytes ||
-            signature.Length is <1 or >SignedBetaUpdate.MaxSignatureBytes) return false;
-        byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray();
+        try { await _gate.WaitAsync(ct).ConfigureAwait(false); } catch(OperationCanceledException) { return false; }
         try
         {
-            var current=ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState);
-            if(current!=Manifest || _ancestors.Count==0 || _ancestors.Any(handle=>handle.IsClosed || handle.IsInvalid ||
-                !GetFileInformationByHandle(handle,out FileInformation info) || (info.Attributes&0x410)!=0x10) ||
-                !ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(_ancestors[^1])) ||
-                !GetFileInformationByHandle(_directoryHandle,out FileInformation directoryInfo) || (directoryInfo.Attributes&0x410)!=0x10 ||
-                !ProtectedBetaStageAcl.IsExactStage(ReadAcl(_directoryHandle)) ||
-                !GetFileInformationByHandle(_installer.SafeFileHandle,out FileInformation fileInfo) || (fileInfo.Attributes&0x410)!=0 || fileInfo.Links!=1 ||
-                !ProtectedBetaStageAcl.IsExactFile(ReadAcl(_installer.SafeFileHandle)) || _installer.Length!=current.Installer.Size) return false;
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(10));
-            _installer.Position=0;
-            var hash=await SHA256.HashDataAsync(_installer,timeout.Token).ConfigureAwait(false);
-            if(!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(current.Sha256),hash)) return false;
-            timeout.Token.ThrowIfCancellationRequested();
-            return ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState)==current;
+            if(_state!=StageState.Writable) return false;
+            try
+            {
+                if(!IsElevatedAdminOrSystem()||!BoundedSignedBytes(signedBytes,signature)) throw new InvalidDataException("Protected verification input unavailable.");
+                byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray();
+                var current=ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState);
+                if(current!=Manifest||JournalArtifact.FromVerifiedManifest(current,manifestSnapshot,signatureSnapshot)!=_originalArtifact) throw new CryptographicException("Original stage identity differs.");
+                var file=RequireFile(); VerifyHeldStage(file);
+                await VerifyHashAsync(file,_originalArtifact.InstallerSize,_originalArtifact.InstallerSha256,ct).ConfigureAwait(false);
+                VerifyHeldStage(file);
+                if(ProtectedBetaStaging.VerifyCurrent(verifier,manifestSnapshot,signatureSnapshot,expected,readProtectedState)!=current) throw new CryptographicException("Protected authorization changed.");
+                ct.ThrowIfCancellationRequested();return true;
+            }
+            catch(Exception) { _state=StageState.Invalid;return false; }
         }
-        catch(Exception) { return false; }
-        finally { if(!_disposed) _installer.Position=0; }
+        finally { _gate.Release(); }
     }
 
-    /// <summary>UNWIRED future execution lease. Require an exact durably committed
-    /// Installing phase before sealing the file. Reopen only this stage's own
-    /// protected path as a read/execute-share-compatible handle, compare the
-    /// volume/file identity, exact ACL, link count, path and hash, then reread the
-    /// protected journal and reverify the original signed pending package. The
-    /// pinned directory handles and read handle deny replacement/write/delete.
-    /// A sealed read lease still does NOT start a process; actual Windows loader
-    /// sharing compatibility and maintenance/rollback checks are activation gates.</summary>
+    /// <summary>UNWIRED future read lease. Exact originally staged artifact and
+    /// durably committed Installing head must match. Invalidate on any failure;
+    /// no release-handle-then-path-launch fallback is provided.</summary>
     internal async Task<PreparedExecutionLease> SealForFutureExecutionAsync(ProtectedBetaJournalStore journal,
-        ReadOnlyMemory<byte> pinnedSpki, ReadOnlyMemory<byte> signedBytes, ReadOnlyMemory<byte> signature,
-        BetaReleaseIdentity expected, CancellationToken ct=default)
+        ReadOnlyMemory<byte> pinnedSpki,ReadOnlyMemory<byte> signedBytes,ReadOnlyMemory<byte> signature,
+        BetaReleaseIdentity expected,CancellationToken ct=default)
     {
-        if (_disposed || _sealedForExecution || !IsElevatedAdminOrSystem()) throw new UnauthorizedAccessException("Protected installer cannot be sealed.");
-        var before=BetaJournalCommit.Read(journal);
-        if (before.State.Transaction is not { Phase: BetaJournalPhase.Installing } tx)
-            throw new InvalidOperationException("Protected Installing journal phase must be durably committed before sealing.");
-        byte[] manifestSnapshot=signedBytes.ToArray(), signatureSnapshot=signature.ToArray(), pin=pinnedSpki.ToArray();
-        var artifact=BetaJournalPackageVerification.ReverifyPendingTarget(before.State,pin,manifestSnapshot,signatureSnapshot,expected,Manifest.PayloadClosureSha256);
-        if (artifact!=tx.Target || artifact.InstallerSha256!=Manifest.Sha256 || artifact.InstallerSize!=Manifest.Installer.Size)
-            throw new CryptographicException("Staged installer differs from protected pending identity.");
-        VerifyProtectedFile(_installer.SafeFileHandle,InstallerPath);
-        if (!GetFileInformationByHandle(_installer.SafeFileHandle,out var identity)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        _installer.Flush(flushToDisk:true);
-        // Exclusive writer cannot coexist with the loader. Seal while the
-        // private admin/System directory and ancestor handles remain pinned.
-        _sealedForExecution=true;
-        _installer.Dispose();
-        var read=CreateFileW(InstallerPath,0x80020000,1,IntPtr.Zero,3,0x40200000,IntPtr.Zero); // read + READ_CONTROL, share READ only, open reparse point/overlapped
-        if (read.IsInvalid) { int error=Marshal.GetLastWin32Error(); read.Dispose(); throw new Win32Exception(error,"Could not seal protected installer read handle."); }
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            VerifyProtectedFile(read,InstallerPath);
-            if (GetFileType(read)!=1 || !GetFileInformationByHandle(read,out var after) || identity.VolumeSerial!=after.VolumeSerial ||
-                identity.IndexHigh!=after.IndexHigh || identity.IndexLow!=after.IndexLow)
-                throw new UnauthorizedAccessException("Protected installer file identity changed during sealing.");
-            _installer=new FileStream(read,FileAccess.Read,65536,isAsync:true);
+            if(_state!=StageState.Writable) throw new InvalidOperationException("Protected installer cannot be sealed.");
+            try
+            {
+                if(!IsElevatedAdminOrSystem()||!BoundedSignedBytes(signedBytes,signature)||pinnedSpki.Length is <1 or >2048) throw new InvalidDataException("Protected signing input unavailable.");
+                var before=BetaJournalCommit.Read(journal);
+                if(before.State.Transaction is not {Phase:BetaJournalPhase.Installing} tx||tx.Target!=_originalArtifact)
+                    throw new InvalidOperationException("Exact original stage must match durably committed Installing phase.");
+                byte[] manifestSnapshot=signedBytes.ToArray(),signatureSnapshot=signature.ToArray(),pin=pinnedSpki.ToArray();
+                var artifact=BetaJournalPackageVerification.ReverifyPendingTarget(before.State,pin,manifestSnapshot,signatureSnapshot,expected,Manifest.PayloadClosureSha256);
+                SealedStageIdentityPolicy.RequireExact(_originalArtifact,tx.Target,artifact);
+                var writer=RequireFile();VerifyHeldStage(writer);writer.Flush(flushToDisk:true);
+                // The exclusive writer cannot coexist with the Windows loader.
+                // Private admin/System candidate dir + ancestors stay pinned;
+                // the full 128-bit file identity is compared on reopen.
+                _state=StageState.Sealing;writer.Dispose();_installer=null;
+                var read=CreateFileW(InstallerPath,0x80020000,1,IntPtr.Zero,3,0x40200000,IntPtr.Zero);
+                if(read.IsInvalid){int error=Marshal.GetLastWin32Error();read.Dispose();throw new Win32Exception(error,"Could not seal protected installer read handle.");}
+                try{VerifyExactFile(read,InstallerPath,_fileIdentity);_installer=new FileStream(read,FileAccess.Read,65536,isAsync:true);}
+                catch{read.Dispose();throw;}
+                _state=StageState.Sealed;
+                var lease=new PreparedExecutionLease(this,journal,before,pin,manifestSnapshot,signatureSnapshot,expected,artifact);
+                await VerifyFreshUnderGateAsync(journal,before,pin,manifestSnapshot,signatureSnapshot,expected,artifact,ct).ConfigureAwait(false);return lease;
+            }
+            catch{_state=StageState.Invalid;throw;}
         }
-        catch { read.Dispose(); throw; }
-        var lease=new PreparedExecutionLease(this,journal,before,pin,manifestSnapshot,signatureSnapshot,expected,artifact);
-        await lease.VerifyFreshAsync(ct).ConfigureAwait(false);
-        return lease;
+        finally{_gate.Release();}
     }
 
-    /// <summary>Internal held read lease; not a launch permit. The future helper
-    /// must keep the owner alive through actual installer completion and recheck
-    /// all-session/maintenance authorization immediately before any execution.</summary>
     internal sealed class PreparedExecutionLease
     {
         private readonly ProtectedBetaStage _stage;
@@ -202,56 +193,142 @@ internal sealed class ProtectedBetaStage : IDisposable
         private readonly BetaJournalReadResult _expectedJournal;
         private readonly byte[] _pin,_manifest,_signature;
         private readonly BetaReleaseIdentity _expected;
-        internal JournalArtifact Artifact { get; }
-        internal string InstallerPath => _stage.InstallerPath;
+        internal JournalArtifact Artifact{get;}
+        internal string InstallerPath=>_stage.InstallerPath; // not an execution permit
         internal PreparedExecutionLease(ProtectedBetaStage stage,ProtectedBetaJournalStore journal,BetaJournalReadResult expectedJournal,
             byte[] pin,byte[] manifest,byte[] signature,BetaReleaseIdentity expected,JournalArtifact artifact)
-        { _stage=stage; _journal=journal; _expectedJournal=expectedJournal; _pin=pin; _manifest=manifest; _signature=signature; _expected=expected; Artifact=artifact; }
+        {_stage=stage;_journal=journal;_expectedJournal=expectedJournal;_pin=pin;_manifest=manifest;_signature=signature;_expected=expected;Artifact=artifact;}
         internal async Task VerifyFreshAsync(CancellationToken ct=default)
         {
-            if (_stage._disposed || !_stage._sealedForExecution || !_stage._installer.CanRead || _stage._installer.CanWrite || !IsElevatedAdminOrSystem())
-                throw new UnauthorizedAccessException("Protected read lease unavailable.");
-            if (_stage._ancestors.Count==0 || _stage._ancestors.Any(handle=>handle.IsClosed || handle.IsInvalid ||
-                !GetFileInformationByHandle(handle,out FileInformation info) || (info.Attributes&0x410)!=0x10) ||
-                !ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(_stage._ancestors[^1])) ||
-                !GetFileInformationByHandle(_stage._directoryHandle,out FileInformation dir) || (dir.Attributes&0x410)!=0x10 ||
-                !ProtectedBetaStageAcl.IsExactStage(ReadAcl(_stage._directoryHandle))) throw new UnauthorizedAccessException("Protected directories changed.");
-            VerifyProtectedFile(_stage._installer.SafeFileHandle,_stage.InstallerPath);
-            var current=BetaJournalCommit.Read(_journal);
-            if (current!=_expectedJournal || current.State.Transaction?.Phase!=BetaJournalPhase.Installing ||
-                BetaJournalPackageVerification.ReverifyPendingTarget(current.State,_pin,_manifest,_signature,_expected,Artifact.PayloadClosureSha256)!=Artifact)
-                throw new CryptographicException("Pending protected installer authorization changed.");
-            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct); timeout.CancelAfter(TimeSpan.FromMinutes(10));
-            _stage._installer.Position=0;
+            await _stage._gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
-                var hash=await SHA256.HashDataAsync(_stage._installer,timeout.Token).ConfigureAwait(false);
-                if (_stage._installer.Length!=Artifact.InstallerSize || !CryptographicOperations.FixedTimeEquals(Convert.FromHexString(Artifact.InstallerSha256),hash))
-                    throw new CryptographicException("Protected read lease content changed.");
-                timeout.Token.ThrowIfCancellationRequested();
-                current=BetaJournalCommit.Read(_journal);
-                if (current!=_expectedJournal || BetaJournalPackageVerification.ReverifyPendingTarget(current.State,_pin,_manifest,_signature,_expected,Artifact.PayloadClosureSha256)!=Artifact)
-                    throw new CryptographicException("Protected installer authorization changed during final hash.");
+                try{await _stage.VerifyFreshUnderGateAsync(_journal,_expectedJournal,_pin,_manifest,_signature,_expected,Artifact,ct).ConfigureAwait(false);}
+                catch{if(_stage._state!=StageState.Disposed)_stage._state=StageState.Invalid;throw;}
             }
-            finally { _stage._installer.Position=0; }
+            finally{_stage._gate.Release();}
         }
     }
 
-    // No method opens or starts the installer. Disposal drops only the exact
-    // create-new file and empty directory; never recursively removes content.
-    public void Dispose()
+    // Private to the stage; both caller paths hold _gate. No caller can bypass
+    // the serialized state transition by invoking an unguarded lease method.
+    private async Task VerifyFreshUnderGateAsync(ProtectedBetaJournalStore journal,BetaJournalReadResult expectedJournal,
+        byte[] pin,byte[] manifest,byte[] signature,BetaReleaseIdentity expected,JournalArtifact artifact,CancellationToken ct)
     {
-        if (_disposed) return;
-        _disposed = true;
-        _installer.Dispose();
-        DeleteFileBestEffort(InstallerPath);
-        _directoryHandle.Dispose();
-        DeleteEmptyDirectoryBestEffort(_directory);
-        foreach (var handle in _ancestors.AsEnumerable().Reverse()) handle.Dispose();
+        if(_state!=StageState.Sealed||!IsElevatedAdminOrSystem())throw new UnauthorizedAccessException("Protected read lease unavailable.");
+        var file=RequireFile();if(!file.CanRead||file.CanWrite||artifact!=_originalArtifact)throw new UnauthorizedAccessException("Protected read lease identity unavailable.");
+        void VerifyJournal()
+        {
+            var current=BetaJournalCommit.Read(journal);
+            if(current!=expectedJournal||current.State.Transaction?.Phase!=BetaJournalPhase.Installing)
+                throw new CryptographicException("Pending protected installer authorization changed.");
+            SealedStageIdentityPolicy.RequireExact(_originalArtifact,current.State.Transaction.Target,
+                BetaJournalPackageVerification.ReverifyPendingTarget(current.State,pin,manifest,signature,expected,artifact.PayloadClosureSha256));
+        }
+        VerifyHeldStage(file);VerifyJournal();
+        await VerifyHashAsync(file,artifact.InstallerSize,artifact.InstallerSha256,ct).ConfigureAwait(false);
+        VerifyHeldStage(file);VerifyJournal();ct.ThrowIfCancellationRequested();
     }
 
-    private static void DeleteFileBestEffort(string path) { try { File.Delete(path); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
-    private static void DeleteEmptyDirectoryBestEffort(string path) { try { Directory.Delete(path, recursive: false); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
+    private FileStream RequireFile()=>_installer??throw new IOException("Protected installer handle unavailable.");
+    private void VerifyHeldStage(FileStream file)
+    { VerifyAncestors(_ancestors);VerifyCandidate(_candidate);VerifyExactFile(file.SafeFileHandle,InstallerPath,_fileIdentity); }
+
+    private static DirectoryProof CaptureDirectory(string path)
+    {
+        var handle=OpenPinnedDirectory(path);try{return new(path,handle,ReadIdentity(handle));}catch{handle.Dispose();throw;}
+    }
+    private static void VerifyAncestors(List<DirectoryProof> ancestors)
+    {
+        if(ancestors.Count==0)throw new IOException("Protected ancestor proof missing.");
+        foreach(var ancestor in ancestors)VerifyDirectoryIdentity(ancestor.Handle,ancestor.Path,ancestor.Identity);
+        if(!ProtectedBetaStageAcl.IsProtectedParent(ReadAcl(ancestors[^1].Handle)))throw new UnauthorizedAccessException("Program Files has untrusted effective write authority.");
+    }
+    private static void VerifyCandidate(DirectoryProof candidate)
+    {
+        VerifyDirectoryIdentity(candidate.Handle,candidate.Path,candidate.Identity);
+        if(!ProtectedBetaStageAcl.IsExactStage(ReadAcl(candidate.Handle)))throw new UnauthorizedAccessException("Candidate directory ACL changed.");
+    }
+    private static void VerifyDirectoryIdentity(SafeFileHandle handle,string path,NativeFileId identity)
+    {
+        if(handle.IsClosed||handle.IsInvalid||GetFileType(handle)!=1||!GetFileInformationByHandle(handle,out var info)||(info.Attributes&0x450)!=0x10||!ReadIdentity(handle).Equals(identity))
+            throw new UnauthorizedAccessException("Protected directory identity changed.");
+        VerifyFinalPath(handle,path,directory:true);
+    }
+    private static void VerifyExactFile(SafeFileHandle handle,string path,NativeFileId identity)
+    {
+        VerifyProtectedFile(handle,path);if(!ReadIdentity(handle).Equals(identity))throw new UnauthorizedAccessException("Protected installer identity changed.");
+    }
+    private static NativeFileId ReadIdentity(SafeFileHandle handle)
+    {
+        if(!GetFileInformationByHandleEx(handle,18 /* FileIdInfo */,out NativeFileId id,(uint)Marshal.SizeOf<NativeFileId>()))
+            throw new Win32Exception(Marshal.GetLastWin32Error(),"Full protected file identifier unavailable.");
+        return id;
+    }
+    private static void VerifyFinalPath(SafeFileHandle handle,string path,bool directory)
+    {
+        var final=new StringBuilder(32768);uint length=GetFinalPathNameByHandleW(handle,final,(uint)final.Capacity,0);
+        if(length==0||length>=final.Capacity)throw new IOException("Protected final path unavailable.");
+        string resolved=final.ToString();if(!resolved.StartsWith(@"\\?\",StringComparison.Ordinal)||resolved.StartsWith(@"\\?\UNC\",StringComparison.OrdinalIgnoreCase))throw new IOException("Unexpected protected final path.");
+        string actual=resolved[4..],expected=Path.GetFullPath(path);
+        if(directory){actual=Path.TrimEndingDirectorySeparator(actual);expected=Path.TrimEndingDirectorySeparator(expected);}
+        if(!string.Equals(actual,expected,StringComparison.OrdinalIgnoreCase))throw new IOException("Protected final path changed.");
+    }
+
+    public void Dispose()
+    {
+        _gate.Wait();
+        try
+        {
+            if(_state==StageState.Disposed)return;
+            _state=StageState.Disposed;
+            bool closed=false;
+            try{_installer?.Dispose();closed=true;}catch(Exception){/* uncertain close: do not clean file */}finally{_installer=null;}
+            // Never delete by unverified path. Reopen exact create-new identity
+            // with DELETE and no sharing, validate protected identity AND digest,
+            // then mark that handle for deletion. Unknown/busy residue is retained.
+            try{if(closed)TryDeleteExactOwnedFile();TryDeleteEmptyOwnedDirectory(_candidate);}
+            finally{foreach(var ancestor in _ancestors.AsEnumerable().Reverse())ancestor.Handle.Dispose();}
+        }
+        finally{_gate.Release();}
+    }
+    private void TryDeleteExactOwnedFile()
+    {
+        try
+        {
+            VerifyAncestors(_ancestors);VerifyCandidate(_candidate);
+            using var handle=CreateFileW(InstallerPath,0x80030000,0,IntPtr.Zero,3,0x00200000,IntPtr.Zero);
+            if(handle.IsInvalid)return;VerifyExactFile(handle,InstallerPath,_fileIdentity);
+            using var file=new FileStream(handle,FileAccess.Read,65536,isAsync:false);
+            if(file.Length!=_originalArtifact.InstallerSize||!CryptographicOperations.FixedTimeEquals(Convert.FromHexString(_originalArtifact.InstallerSha256),SHA256.HashData(file)))return;
+            VerifyExactFile(file.SafeFileHandle,InstallerPath,_fileIdentity);TryMarkDelete(file.SafeFileHandle);
+        }
+        catch(Exception){/* uncertain or busy protected residue is intentionally retained */}
+    }
+    private static void TryDeleteHeldFile(SafeFileHandle handle,string path,NativeFileId identity)
+    { try{VerifyExactFile(handle,path,identity);TryMarkDelete(handle);}catch(Exception){/* leave unknown residue */} }
+    private static void TryDeleteEmptyOwnedDirectory(DirectoryProof candidate)
+    {
+        bool verified=false;
+        try{VerifyCandidate(candidate);verified=true;}catch(Exception){ }
+        finally{candidate.Handle.Dispose();}
+        if(!verified)return;
+        try
+        {
+            using var handle=CreateFileW(candidate.Path,0x00030080,0,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+            if(handle.IsInvalid)return;VerifyDirectoryIdentity(handle,candidate.Path,candidate.Identity);
+            if(!ProtectedBetaStageAcl.IsExactStage(ReadAcl(handle)))return;
+            // This handle denies rename/delete. SetFileInformationByHandle also
+            // refuses nonempty directories; never recurse or delete contents.
+            if(Directory.EnumerateFileSystemEntries(candidate.Path).Any())return;TryMarkDelete(handle);
+        }
+        catch(Exception){/* leave protected residue */}
+    }
+    private static void TryMarkDelete(SafeFileHandle handle)
+    {
+        var disposition=new FileDisposition{DeleteFile=1};
+        _=SetFileInformationByHandle(handle,4 /* FileDispositionInfo */,ref disposition,(uint)Marshal.SizeOf<FileDisposition>());
+    }
 
     internal static bool IsElevatedAdminOrSystem()
     {
@@ -276,7 +353,7 @@ internal sealed class ProtectedBetaStage : IDisposable
         try
         {
             if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
-            if ((info.Attributes & 0x410) != 0x10) throw new IOException("Staging directory is not ordinary or is a reparse point.");
+            if (GetFileType(handle)!=1 || (info.Attributes & 0x450) != 0x10) throw new IOException("Staging directory is not ordinary or is a reparse point.");
             var final = new StringBuilder(32768);
             uint length = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
             if (length == 0 || length >= final.Capacity) throw new IOException("Could not verify staging directory path.");
@@ -307,7 +384,7 @@ internal sealed class ProtectedBetaStage : IDisposable
     internal static void VerifyProtectedFile(SafeFileHandle handle, string path)
     {
         if (!GetFileInformationByHandle(handle, out var info)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        if ((info.Attributes & 0x410) != 0 || info.Links != 1 || !ProtectedBetaStageAcl.IsExactFile(ReadAcl(handle)))
+        if (GetFileType(handle)!=1 || (info.Attributes & 0x450) != 0 || info.Links != 1 || !ProtectedBetaStageAcl.IsExactFile(ReadAcl(handle)))
             throw new UnauthorizedAccessException("Protected file is not ordinary, single-link and admin/System-owned.");
         var final = new StringBuilder(32768);
         uint length = GetFinalPathNameByHandleW(handle, final, (uint)final.Capacity, 0);
@@ -367,7 +444,9 @@ internal sealed class ProtectedBetaStage : IDisposable
         finally { _ = LocalFree(descriptor); }
     }
 
-    internal static SafeFileHandle CreateProtectedFile(string path)
+    internal static SafeFileHandle CreateProtectedFile(string path)=>CreateProtectedFileCore(path,allowDelete:false);
+
+    private static SafeFileHandle CreateProtectedFileCore(string path,bool allowDelete)
     {
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(ProtectedBetaStageAcl.FileSddl, 1, out IntPtr descriptor, out _))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Could not prepare protected file ACL.");
@@ -375,13 +454,17 @@ internal sealed class ProtectedBetaStage : IDisposable
         {
             var attributes = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), SecurityDescriptor = descriptor, InheritHandle = false };
             // CREATE_NEW, no sharing, overlapped + write-through + open reparse point.
-            var handle = CreateFileSecure(path, 0xc0020000, 0, ref attributes, 1, 0xc0200080, IntPtr.Zero);
+            var handle = CreateFileSecure(path, allowDelete ? 0xc0030000u : 0xc0020000u, 0, ref attributes, 1, 0xc0200080, IntPtr.Zero);
             if (handle.IsInvalid) { int error = Marshal.GetLastWin32Error(); handle.Dispose(); throw new Win32Exception(error, "Could not create exclusive protected staging file."); }
             return handle;
         }
         finally { _ = LocalFree(descriptor); }
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeFileId { public ulong VolumeSerial, IdLow, IdHigh; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileDisposition { public byte DeleteFile; }
     [StructLayout(LayoutKind.Sequential)]
     private struct SecurityAttributes { public int Length; public IntPtr SecurityDescriptor; [MarshalAs(UnmanagedType.Bool)] public bool InheritHandle; }
     [StructLayout(LayoutKind.Sequential)]
@@ -397,6 +480,10 @@ internal sealed class ProtectedBetaStage : IDisposable
     private static extern SafeFileHandle CreateFileSecure(string path, uint access, uint share, ref SecurityAttributes security, uint creation, uint flags, IntPtr template);
     [DllImport("kernel32.dll")]
     private static extern uint GetFileType(SafeFileHandle file);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int informationClass,out NativeFileId information,uint size);
+    [DllImport("kernel32.dll",SetLastError=true)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle file,int informationClass,ref FileDisposition information,uint size);
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool GetFileInformationByHandle(SafeFileHandle file, out FileInformation information);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
