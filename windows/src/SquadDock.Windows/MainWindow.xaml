@@ -281,6 +281,8 @@
                             <TextBlock Text="Updates" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock x:Name="UpdateVersionText" TextWrapping="Wrap" />
                             <TextBlock Text="Check public Windows releases on GitHub (including betas). Startup checks are on by default and can be disabled. No PSN account data is sent." TextWrapping="Wrap" Opacity="0.8" />
+                            <CheckBox x:Name="WindowsLoginLaunchCheck" Content="Launch Squadock with Windows" IsChecked="False" Click="WindowsLoginLaunch_Click" />
+                            <TextBlock x:Name="WindowsLoginLaunchStatus" TextWrapping="Wrap" Opacity="0.8" AutomationProperties.LiveSetting="Polite" />
                             <CheckBox x:Name="StartupUpdatesCheck" Content="Check for updates at startup" IsChecked="False" Click="StartupUpdates_Click" />
                             <Button x:Name="CheckUpdatesButton" Content="Check for updates" Click="CheckUpdates_Click" />
                             <Button x:Name="UpdateReleasePageButton" Content="Open release page" Click="OpenUpdateRelease_Click" Visibility="Collapsed" />

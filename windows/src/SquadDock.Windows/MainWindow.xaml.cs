@@ -67,6 +67,7 @@ public sealed partial class MainWindow : Window
     private readonly LocalDiagnostics _diagnostics;
     private DiagnosticOutcome? _lastBridgeState, _lastAccountState, _lastPartyState;
     private readonly UpdatePreference _updatePreference;
+    private readonly LoginLaunchRegistration _loginLaunch = new();
     private readonly CancellationTokenSource _updateLifetime = new();
     private CancellationTokenSource? _startupCheckCancellation;
     private Uri? _updateReleasePage;
@@ -123,6 +124,7 @@ public sealed partial class MainWindow : Window
         _updatePreference = new UpdatePreference(localData.UpdatePreference);
 #endif
         StartupUpdatesCheck.IsChecked = _updatePreference.Enabled;
+        RefreshWindowsLoginLaunchUi();
         MicDeviceBox.ItemsSource = WindowsPartyAudio.Devices(true);
         SpeakerDeviceBox.ItemsSource = WindowsPartyAudio.Devices(false);
         MicDeviceBox.SelectedIndex = SpeakerDeviceBox.SelectedIndex = 0;
@@ -206,6 +208,27 @@ public sealed partial class MainWindow : Window
             if (width > 0 && height > 0) AppWindow.Resize(new global::Windows.Graphics.SizeInt32(width, height));
         }
         catch (Exception) { /* Default system size remains a safe fallback. */ }
+    }
+
+    private void RefreshWindowsLoginLaunchUi()
+    {
+        LoginLaunchState state = _loginLaunch.Inspect();
+        WindowsLoginLaunchCheck.IsChecked = state == LoginLaunchState.Enabled;
+        WindowsLoginLaunchCheck.IsEnabled = state is LoginLaunchState.Enabled or LoginLaunchState.Disabled;
+        WindowsLoginLaunchStatus.Text = state switch
+        {
+            LoginLaunchState.Enabled => "Launch with Windows enabled for this user.",
+            LoginLaunchState.Disabled => "Launch with Windows disabled for this user.",
+            LoginLaunchState.ForeignEntry => "An existing startup entry differs. Squadock will not replace or remove it.",
+            _ => "Available only in the registered Program Files install running as a normal user."
+        };
+    }
+
+    private void WindowsLoginLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        bool success = _loginLaunch.TrySet(WindowsLoginLaunchCheck.IsChecked == true);
+        RefreshWindowsLoginLaunchUi();
+        if (!success) WindowsLoginLaunchStatus.Text = "Could not change the startup entry. Existing data was preserved.";
     }
 
     private void StartupUpdates_Click(object sender, RoutedEventArgs e)

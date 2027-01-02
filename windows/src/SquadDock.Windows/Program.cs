@@ -5,6 +5,7 @@ using WinRT;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using SquadDock.Windows.Desktop;
 
 namespace SquadDock.Windows;
 
@@ -30,6 +31,20 @@ public static class Program
             return SelfTest.Run();
         }
 
+        // A separate unchecked Finish checkbox runs only this narrow registration
+        // command as the original user. It never initializes WinUI/PSN or starts
+        // capture. Inno may fall back to an elevated token; refuse that path.
+        if (Array.IndexOf(args, LoginLaunchRegistration.EnableFromSetupArgument) >= 0)
+        {
+            // No hidden/headless or service-session registration (or modal dialog).
+            if (!Environment.UserInteractive || System.Diagnostics.Process.GetCurrentProcess().SessionId == 0) return 5;
+            if (args.Length == 1 && VerifiedUnelevatedToken() && LoginLaunchRegistration.TryEnableFromSetup()) return 0;
+            MessageBoxW(IntPtr.Zero,
+                "Setup completed, but Launch with Windows was not enabled. The installed app or original normal-user context could not be verified, or an existing startup entry prevented registration. Open Squadock normally from Start and enable Launch Squadock with Windows in Settings if available.",
+                "Squadock startup preference not enabled", 0x40);
+            return 5;
+        }
+
         // Inno's runasoriginaluser can fall back to an elevated token if
         // Setup itself was explicitly run as administrator. Never run the
         // post-install app/network initialization under that token.
@@ -41,9 +56,15 @@ public static class Program
             return 3;
         }
 
+        // A stale login entry must not start a portable, elevated, unapproved or
+        // duplicate client. This path remains quiet and does not show sign-in UI.
+        bool loginLaunch = Array.IndexOf(args, LoginLaunchRegistration.StartupArgument) >= 0;
+        if (loginLaunch && !LoginLaunchRegistration.MayLaunchAtLogin()) return 4;
+
         // Maintain a process-lifetime marker rather than force-closing active clients.
         // Installer and uninstaller establish their maintenance marker first.
-        using var running = new Mutex(false, @"Local\SquadDock.Windows.Running");
+        using var running = new Mutex(false, @"Local\SquadDock.Windows.Running", out bool createdNew);
+        if (loginLaunch && !createdNew) return 4;
         if (MaintenanceActive(@"Global\SquadDock.Windows.MachineMaintenance") ||
             MaintenanceActive(@"Global\SquadDock.Windows.Maintenance") || // prior internal QA builds
             MaintenanceActive(@"Local\SquadDock.Windows.Maintenance"))
@@ -64,7 +85,7 @@ public static class Program
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint flags);
 
-    private static bool VerifiedUnelevatedToken()
+    internal static bool VerifiedUnelevatedToken()
     {
         try
         {
