@@ -18,3 +18,35 @@ The existing app checks `Global\\SquadDock.Windows.MachineMaintenance`, and exis
 ## Explicit historical recovery only
 
 Recovery requires a **new explicit same-owner recovery consent** and fresh independent UAC/identity/idle/maintenance proof, the exact pending transaction in Installing or VerifiedInstalled phase, and the exact retained previous authenticated package. Reverify historical original signed manifest/signature and retained installer hash against the protected previous identity; an arbitrary expired release or version is never accepted. Append and read back durable `RollbackRecovery` before sealing the exact previous package and invoking the same fixed app-only installer policy. Independently verify the previous closure and health after the exact process tree exits, then durably mark/finalize recovery with another fresh check. The burned serial floor never decreases. A failed or interrupted recovery leaves its journal phase pending for explicit inspection; no automatic retry/downgrade, no recovery from finalized history. Exact retained previous-package storage/sealing and real recovery execution remain unimplemented/unwired; do not activate or advertise them.
+
+### Manual recovery intent (pure draft)
+
+The recovery orchestration entry point no longer accepts a transaction ID and
+generic confirmation boolean. It expects a one-shot in-process capability
+minted only by the separate manual intent ceremony, bound to the exact protected
+pending journal head and current authorized normal owner. A fixed-length
+`SRM2` challenge-correlated protocol has only ConfirmExactPrevious, Accepted,
+Rejected, FinalReceipt, and Abort. No caller path, artifact, version, transaction
+or privilege is transmitted. The trusted elevated helper derives the exact
+previous package from the protected pending transaction. Wrong owner, different
+held PID/session, inconclusive fresh user confirmation/UAC, unverified protected
+repair client/helper, stale head, skipped or repeated frame, missing final ACK
+receipt, non-clean EOF, nonzero/unobserved actual held repair process exit, or
+unknown remaining client sessions prevents minting. Ceremony lifetime is two
+minutes; the minted consent expires after thirty seconds and is consumed once
+against the actual live protected journal head, even if later gates fail.
+Runtime still independently checks the recovery owner, current retention,
+maintenance, exact package, and health. A new explicit ceremony is needed for
+any permitted subsequent attempt. There is no automatic retry/downgrade.
+
+A broken application may not run or pass its ordinary installed-image proof; a
+separately protected enrolled normal-user repair client/UI (distributed through
+the trusted manual bootstrap, pinned alongside the helper) is required.
+The normal repair UI must clearly display the actual protected pending recovery
+choice, verify the same interactive owner, obtain a fresh explicit confirmation
+and same-account UAC, then voluntarily exit; independently held kernel process
+and token proof, fixed authenticated local channel, bounded exact frame/EOF
+handling, all-session exclusion and headless-only health still require real
+Windows/UAC testing. This pure ceremony/codec does not create that executable,
+authorize by reading a claimed IPC flag, launch/elevate anything, or activate
+recovery. Never suggest the existing damaged app itself is sufficient.

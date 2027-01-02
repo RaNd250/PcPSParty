@@ -111,13 +111,13 @@ public sealed class BetaProtectedInstallOrchestrator(IProtectedBetaJournalStore 
         return RunAsync(BetaProtectedExecutionPurpose.Update,transactionId,candidate,ct);
     }
 
-    public Task<BetaExecutionDisposition> RecoverExactPreviousAsync(Guid transactionId,bool explicitRecoveryOwnerConsent,CancellationToken ct=default)
+    public Task<BetaExecutionDisposition> RecoverExactPreviousAsync(BetaManualRecoveryIntent.Consent? ownerConsent,CancellationToken ct=default)
     {
-        if(!explicitRecoveryOwnerConsent || transactionId==Guid.Empty) return Task.FromResult(BetaExecutionDisposition.Blocked);
-        return RunAsync(BetaProtectedExecutionPurpose.Recovery,transactionId,null,ct);
+        if(ownerConsent is null) return Task.FromResult(BetaExecutionDisposition.Blocked);
+        return RunAsync(BetaProtectedExecutionPurpose.Recovery,ownerConsent.TransactionId,null,ct,ownerConsent);
     }
 
-    private async Task<BetaExecutionDisposition> RunAsync(BetaProtectedExecutionPurpose purpose,Guid transactionId,JournalArtifact? candidate,CancellationToken ct)
+    private async Task<BetaExecutionDisposition> RunAsync(BetaProtectedExecutionPurpose purpose,Guid transactionId,JournalArtifact? candidate,CancellationToken ct,BetaManualRecoveryIntent.Consent? recoveryConsent=null)
     {
         if(ct.IsCancellationRequested) return BetaExecutionDisposition.Cancelled;
         if(!await _single.WaitAsync(0).ConfigureAwait(false)) return BetaExecutionDisposition.Busy;
@@ -129,6 +129,10 @@ public sealed class BetaProtectedInstallOrchestrator(IProtectedBetaJournalStore 
             if(HasUnconfirmedExecution) return BetaExecutionDisposition.JournalNeedsInspection;
             ct.ThrowIfCancellationRequested();
             var head=BetaJournalCommit.Read(journal); pendingJournalKnown=head.State.Transaction is not null;
+            // Consume only once against the live exact protected head. Stale
+            // consent is never retried or retargeted to a different transaction.
+            if(purpose==BetaProtectedExecutionPurpose.Recovery && !(recoveryConsent?.Consume(head)??false))
+                return BetaExecutionDisposition.Blocked;
             JournalArtifact artifact;
             if(purpose==BetaProtectedExecutionPurpose.Update)
             {
