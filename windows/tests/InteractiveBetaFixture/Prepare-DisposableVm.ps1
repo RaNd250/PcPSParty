@@ -15,6 +15,8 @@ $root=Join-Path ([IO.Path]::GetPathRoot([Environment]::SystemDirectory)) 'Squado
 if((Resolve-Path -LiteralPath $PSScriptRoot).Path -cne $root -or ((Get-Item -LiteralPath $root -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "Extract reviewed fixture at exact ordinary local $root."}
 if((Read-Host 'Type DISPOSABLE SNAPSHOT ONLY to confirm the expendable offline VM') -cne 'DISPOSABLE SNAPSHOT ONLY'){throw 'Cancelled.'}
 $sumFile=Join-Path $root 'FIXTURE-SHA256SUMS.txt'
+$sumInfo=Get-Item -LiteralPath $sumFile -Force
+if($sumInfo.PSIsContainer -or ($sumInfo.Attributes -band [IO.FileAttributes]::ReparsePoint) -or $sumInfo.Length -lt 1 -or $sumInfo.Length -gt 2097152){throw 'Checksum list must be an ordinary bounded file.'}
 if((Get-FileHash -LiteralPath $sumFile).Hash.ToLowerInvariant() -cne $ExpectedSumsSha256){throw 'Out-of-band fixture checksum-list fingerprint differs.'}
 $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 $expectedHashes=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -22,7 +24,7 @@ foreach($line in (Get-Content -LiteralPath $sumFile)){
     if($line -cnotmatch '^([0-9a-f]{64})  ([A-Za-z0-9._+/-]+)$'){throw 'Invalid checksum entry.'}
     $digest=$Matches[1];$rel=$Matches[2]
     $parts=$rel.Split('/')
-    if($parts.Where({$_ -in @('','.','..')}).Count -or !$seen.Add($rel)){throw 'Unsafe or duplicate fixture path.'}
+    if($rel.Length -gt 240 -or $parts.Where({$_ -in @('','.','..') -or $_.EndsWith('.') -or $_ -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\.|$)'}).Count -or !$seen.Add($rel)){throw 'Unsafe or duplicate fixture path.'}
     $expectedHashes.Add($rel,$digest)
     $path=$root
     foreach($part in $parts){
@@ -61,6 +63,7 @@ public static class QaBaseline {
     }
 }
 '@
+if((Get-Item -LiteralPath $pinPath).Length -lt 300 -or (Get-Item -LiteralPath $pinPath).Length -gt 2048){throw 'Fixture public key bounds.'}
 $pin=[IO.File]::ReadAllBytes($pinPath)
 foreach($slot in @('A','B')){
     $folder=Join-Path $root $slot

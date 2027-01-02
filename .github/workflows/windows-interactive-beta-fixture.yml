@@ -5,6 +5,10 @@ on:
       - feat/windows-verified-beta-update-foundation-20270102
     paths:
       - 'windows/tests/InteractiveBetaFixture/**'
+      - 'windows/src/**'
+      - 'windows/installer/**'
+      - 'windows/packaging/**'
+      - 'scripts/build-payload-inventory.py'
       - '.github/workflows/windows-interactive-beta-fixture.yml'
   workflow_dispatch:
 permissions:

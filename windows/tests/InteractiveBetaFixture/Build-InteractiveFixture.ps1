@@ -44,7 +44,7 @@ try {
     & python.exe $prepare --source $src --spki $pinPath --commit $commit
     if($LASTEXITCODE){throw 'QA-only source preparation failed.'}
     $templateRoot=Join-Path $src 'windows/tests/InteractiveBetaFixture'
-    $sourceProof=[ordered]@{source_commit=$commit;transform_sha256=(Get-FileHash $prepare).Hash.ToLowerInvariant();gate_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixture.cs.txt')).Hash.ToLowerInvariant();app_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixtureApp.cs.txt')).Hash.ToLowerInvariant();key_fingerprint=$fingerprint}
+    $sourceProof=[ordered]@{source_commit=$commit;builder_sha256=(Get-FileHash (Join-Path $templateRoot 'Build-InteractiveFixture.ps1')).Hash.ToLowerInvariant();vm_preparation_sha256=(Get-FileHash (Join-Path $templateRoot 'Prepare-DisposableVm.ps1')).Hash.ToLowerInvariant();transform_sha256=(Get-FileHash $prepare).Hash.ToLowerInvariant();gate_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixture.cs.txt')).Hash.ToLowerInvariant();app_template_sha256=(Get-FileHash (Join-Path $templateRoot 'QaInteractiveFixtureApp.cs.txt')).Hash.ToLowerInvariant();key_fingerprint=$fingerprint}
     $sourceProof|ConvertTo-Json|Set-Content -LiteralPath (Join-Path $out 'QA-SOURCE-PROOF.json') -Encoding utf8NoBOM
     Push-Location $src
     try {
@@ -92,7 +92,25 @@ Only a separately provisioned disposable VM can execute test dispatch.
                 }
             }
         }
+        function CopyExactRuntimeNotice([string]$project,[string]$destination,[string]$depsName){
+            $deps=Get-Content -LiteralPath (Join-Path $destination $depsName) -Raw|ConvertFrom-Json
+            $runtime=@($deps.libraries.PSObject.Properties.Name|Where-Object {$_ -cmatch '^runtimepack\.Microsoft\.NETCore\.App\.Runtime\.win-x64/[0-9]+\.[0-9]+\.[0-9]+$'})
+            if($runtime.Count -ne 1){throw 'Expected one exact resolved self-contained runtime pack.'}
+            $runtimeVersion=($runtime[0] -split '/')[1]
+            $assets=Get-Content -LiteralPath "$project/obj/project.assets.json" -Raw|ConvertFrom-Json
+            $pack=$null
+            foreach($folder in $assets.packageFolders.PSObject.Properties.Name){
+                $candidate=Join-Path $folder "microsoft.netcore.app.runtime.win-x64/$runtimeVersion"
+                if((Test-Path -LiteralPath (Join-Path $candidate 'LICENSE.TXT') -PathType Leaf) -and
+                    (Test-Path -LiteralPath (Join-Path $candidate 'THIRD-PARTY-NOTICES.TXT') -PathType Leaf)){$pack=$candidate;break}
+            }
+            if(!$pack){throw 'Exact resolved runtime license and third-party notices not found.'}
+            $noticeDir=Join-Path $destination "RuntimeNotices/microsoft.netcore.app.runtime.win-x64-$runtimeVersion"
+            New-Item -ItemType Directory -Force -Path $noticeDir|Out-Null
+            Copy-Item -LiteralPath (Join-Path $pack 'LICENSE.TXT'),(Join-Path $pack 'THIRD-PARTY-NOTICES.TXT') -Destination $noticeDir -Force
+        }
         CopyRuntimeNotices 'windows/src/Squadock.UpdateHelper' $helper
+        CopyExactRuntimeNotice 'windows/src/Squadock.UpdateHelper' $helper 'Squadock.UpdateHelper.deps.json'
         & python.exe scripts/build-payload-inventory.py $helper --kind helper
         if($LASTEXITCODE){throw 'QA helper inventory failed.'}
         $helperHash=(Get-FileHash (Join-Path $helper 'HELPER-FILES.SHA256')).Hash.ToLowerInvariant()
@@ -128,6 +146,7 @@ Synthetic local fixture; no real release/tag. Explicit offline VM test UI only.
             Copy-Item -LiteralPath LICENSES/MIT.txt -Destination (Join-Path $publish 'SquadDock-historical-MIT.txt')
             Copy-Item -LiteralPath docs/privacy.md -Destination (Join-Path $publish 'PRIVACY.md')
             CopyRuntimeNotices 'windows/src/SquadDock.Windows' $publish
+            CopyExactRuntimeNotice 'windows/src/SquadDock.Windows' $publish 'Squadock.Windows.deps.json'
             foreach($arg in @('--self-test','--self-test-native')){
                 $log=Join-Path $root ($slot+$arg+'.json')
                 $proc=Start-Process -FilePath $exe -ArgumentList $arg -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log
