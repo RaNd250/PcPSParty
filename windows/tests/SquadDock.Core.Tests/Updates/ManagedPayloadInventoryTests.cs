@@ -24,6 +24,17 @@ public sealed class ManagedPayloadInventoryTests
         Assert.False(ManagedPayloadInventory.VerifyObserved(entries,[..actual,new("unins999.exe",C),new("unins000.exe",C),new("unins000.dat",C)],hash,"unins000"));
     }
     [Fact]
+    public void SeparateHelperInventoryRequiresItsOwnExactIndexAndNoUninstallerExtras()
+    {
+        byte[] bytes=Bytes(A+"  HELPER-BUILD-INFO.txt",B+"  Squadock.UpdateHelper.exe"); string hash=Hash(bytes);
+        var expected=ManagedPayloadInventory.ParseVerified(bytes,hash,ManagedInventoryKind.Helper);
+        var actual=new[]{new ManagedPayloadEntry("HELPER-BUILD-INFO.txt",A),new("Squadock.UpdateHelper.exe",B),new(ManagedPayloadInventory.HelperFileName,hash)};
+        Assert.True(ManagedPayloadInventory.VerifyObserved(expected,actual,hash,kind:ManagedInventoryKind.Helper));
+        Assert.False(ManagedPayloadInventory.VerifyObserved(expected,actual,hash));
+        Assert.False(ManagedPayloadInventory.VerifyObserved(expected,[..actual,new("unins000.exe",C),new("unins000.dat",C)],hash,"unins000",ManagedInventoryKind.Helper));
+        byte[] self=Bytes(A+"  HELPER-FILES.SHA256"); Assert.Throws<InvalidDataException>(()=>ManagedPayloadInventory.ParseVerified(self,Hash(self),ManagedInventoryKind.Helper));
+    }
+    [Fact]
     public void RejectsWrongSignedDigestBeforeParsing()
     {
         Assert.Throws<CryptographicException>(()=>ManagedPayloadInventory.ParseVerified(Good,C));

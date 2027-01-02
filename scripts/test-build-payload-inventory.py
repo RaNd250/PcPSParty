@@ -26,6 +26,14 @@ class InventoryTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256(expected).hexdigest(), digest)
             with self.assertRaises(ValueError): module.generate(root)
 
+    def test_separate_helper_inventory(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); (root/'Squadock.UpdateHelper.exe').write_bytes(b'helper')
+            count, digest = module.generate(root, 'helper')
+            self.assertEqual(1, count)
+            self.assertEqual(hashlib.sha256((root/module.HELPER_NAME).read_bytes()).hexdigest(), digest)
+            self.assertFalse((root/module.NAME).exists())
+
     def test_duplicate_case_and_reserved_path_refused(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d); (root/'A.exe').write_bytes(b'A'); (root/'a.exe').write_bytes(b'B')

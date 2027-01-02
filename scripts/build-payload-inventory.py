@@ -11,6 +11,7 @@ import stat
 from pathlib import Path
 
 NAME = "PACKAGE-FILES.SHA256"
+HELPER_NAME = "HELPER-FILES.SHA256"
 MAX_FILES = 4096
 MAX_PATH = 240
 SEGMENT = re.compile(r"[A-Za-z0-9._+\-]+\Z")
@@ -34,11 +35,15 @@ def ordinary(path, directory=False):
     return info
 
 
-def generate(root):
+def generate(root, kind="app"):
+    names = {"app": NAME, "helper": HELPER_NAME}
+    if kind not in names:
+        raise ValueError("Invalid managed inventory kind.")
+    inventory_name = names[kind]
     root = Path(root).absolute()
     for directory in [root, *root.parents]:
         ordinary(directory, True)
-    output = root / NAME
+    output = root / inventory_name
     if output.exists() or output.is_symlink():
         raise ValueError("Refusing to overwrite an existing inventory.")
     entries = {}
@@ -52,7 +57,7 @@ def generate(root):
             path = folder / name
             before = ordinary(path)
             relative = path.relative_to(root).as_posix()
-            if not safe_relative(relative) or relative.lower() == NAME.lower() or relative.lower() in entries:
+            if not safe_relative(relative) or relative.lower() in (NAME.lower(), HELPER_NAME.lower()) or relative.lower() in entries:
                 raise ValueError(f"Unsafe or duplicate managed path: {relative}")
             if len(entries) >= MAX_FILES:
                 raise ValueError("Too many managed files.")
@@ -79,8 +84,9 @@ def generate(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('directory')
+    parser.add_argument("--kind", choices=("app", "helper"), default="app")
     args = parser.parse_args()
-    count, digest = generate(args.directory)
+    count, digest = generate(args.directory, args.kind)
     print(f"Verified CI managed payload inventory: files={count} sha256={digest}")
 
 
