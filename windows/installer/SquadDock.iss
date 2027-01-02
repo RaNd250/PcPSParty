@@ -55,6 +55,10 @@ Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Name: "{commonprograms}\Squadock\Squadock (Windows)"; Filename: "{app}\Squadock.Windows.exe"; WorkingDir: "{app}"
 
 [Run]
+
+; Separate explicit opt-in. The helper verifies original-user token, exact installed path
+; and entry ownership; no app/network initialization. Never runs for silent setup.
+Filename: "{app}\Squadock.Windows.exe"; Parameters: "--enable-windows-startup"; WorkingDir: "{app}"; Description: "Launch Squadock with Windows"; Flags: postinstall unchecked skipifsilent runasoriginaluser waituntilterminated
 Filename: "{app}\Squadock.Windows.exe"; Parameters: "--post-install-launch"; WorkingDir: "{app}"; Description: "Launch Squadock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch
 
 [Code]

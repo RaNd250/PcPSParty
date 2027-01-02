@@ -14,6 +14,13 @@ $oldShortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Squad
 $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Squadock\Squadock (Windows).lnk'
 $uninstallKey = 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+$script:expectedLoginCommand='"' + (Join-Path $root 'Squadock.Windows.exe') + '" --windows-startup'
+$script:loginTestConsent=$false
+$setupSource=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'SquadDock.iss')
+$loginEntries=@($setupSource | Where-Object { $_ -match '^Filename:.*Parameters: "--enable-windows-startup";' })
+if ($loginEntries.Count -ne 1 -or $loginEntries[0] -notmatch 'Description: "Launch Squadock with Windows"; Flags: postinstall unchecked skipifsilent runasoriginaluser waituntilterminated$') { throw 'Installer login registration entry not exactly unchecked/original-user/non-silent.' }
+$launchEntries=@($setupSource | Where-Object { $_ -match '^Filename:.*Parameters: "--post-install-launch";' })
+if ($launchEntries.Count -ne 1 -or $launchEntries[0] -notmatch 'Description: "Launch Squadock"; Flags: postinstall nowait skipifsilent runasoriginaluser; BeforeInstall: ReleaseMaintenanceForLaunch$') { throw 'Original Finish launch entry changed unexpectedly.' }
 function Invoke-Checked([string]$File, [string[]]$Arguments, [bool]$ExpectSuccess = $true) {
     $proc = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru
     if (!$proc.WaitForExit(120000)) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; throw "QA process timed out: $([IO.Path]::GetFileName($File))" }
@@ -149,7 +156,7 @@ function Invoke-WizardControl($Control) {
     if ($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle(); return }
     throw "No accessible control action: $($Control.Current.Name)"
 }
-function Get-CheckboxState($Control) {
+function Get-CheckboxState($Control,[string]$Name='Launch Squadock') {
     $pattern=$null
     if ($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) {
         return $pattern.Current.ToggleState -eq [System.Windows.Automation.ToggleState]::On
@@ -159,19 +166,19 @@ function Get-CheckboxState($Control) {
     for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
         $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
         if($hwnd -eq [IntPtr]::Zero) { continue }
-        $state=[InnoCheckboxAccess]::State($hwnd,'Launch Squadock')
+        $state=[InnoCheckboxAccess]::State($hwnd,$Name)
         if($state -ge 0) { return $state -eq 1 }
     }
-    throw 'Launch checkbox did not expose a verifiable state.'
+    throw "Checkbox did not expose a verifiable state: $Name"
 }
-function Toggle-LaunchCheckbox($Control) {
+function Toggle-LaunchCheckbox($Control,[string]$Name='Launch Squadock') {
     $pattern=$null
     if($Control.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$pattern)) { $pattern.Toggle(); return }
     for($cursor=$Control;$null -ne $cursor;$cursor=[System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($cursor)) {
         $hwnd=[IntPtr]$cursor.Current.NativeWindowHandle
-        if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::Toggle($hwnd,'Launch Squadock')) { return }
+        if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::Toggle($hwnd,$Name)) { return }
     }
-    throw 'Launch checkbox did not expose a toggle action.'
+    throw "Checkbox did not expose a toggle action: $Name"
 }
 function Save-WizardScreenshot($Wizard,[string]$Name) {
     if (!$ScreenshotDirectory) { return }
@@ -185,14 +192,14 @@ function Save-WizardScreenshot($Wizard,[string]$Name) {
         $bmp.Save((Join-Path $ScreenshotDirectory ($Name+'.png')),[System.Drawing.Imaging.ImageFormat]::Png)
     } finally { $graphics.Dispose(); $bmp.Dispose() }
 }
-function Find-LaunchCheckbox($Wizard) {
-    $control=Find-WizardControl $Wizard '^Launch Squadock$'
+function Find-LaunchCheckbox($Wizard,[string]$Name='Launch Squadock') {
+    $control=Find-WizardControl $Wizard ('^'+[regex]::Escape($Name)+'$')
     if($control) { return $control }
     foreach($c in $Wizard.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)) {
         try {
             if(!$c.Current.IsOffscreen -and $c.Current.IsEnabled -and $c.Current.ClassName -match 'CheckListBox|ListBox') {
                 $hwnd=[IntPtr]$c.Current.NativeWindowHandle
-                if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::State($hwnd,'Launch Squadock') -ge 0) { return $c }
+                if($hwnd -ne [IntPtr]::Zero -and [InnoCheckboxAccess]::State($hwnd,$Name) -ge 0) { return $c }
             }
         } catch { }
     }
@@ -207,7 +214,7 @@ function Wait-MaintenanceReleased {
         return $true
     } 'actual setup/uninstaller maintenance markers fully released' 60
 }
-function Test-InteractiveFinish([bool]$Launch) {
+function Test-InteractiveFinish([bool]$Launch,[bool]$EnableLogin=$false) {
     if ((Get-Process -Id $PID).SessionId -eq 0 -or ![Environment]::UserInteractive) {
         throw 'Interactive installer checkbox test requires an interactive desktop.'
     }
@@ -243,6 +250,17 @@ function Test-InteractiveFinish([bool]$Launch) {
     Invoke-WizardControl $install
     $launchBox=Wait-Ui { Find-LaunchCheckbox $wizard } 'completion page Launch Squadock checkbox' 150
     if (!(Get-CheckboxState $launchBox)) { throw 'Expected Launch Squadock checked by default.' }
+    $loginName='Launch Squadock with Windows'
+    $loginBox=Wait-Ui { Find-LaunchCheckbox $wizard $loginName } 'independent completion page login checkbox'
+    if (Get-CheckboxState $loginBox $loginName) { throw 'Expected Launch Squadock with Windows unchecked by default.' }
+    if ((Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Disposable smoke requires no existing Squadock startup entry.' }
+    if ($EnableLogin) {
+        if ($env:GITHUB_ACTIONS -ne 'true') { throw 'Positive installer login registration requires disposable GitHub runner.' }
+        $script:loginTestConsent=$true
+        Toggle-LaunchCheckbox $loginBox $loginName
+        $null=Wait-Ui { if (Get-CheckboxState $loginBox $loginName) { return $true } } 'explicit login checkbox checked'
+    }
+    if ((Get-ItemProperty -LiteralPath $runKey -ErrorAction SilentlyContinue).PSObject.Properties.Name -contains 'Squadock') { throw 'Installer login option changed registry before Finish.' }
     if (!$Launch) {
         Toggle-LaunchCheckbox $launchBox
         $null=Wait-Ui { if (!(Get-CheckboxState $launchBox)) { return $true } } 'checkbox unchecked'
@@ -250,7 +268,44 @@ function Test-InteractiveFinish([bool]$Launch) {
     Save-WizardScreenshot $wizard $(if($Launch){'installer-launch-checked'}else{'installer-launch-unchecked'})
     $finish=Wait-Ui { Find-WizardControl $wizard '^Finish$' } 'completion Finish button'
     Invoke-WizardControl $finish
+    $loginRefused=$false
+    if ($EnableLogin) {
+        # The checked registration helper waits before Setup closes. If original
+        # user is unavailable the real helper displays an honest refusal instead
+        # of mutating HKCU under elevation. Dismiss only its exact process/dialog.
+        $outcome=Wait-Ui {
+            foreach($p in @(Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue)) {
+                if ($p.Path -ieq $exe -and $p.MainWindowTitle -eq 'Squadock startup preference not enabled') { return [pscustomobject]@{ Refused=$true; Process=$p } }
+            }
+            if (!(Get-Wizard)) { return [pscustomobject]@{ Refused=$false; Process=$null } }
+        } 'checked original-user registration result' 60
+        if ($outcome.Refused) {
+            $helper=$outcome.Process
+            $loginRefused=$true
+            $null=$helper.Handle
+            $elevated=[InnoCheckboxAccess]::Elevated($helper.Id)
+            if ($elevated -eq 0) { throw 'Registration unexpectedly refused in verified normal-user disposable install.' }
+            $dialog=[System.Windows.Automation.AutomationElement]::FromHandle($helper.MainWindowHandle)
+            Save-WizardScreenshot $dialog 'installer-login-elevated-refused'
+            Invoke-WizardControl (Wait-Ui { Find-WizardControl $dialog '^OK$' } 'registration refusal dialog')
+            if (!$helper.WaitForExit(10000) -or $helper.ExitCode -ne 5) { throw 'Expected honest original-user registration refusal exit 5.' }
+            Write-Host 'PASS: checked login option invoked exact installed helper; elevated/unverified original context safely refused before application initialization. Successful original-user opt-in needs normal-user QA.'
+        }
+    }
     $null=Wait-Ui { if (!(Get-Wizard)) { return $true } } 'setup wizard closed' 60
+    $runValue=(Get-ItemProperty -LiteralPath $runKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock
+    if ($EnableLogin) {
+        if (!(Test-Path -LiteralPath $log) -or (Get-Content -LiteralPath $log -Raw) -notmatch '--enable-windows-startup') { throw 'Checked login option did not invoke exact helper argument in setup log.' }
+        if ($loginRefused) {
+            if ($null -ne $runValue) { throw 'Refused original-user helper modified startup registry.' }
+        } else {
+            if ($runValue -cne $script:expectedLoginCommand) { throw 'Checked original-user registration did not create exact current-user startup command.' }
+            Write-Host 'PASS: checked login option registered only exact current-user startup command without starting app.'
+            Remove-ItemProperty -LiteralPath $runKey -Name 'Squadock'
+        }
+    } elseif ($null -ne $runValue) {
+        throw 'Unchecked installer login option executed registration.'
+    } else { Write-Host 'PASS: unchecked independent login option left startup registry unchanged.' }
     if ($Launch) {
         $started=Wait-Ui {
             foreach($p in @(Get-Process -Name 'Squadock.Windows' -ErrorAction SilentlyContinue)) {
@@ -412,13 +467,16 @@ try {
     Remove-Item -LiteralPath $unrelated
     if ((Test-Path $oldRoot) -and @(Get-ChildItem -LiteralPath $oldRoot -Force).Count -eq 0) { Remove-Item -LiteralPath $oldRoot }
     Write-Host 'PASS: actual 1.9 Beta3 old-path upgrade, wrong registry path/command and running guard refusal, one-d path and shortcut, exact app self-tests, preserved unrelated old folder marker and user data.'
-    Test-InteractiveFinish $true
-    Test-InteractiveFinish $false
+    Test-InteractiveFinish $true $false
+    if ($env:GITHUB_ACTIONS -eq 'true') { Test-InteractiveFinish $false $true }
+    else { Test-InteractiveFinish $false $false; Write-Host 'SKIP: positive installer login registration restricted to disposable GitHub runner.' }
     if (Test-Path -LiteralPath $shortcut) { throw 'Interactive uninstall left shortcut.' }
     if (Test-Path $uninstallKey) { throw 'Interactive uninstall left registration.' }
     foreach ($path in $paths) { if (!(Test-Path -LiteralPath $path) -or (Get-Content -LiteralPath $path -Raw).Trim() -ne $mark) { throw 'Uninstall modified user data.' } }
     Write-Host 'PASS: machine-wide x64 Program Files setup, common shortcut, full exact installed closure, silent/checked/unchecked launch, startup/self-tests, maintenance guards, uninstall and preserved user data.'
 } finally {
+    # Cleanup only the exact disposable-runner entry created by explicit test consent.
+    if ($script:loginTestConsent -and (Get-ItemProperty -LiteralPath $runKey -Name 'Squadock' -ErrorAction SilentlyContinue).Squadock -ceq $script:expectedLoginCommand) { Remove-ItemProperty -LiteralPath $runKey -Name 'Squadock' }
     # Never remove real config/logs/recordings, only test-owned unique markers.
     foreach ($path in $paths) { Remove-Item -LiteralPath $path -ErrorAction SilentlyContinue }
 }

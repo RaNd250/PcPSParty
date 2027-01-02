@@ -9,6 +9,7 @@ namespace SquadDock.Windows.Desktop;
 internal sealed class LoginLaunchRegistration
 {
     internal const string StartupArgument = "--windows-startup";
+    internal const string EnableFromSetupArgument = "--enable-windows-startup";
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
     private const string ValueName = "Squadock";
     private const string InstallKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\{8F9DAEA0-04C5-4A3F-9D1A-EE07D87A5A9A}_is1";
@@ -18,6 +19,7 @@ internal sealed class LoginLaunchRegistration
     internal LoginLaunchState Inspect() => _fixtureEnabled ? LoginLaunchState.Enabled : LoginLaunchState.Disabled;
     internal bool TrySet(bool enabled) { _fixtureEnabled = enabled; return true; }
     internal static bool MayLaunchAtLogin() => false;
+    internal static bool TryEnableFromSetup() => false;
 #else
     private static string? ExpectedCommand()
     {
@@ -98,5 +100,6 @@ internal sealed class LoginLaunchRegistration
     }
 
     internal static bool MayLaunchAtLogin() => new LoginLaunchRegistration().Inspect() == LoginLaunchState.Enabled;
+    internal static bool TryEnableFromSetup() => new LoginLaunchRegistration().TrySet(true);
 #endif
 }

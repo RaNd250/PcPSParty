@@ -58,7 +58,7 @@ The native bridge can contact PSN. Offline tests need no account.
   profile name and avatar from the signed-in session. An avatar request uses the
   existing HTTPS image-loading path; this profile display is not written to debug
   logs.
-- **Launch Squadock with Windows** is optional and disabled by default. In the installed Windows client, explicitly enabling this setting registers its fixed executable command for the current Windows user; disabling removes only the exact app-owned entry. No account data is stored in this registry value. Starting at login does not itself enable microphone capture, sign in, or install an update.
+- **Launch Squadock with Windows** is optional and disabled by default. In the installed Windows client, explicitly enabling this setting (in Settings or the unchecked installer Finish option) registers its fixed executable command for the current Windows user; disabling removes only the exact app-owned entry. No account data is stored in this registry value. Starting at login does not itself enable microphone capture, sign in, or install an update.
 - **Updates** in Settings checks public Windows release metadata (including
   betas) for this project's GitHub repository when requested and, from Windows
   2027.1.11.0, at startup by default. You can turn off startup checks in

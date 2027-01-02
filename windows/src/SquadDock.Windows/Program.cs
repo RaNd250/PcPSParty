@@ -31,6 +31,18 @@ public static class Program
             return SelfTest.Run();
         }
 
+        // A separate unchecked Finish checkbox runs only this narrow registration
+        // command as the original user. It never initializes WinUI/PSN or starts
+        // capture. Inno may fall back to an elevated token; refuse that path.
+        if (Array.IndexOf(args, LoginLaunchRegistration.EnableFromSetupArgument) >= 0)
+        {
+            if (args.Length == 1 && VerifiedUnelevatedToken() && LoginLaunchRegistration.TryEnableFromSetup()) return 0;
+            MessageBoxW(IntPtr.Zero,
+                "Setup completed, but Launch with Windows was not enabled. The installed app or original normal-user context could not be verified, or an existing startup entry prevented registration. Open Squadock normally from Start and enable Launch Squadock with Windows in Settings if available.",
+                "Squadock startup preference not enabled", 0x40);
+            return 5;
+        }
+
         // Inno's runasoriginaluser can fall back to an elevated token if
         // Setup itself was explicitly run as administrator. Never run the
         // post-install app/network initialization under that token.
