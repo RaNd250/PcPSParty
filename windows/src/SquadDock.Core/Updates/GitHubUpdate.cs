@@ -9,8 +9,8 @@ namespace SquadDock.Core.Updates;
 
 public sealed record UpdateAsset(string Name, Uri Url, long Size);
 public sealed record UpdateCandidate(Version Version, UpdateAsset Manifest, UpdateAsset Signature, UpdateAsset Installer);
-public enum UpdateStatus { NoStableRelease, UpToDate, NewReleaseWithoutInstaller, NewReleaseWithInstaller }
-public sealed record UpdateCheck(UpdateStatus Status, Version? LatestVersion, UpdateCandidate? Candidate)
+public enum UpdateStatus { NoStableRelease, UpToDate, NewReleaseWithoutInstaller, NewReleaseWithInstaller, NoPublicWindowsRelease, PublicUpToDate, NewPublicWindowsRelease }
+public sealed record UpdateCheck(UpdateStatus Status, Version? LatestVersion, UpdateCandidate? Candidate, Uri? ReleasePage = null, int? BetaNumber = null)
 {
     public string Message => Status switch
     {
@@ -18,6 +18,9 @@ public sealed record UpdateCheck(UpdateStatus Status, Version? LatestVersion, Up
         UpdateStatus.UpToDate => $"You're up to date (latest stable: {LatestVersion}).",
         UpdateStatus.NewReleaseWithoutInstaller => $"Version {LatestVersion} is available, but has no eligible update installer.",
         UpdateStatus.NewReleaseWithInstaller => $"Version {LatestVersion} is available. Signing approval is required before installation.",
+        UpdateStatus.NoPublicWindowsRelease => "No public Windows release found.",
+        UpdateStatus.PublicUpToDate => $"You're up to date (latest public Windows version: {LatestVersion}).",
+        UpdateStatus.NewPublicWindowsRelease => $"Version {LatestVersion}{(BetaNumber.HasValue ? $" Beta {BetaNumber}" : "")} is available on GitHub. Automatic installation is disabled until release signing and installer trust are configured.",
         _ => "Update status unavailable."
     };
 }
@@ -35,6 +38,7 @@ public sealed class GitHubUpdate : IDisposable
 {
     public const string Repository = "RaNd250/squadock";
     public const string ReleasesEndpoint = "https://api.github.com/repos/" + Repository + "/releases/latest";
+    public const string PublicReleasesEndpoint = "https://api.github.com/repos/" + Repository + "/releases?per_page=30";
     public const long MaxInstallerBytes = 512L * 1024 * 1024;
     private const int MaxMetadataBytes = 1024 * 1024;
     private const int MaxManifestBytes = 8192;
@@ -50,7 +54,7 @@ public sealed class GitHubUpdate : IDisposable
     internal GitHubUpdate(HttpMessageHandler handler, string? pinnedManifestPublicKeyPem, IInstallerTrust? installerTrust)
     {
         _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(10) };
-        _http.DefaultRequestHeaders.UserAgent.ParseAdd("SquadDock-Update/1.0");
+        _http.DefaultRequestHeaders.UserAgent.ParseAdd("Squadock-Update/1.0");
         _installerTrust = installerTrust;
         if (pinnedManifestPublicKeyPem is not null)
         {
@@ -82,11 +86,72 @@ public sealed class GitHubUpdate : IDisposable
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
         using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        EnsureResponseOrigin(response, new Uri(ReleasesEndpoint));
         if (response.StatusCode == HttpStatusCode.NotFound) return new(UpdateStatus.NoStableRelease, null, null);
         response.EnsureSuccessStatusCode();
-        EnsureResponseOrigin(response, new Uri(ReleasesEndpoint));
         var json = await ReadBoundedAsync(response, MaxMetadataBytes, null, ct);
         return ParseStatus(json, current);
+    }
+
+    /// <summary>Read-only public Windows release notification, including prereleases.
+    /// No candidate or asset URL escapes this path; signed staging still re-fetches
+    /// the stable endpoint and independently checks the manifest and publisher.</summary>
+    public async Task<UpdateCheck> ProbePublicAsync(string runningVersion, CancellationToken ct = default)
+    {
+        var current = ParseVersion(runningVersion);
+        using var request = new HttpRequestMessage(HttpMethod.Get, PublicReleasesEndpoint);
+        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        request.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        EnsureResponseOrigin(response, new Uri(PublicReleasesEndpoint));
+        response.EnsureSuccessStatusCode();
+        return ParsePublicReleases(await ReadBoundedAsync(response, MaxMetadataBytes, null, ct), current);
+    }
+
+    internal static UpdateCheck ParsePublicReleases(byte[] json, Version current)
+    {
+        using var doc = JsonDocument.Parse(json);
+        Version? best = null;
+        int? bestBeta = null;
+        string? bestTag = null;
+        foreach (var release in doc.RootElement.EnumerateArray())
+        {
+            RejectDuplicates(release);
+            if (release.GetProperty("draft").GetBoolean()) continue;
+            bool prerelease = release.GetProperty("prerelease").GetBoolean();
+            string tag = release.GetProperty("tag_name").GetString() ?? "";
+            var parts = Regex.Match(tag, @"\Av?([0-9]{4}\.[0-9]{1,2}\.[0-9]{1,3}\.0)(?:-beta\.([1-9][0-9]{0,5}))?\z",
+                RegexOptions.CultureInvariant);
+            if (!parts.Success || prerelease != parts.Groups[2].Success) continue;
+            Version version;
+            try { version = ParseVersion(parts.Groups[1].Value); }
+            catch (InvalidDataException) { continue; }
+            int? beta = prerelease ? int.Parse(parts.Groups[2].Value, CultureInfo.InvariantCulture) : null;
+
+            // Require an actual canonical Windows installer in this release. A macOS
+            // preview, arbitrary tag, notes text or ZIP alone is not a Windows update.
+            string expectedName = $"Squadock-{version}-Windows-x64{(prerelease ? "-UNSIGNED-BETA" : "")}-Setup.exe";
+            var matches = release.GetProperty("assets").EnumerateArray()
+                .Where(a => a.GetProperty("name").GetString() == expectedName).ToArray();
+            if (matches.Length == 0) continue;
+            if (matches.Length != 1) throw new InvalidDataException("Duplicate Windows release asset.");
+            var asset = matches[0];
+            RejectDuplicates(asset);
+            long size = asset.GetProperty("size").GetInt64();
+            if (size <= 0 || size > MaxInstallerBytes || asset.GetProperty("state").GetString() != "uploaded" ||
+                asset.GetProperty("browser_download_url").GetString() != $"https://github.com/{Repository}/releases/download/{tag}/{expectedName}")
+                throw new InvalidDataException("Invalid Windows release asset metadata.");
+
+            if (best is null || version > best || (version == best &&
+                    (beta ?? int.MaxValue) > (bestBeta ?? int.MaxValue)))
+            { best = version; bestBeta = beta; bestTag = tag; }
+        }
+        if (best is null) return new(UpdateStatus.NoPublicWindowsRelease, null, null);
+        // The installed assembly stores only its canonical numeric version. Never
+        // suggest a same-version reinstall/downgrade based on an unknown beta suffix.
+        if (best <= current) return new(UpdateStatus.PublicUpToDate, best, null, null, bestBeta);
+        return new(UpdateStatus.NewPublicWindowsRelease, best, null,
+            new Uri($"https://github.com/{Repository}/releases/tag/{bestTag}"), bestBeta);
     }
 
     internal static UpdateCandidate? ParseRelease(byte[] json, Version current) => ParseStatus(json, current).Candidate;

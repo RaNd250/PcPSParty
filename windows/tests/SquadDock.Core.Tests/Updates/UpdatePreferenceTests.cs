@@ -7,19 +7,25 @@ namespace SquadDock.Core.Tests.Updates;
 public sealed class UpdatePreferenceTests
 {
     [Fact]
-    public void DefaultsOffPersistsOptInAndCanClear()
+    public void DefaultsOnPersistsExplicitOptOutAndCanReenable()
     {
         string directory = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
         string path = Path.Combine(directory, "update-preference");
         try
         {
-            Assert.False(new UpdatePreference(path).Enabled);
+            Assert.False(new UpdatePreference(path).Enabled); // missing/unsafe directory
+            Directory.CreateDirectory(directory);
+            Assert.True(new UpdatePreference(path).Enabled); // safe app directory, missing preference
+            Assert.True(new UpdatePreference(path).TrySet(false));
+            Assert.Equal(new byte[] { 0 }, File.ReadAllBytes(path));
+            Assert.False(new UpdatePreference(path).Enabled); // reopen persists opt-out
             Assert.True(new UpdatePreference(path).TrySet(true));
             Assert.True(new UpdatePreference(path).Enabled);
             File.WriteAllBytes(path, [1, 0]);
             Assert.False(new UpdatePreference(path).Enabled);
             Assert.True(new UpdatePreference(path).TrySet(false));
             Assert.False(new UpdatePreference(path).Enabled);
+            Assert.False(new UpdatePreference(null).Enabled);
         }
         finally { if (Directory.Exists(directory)) Directory.Delete(directory, true); }
     }

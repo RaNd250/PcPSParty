@@ -3,7 +3,8 @@ namespace SquadDock.Core.Updates;
 
 public sealed class UpdatePreference(string? path)
 {
-    // Missing, unreadable or malformed preference always means opt-out.
+    // On by default with a safe existing app-data directory. Persist both choices:
+    // 0 is an explicit opt-out, 1 opt-in; unreadable/malformed/unsafe data fails closed.
     public bool Enabled
     {
         get
@@ -13,6 +14,10 @@ public sealed class UpdatePreference(string? path)
             {
                 using var f = File.OpenRead(path);
                 return f.Length == 1 && f.ReadByte() == 1;
+            }
+            catch (FileNotFoundException)
+            {
+                return Directory.Exists(Path.GetDirectoryName(Path.GetFullPath(path)));
             }
             catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
@@ -24,20 +29,16 @@ public sealed class UpdatePreference(string? path)
         if (path is null) return !enabled;
         try
         {
-            if (!enabled)
-            {
-                File.Delete(path);
-                return !File.Exists(path);
-            }
             Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
             var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllBytes(temp, [1]);
+                File.WriteAllBytes(temp, [enabled ? (byte)1 : (byte)0]);
                 File.Move(temp, path, overwrite: true);
             }
             finally { if (File.Exists(temp)) File.Delete(temp); }
-            return Enabled;
+            using var f = File.OpenRead(path);
+            return f.Length == 1 && f.ReadByte() == (enabled ? 1 : 0);
         }
         catch (IOException) { return false; }
         catch (UnauthorizedAccessException) { return false; }
